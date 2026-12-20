@@ -12,18 +12,18 @@ use crate::{
     },
     task::{Auth, TaskContext},
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use argh::FromArgs;
 use std::{io::Write, path::PathBuf};
 use strum::{Display, EnumString};
 use tpm2_protocol::{basic::TpmHandle, data::TpmRh};
 
 #[derive(Debug)]
-pub(crate) struct InvalidOption(pub &'static str);
+pub(crate) struct UsageError(pub &'static str);
 
-impl std::fmt::Display for InvalidOption {
+impl std::fmt::Display for UsageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "invalid option '{}'", self.0)
+        f.write_str(self.0)
     }
 }
 
@@ -158,7 +158,7 @@ impl Command {
             Self::Unseal(cmd) => cmd,
             Self::Verify(cmd) => cmd,
         };
-        task.validate()?;
+        task.validate().context(UsageError("invalid arguments"))?;
         run(task)
     }
 }
