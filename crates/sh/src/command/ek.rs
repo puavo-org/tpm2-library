@@ -123,18 +123,17 @@ impl EndorsementKey {
         Ok(cert)
     }
 
-    fn authorities(path: &Path) -> Result<Vec<X509>> {
-        let bytes = read_public_file(path, 1024 * 1024)?;
+    fn authorities(path: &Path, mut add: impl FnMut(X509) -> Result<()>) -> Result<()> {
+        let bytes = read_public_file(path, fetch::Resource::Issuer.limit())?;
         if bytes.starts_with(&[0x30]) {
-            return Ok(vec![Self::certificate(&bytes)?]);
+            return add(Self::certificate(&bytes)?);
         }
-        let certs = str::from_utf8(&bytes)?
-            .trim_ascii()
-            .split_inclusive("-----END CERTIFICATE-----")
-            .map(|block| Self::certificate(block.as_bytes()))
-            .collect::<Result<Vec<_>>>()?;
-        ensure!(!certs.is_empty(), "empty authority bundle");
-        Ok(certs)
+        let bundle = str::from_utf8(&bytes)?.trim_ascii();
+        ensure!(!bundle.is_empty(), "empty authority bundle");
+        for block in bundle.split_inclusive("-----END CERTIFICATE-----") {
+            add(Self::certificate(block.as_bytes())?)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn check_issuer(issuer: &X509Ref) -> Result<()> {

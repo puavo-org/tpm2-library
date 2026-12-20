@@ -61,19 +61,13 @@ impl Trust {
             directory.join("roots").display()
         );
         for path in anchors {
-            for root in EndorsementKey::authorities(&path)
-                .with_context(|| format!("invalid root file {}", path.display()))?
-            {
-                roots.add_cert(root)?;
-            }
+            EndorsementKey::authorities(&path, |root| Ok(roots.add_cert(root)?))
+                .with_context(|| format!("invalid root file {}", path.display()))?;
         }
         let mut issuers = Stack::new()?;
         for path in files("issuers")? {
-            for cert in EndorsementKey::authorities(&path)
-                .with_context(|| format!("invalid issuer file {}", path.display()))?
-            {
-                issuers.push(cert)?;
-            }
+            EndorsementKey::authorities(&path, |cert| Ok(issuers.push(cert)?))
+                .with_context(|| format!("invalid issuer file {}", path.display()))?;
         }
         Ok(Self {
             roots: roots.build(),
