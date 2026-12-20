@@ -62,9 +62,19 @@ impl<const LIMIT: usize> fmt::Debug for HexInput<LIMIT> {
 }
 
 #[derive(Clone)]
-pub struct SealedPassword {
-    pub bytes: Zeroizing<Vec<u8>>,
-    pub from_file: bool,
+pub enum SealedPassword {
+    Hex(Password),
+    File(Zeroizing<Vec<u8>>),
+}
+
+impl SealedPassword {
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Hex(password) => password,
+            Self::File(bytes) => bytes,
+        }
+    }
 }
 
 impl fmt::Debug for SealedPassword {
@@ -78,10 +88,7 @@ impl FromStr for SealedPassword {
 
     fn from_str(input: &str) -> Result<Self> {
         let Some(path) = input.strip_prefix("file:") else {
-            return Ok(Self {
-                bytes: input.parse::<Password>().context("invalid hex password")?.0,
-                from_file: false,
-            });
+            return Ok(Self::Hex(input.parse().context("invalid hex password")?));
         };
         let file = File::open(path).with_context(|| format!("opening password file {path}"))?;
         ensure!(
@@ -104,10 +111,7 @@ impl FromStr for SealedPassword {
             "expected 1 to {KERNEL_BLOBAUTH_MAX_SIZE} printable ASCII characters without spaces, except length {}",
             2 * KERNEL_BLOBAUTH_HEX_SIZE
         );
-        Ok(Self {
-            bytes,
-            from_file: true,
-        })
+        Ok(Self::File(bytes))
     }
 }
 

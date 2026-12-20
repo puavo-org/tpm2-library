@@ -5,7 +5,7 @@
 pub(super) mod policy;
 use crate::{
     cli::Task,
-    command::common::create_storage_primary,
+    command::common::{SealedPassword, create_storage_primary},
     handle::Parent,
     io::read_key_input,
     task::{Auth, TaskContext},
@@ -76,7 +76,7 @@ pub struct Load {
     #[cfg(target_os = "linux")]
     /// authorization value for --kernel in hexadecimal or file:PATH
     #[argh(option)]
-    pub password: Option<super::common::SealedPassword>,
+    pub password: Option<SealedPassword>,
 }
 
 impl Task for Load {
@@ -233,7 +233,7 @@ impl Load {
 
         let blobauth = Zeroizing::new(match &self.password {
             Some(password) => {
-                if password.from_file
+                if matches!(password, SealedPassword::File(_))
                     && !tpm_key.policy().is_empty()
                     && (!uses_auth
                         || public
@@ -244,7 +244,7 @@ impl Load {
                         "expected a policy requiring authvalue() without password-only access"
                     ));
                 }
-                kernel_blobauth(&password.bytes)?
+                kernel_blobauth(password.bytes())?
             }
             None if uses_auth && !tpm_key.empty_auth() => {
                 return Err(anyhow!("sealed object requires --password"));

@@ -143,7 +143,8 @@ impl Seal {
         let policy = ObjectPolicy::compile(&self.policy, task_state, device, name_alg)?;
         let auth_value = policy.auth_value();
         let password = self.password.as_ref();
-        let bytes = password.map_or(&[][..], |p| p.bytes.as_slice());
+        let bytes = password.map_or(&[][..], SealedPassword::bytes);
+        let from_file = matches!(password, Some(SealedPassword::File(_)));
         if let Some(index) = auth_value {
             ensure!(
                 index + 1 == policy.common.len(),
@@ -155,12 +156,12 @@ impl Seal {
             );
         } else if !self.policy.is_empty() {
             ensure!(
-                !password.is_some_and(|p| p.from_file),
+                !from_file,
                 "a password file with --policy requires authvalue()"
             );
         }
         ensure!(
-            !password.is_some_and(|p| p.from_file) || bytes.len() <= self.hash_algorithm.size(),
+            !from_file || bytes.len() <= self.hash_algorithm.size(),
             "password exceeds the object's Name digest size"
         );
         let user_auth = Tpm2bAuth::try_from(bytes)?;
