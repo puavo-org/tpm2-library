@@ -67,6 +67,8 @@ attestation, kernel trusted keys and the TPM emulator.
 [`examples/attestation`](examples/attestation) runs enrollment, credential
 activation and quote verification between a client and a verifier over
 TCP.
+[`examples/finineon`](examples/finineon) provisions a GOATIP LSB 9672
+emulator and verifies a guest quote offline using a test CA.
 
 ## License
 
