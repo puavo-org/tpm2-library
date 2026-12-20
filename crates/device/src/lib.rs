@@ -63,26 +63,20 @@
 #![deny(missing_docs)]
 
 mod hmac;
-#[cfg(unix)]
-mod posix;
+mod host;
 mod random;
-#[cfg(windows)]
-mod tbs;
+mod transport;
 
 pub use hmac::TpmHmacAuth;
 #[cfg(unix)]
-pub use posix::{TpmPosixDevice, TpmPosixDeviceBuilder};
+pub use host::posix::transport::{TpmPosixDevice, TpmPosixDeviceBuilder};
 #[cfg(windows)]
-pub use tbs::TpmTbsDevice;
+pub use host::windows::transport::TpmTbsDevice;
+pub use transport::{TpmStreamTransport, TpmTransport, read_frame, write_frame};
 
 use log::{debug, trace};
 use openssl::{error::ErrorStack, rand::rand_bytes};
-use std::{
-    cell::RefCell,
-    io::{Read, Write},
-    marker::PhantomData,
-    rc::Rc,
-};
+use std::{cell::RefCell, marker::PhantomData, rc::Rc};
 
 use tpm2_crypto::{TpmCryptoError, TpmHash};
 use tpm2_protocol::{
@@ -223,126 +217,6 @@ where
         .try_borrow_mut()
         .map_err(|_| TpmDeviceError::AlreadyBorrowed)?;
     function(&mut device_guard)
-}
-
-/// A bidirectional, frame-oriented transport for marshaled TPM frames.
-///
-/// The two endpoints of a TPM exchange are symmetric on the wire: a host sends
-/// command frames and receives response frames, while a responder such as an
-/// emulator does the reverse. A `TpmTransport` therefore moves whole frames in
-/// either direction, decoupling both ends from any concrete byte stream.
-pub trait TpmTransport {
-    /// Sends one complete marshaled frame.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Io`](crate::TpmDeviceError::Io) when writing the frame fails.
-    fn send(&mut self, frame: &[u8]) -> Result<(), TpmDeviceError>;
-
-    /// Receives one complete frame into `buf`, replacing its contents.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Io`](crate::TpmDeviceError::Io) when reading fails,
-    /// [`Timeout`](crate::TpmDeviceError::Timeout) when no complete frame
-    /// arrives in time, [`Interrupted`](crate::TpmDeviceError::Interrupted)
-    /// when cancellation is requested, or
-    /// [`InvalidFrameSize`](crate::TpmDeviceError::InvalidFrameSize) /
-    /// [`Unmarshal`](crate::TpmDeviceError::Unmarshal) when the frame envelope
-    /// is malformed.
-    fn recv(&mut self, buf: &mut Vec<u8>) -> Result<(), TpmDeviceError>;
-}
-
-const TPM_HEADER_SIZE: usize = tpm2_protocol::frame::TPM_HEADER_SIZE as usize;
-
-/// Returns the total frame length declared by a TPM frame header.
-///
-/// # Errors
-///
-/// Returns [`Unmarshal`](crate::TpmDeviceError::Unmarshal) when the header is
-/// shorter than its size field, or
-/// [`InvalidFrameSize`](crate::TpmDeviceError::InvalidFrameSize) when it
-/// declares a size outside the range `[TPM_HEADER_SIZE, TPM_MAX_COMMAND_SIZE]`.
-fn frame_size(header: &[u8]) -> Result<usize, TpmDeviceError> {
-    let (size, _) = TpmUint32::unmarshal(header.get(2..).unwrap_or_default())
-        .map_err(TpmDeviceError::Unmarshal)?;
-    let size = size.value() as usize;
-    if !(TPM_HEADER_SIZE..=TPM_MAX_COMMAND_SIZE).contains(&size) {
-        return Err(TpmDeviceError::InvalidFrameSize(size));
-    }
-    Ok(size)
-}
-
-/// Reads one complete TPM frame from a blocking stream into `buf`.
-///
-/// The header is read first to learn the frame's declared size, then exactly
-/// that many bytes (header included) are read; `buf` is cleared beforehand. The
-/// framing is identical for command and response frames, so this serves a host
-/// reading responses and a responder reading commands alike.
-///
-/// # Errors
-///
-/// Returns [`Io`](crate::TpmDeviceError::Io) when reading fails, with
-/// [`UnexpectedEof`](std::io::ErrorKind::UnexpectedEof) when the stream ends
-/// before a complete frame, or
-/// [`InvalidFrameSize`](crate::TpmDeviceError::InvalidFrameSize) when the
-/// header declares an out-of-range size.
-pub fn read_frame<R: Read>(reader: &mut R, buf: &mut Vec<u8>) -> Result<(), TpmDeviceError> {
-    buf.as_mut_slice().zeroize();
-    buf.resize(TPM_HEADER_SIZE, 0);
-    let result = reader
-        .read_exact(buf)
-        .map_err(TpmDeviceError::Io)
-        .and_then(|()| {
-            let size = frame_size(buf)?;
-            buf.resize(size, 0);
-            reader.read_exact(&mut buf[TPM_HEADER_SIZE..])?;
-            Ok(())
-        });
-    result.inspect_err(|_| buf.zeroize())
-}
-
-/// Writes one complete marshaled TPM frame to a blocking stream and flushes it.
-///
-/// # Errors
-///
-/// Returns [`Io`](crate::TpmDeviceError::Io) when writing or flushing fails.
-pub fn write_frame<W: Write>(writer: &mut W, frame: &[u8]) -> Result<(), TpmDeviceError> {
-    writer.write_all(frame)?;
-    writer.flush()?;
-    Ok(())
-}
-
-/// A [`TpmTransport`] over any blocking byte stream.
-///
-/// Suitable for TPM endpoints reached over TCP (such as a software TPM),
-/// Unix-domain sockets, or in-memory pipes.
-pub struct TpmStreamTransport<S: Read + Write> {
-    stream: S,
-}
-
-impl<S: Read + Write> TpmStreamTransport<S> {
-    /// Wraps a stream as a transport.
-    #[must_use]
-    pub fn new(stream: S) -> Self {
-        Self { stream }
-    }
-
-    /// Consumes the transport and returns the underlying stream.
-    #[must_use]
-    pub fn into_inner(self) -> S {
-        self.stream
-    }
-}
-
-impl<S: Read + Write> TpmTransport for TpmStreamTransport<S> {
-    fn send(&mut self, frame: &[u8]) -> Result<(), TpmDeviceError> {
-        write_frame(&mut self.stream, frame)
-    }
-
-    fn recv(&mut self, buf: &mut Vec<u8>) -> Result<(), TpmDeviceError> {
-        read_frame(&mut self.stream, buf)
-    }
 }
 
 /// A TPM that executes commands over a [`TpmTransport`].

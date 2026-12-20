@@ -16,7 +16,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{TPM_HEADER_SIZE, TpmDeviceError, TpmTransport, frame_size};
+use crate::{
+    TpmDeviceError, TpmTransport,
+    transport::{TPM_HEADER_SIZE, frame_size},
+};
 use tpm2_protocol::{TpmError, constant::TPM_MAX_COMMAND_SIZE};
 use zeroize::Zeroize;
 

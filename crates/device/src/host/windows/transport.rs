@@ -19,7 +19,7 @@ use windows_sys::Win32::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::{TpmDeviceError, TpmTransport, frame_size};
+use crate::{TpmDeviceError, TpmTransport, transport::frame_size};
 
 /// `includeTpm20` in the bitfield of `TBS_CONTEXT_PARAMS2`, which follows
 /// `requestRaw` and `includeTpm12`.
