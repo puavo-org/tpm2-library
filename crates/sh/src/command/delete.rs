@@ -5,6 +5,7 @@
 use crate::{
     cli::Task,
     error::device_err,
+    handle::HandlePattern,
     task::{TaskContext, TaskState},
 };
 use anyhow::{Result, anyhow};
@@ -18,7 +19,7 @@ use tpm2_protocol::{basic::TpmUint32, data::TpmHt};
 pub struct Delete {
     /// handle (eight hexadecimal digits) or pattern with ? or *
     #[argh(positional)]
-    pub handle: crate::handle::Handle,
+    handle: HandlePattern,
 }
 
 impl Task for Delete {
@@ -41,7 +42,7 @@ fn delete_tpm_handles(
     task_state: &mut TaskState,
     dev: &mut TpmDevice,
     writer: &mut dyn std::io::Write,
-    pattern: crate::handle::Handle,
+    pattern: HandlePattern,
 ) -> Result<()> {
     let mut failed = false;
 
@@ -102,7 +103,7 @@ fn delete_tpm_handles(
 fn delete_vtpm_handles(
     task_state: &mut TaskState,
     writer: &mut dyn std::io::Write,
-    pattern: crate::handle::Handle,
+    pattern: HandlePattern,
 ) -> Result<()> {
     let Some(cache) = task_state.cache.as_mut() else {
         return Ok(());

@@ -4,7 +4,7 @@
 use crate::{
     cli::Task,
     error::device_err,
-    handle::Handle,
+    handle::NvIndex,
     io::{parse_u32, read_binary},
     task::TaskContext,
 };
@@ -13,16 +13,15 @@ use argh::FromArgs;
 use std::{io::Write, path::PathBuf, str::FromStr};
 use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
-    basic::TpmHandle,
     constant::{MAX_NV_BUFFER_SIZE, TPM_PCR_SELECT_MAX},
-    data::{Tpm2bMaxNvBuffer, TpmHt, TpmRh, TpmaNv, TpmlDigestValues, TpmtHa, TpmuHa},
+    data::{Tpm2bMaxNvBuffer, TpmRh, TpmaNv, TpmlDigestValues, TpmtHa, TpmuHa},
     frame::{TpmNvExtendCommand, TpmNvExtendResponse, TpmPcrExtendCommand, TpmPcrExtendResponse},
 };
 
 #[derive(Debug)]
 enum Target {
     Pcr { bank: TpmHash, index: u32 },
-    Nv(TpmHandle),
+    Nv(NvIndex),
 }
 
 impl FromStr for Target {
@@ -38,12 +37,7 @@ impl FromStr for Target {
             );
             Ok(Self::Pcr { bank, index })
         } else {
-            let handle = s.parse::<Handle>()?.require_value()?;
-            ensure!(
-                TpmHt::from_handle(handle) == Some(TpmHt::NvIndex),
-                "expected an NV index"
-            );
-            Ok(Self::Nv(handle.into()))
+            s.parse().map(Self::Nv)
         }
     }
 }
@@ -117,6 +111,7 @@ impl Task for Extend {
             }
             Target::Nv(index) => {
                 const NV_TYPE_MASK: u32 = 0xf0;
+                let index = index.into();
                 let attributes = state.read_nv_public(device, index)?.attributes;
                 ensure!(
                     attributes.bits() & NV_TYPE_MASK == TpmaNv::EXTEND.bits(),
