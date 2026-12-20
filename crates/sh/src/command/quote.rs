@@ -19,7 +19,7 @@ use std::{io::Write, path::PathBuf, str::FromStr};
 use tpm2_protocol::{
     TpmSized, TpmUnmarshal,
     basic::Tpm2b,
-    data::{Tpm2bAttest, Tpm2bData, TpmCc, TpmsAttest, TpmtSigScheme, TpmtSignature, TpmuAttest},
+    data::{Tpm2bData, TpmCc, TpmsAttest, TpmtSigScheme, TpmtSignature, TpmuAttest},
     frame::{TpmQuoteCommand, TpmQuoteResponse},
 };
 
@@ -43,7 +43,7 @@ impl FromStr for Nonce {
 
 impl AttestationKey {
     /// The size limit of a quote file.
-    pub(super) const QUOTE_LIMIT: usize = Tpm2bAttest::SIZE + TpmtSignature::SIZE;
+    pub(super) const QUOTE_LIMIT: usize = TpmQuoteResponse::SIZE;
 
     /// Verifies a quote file: the TPM2B_ATTEST and TPMT_SIGNATURE response
     /// parameters of TPM2_Quote.
@@ -134,8 +134,7 @@ impl Task for Quote {
         let response = state
             .execute(device, &command, Some(&auth))?
             .unmarshal::<TpmQuoteResponse>()?;
-        let mut quote = write_object(&response.quoted)?;
-        quote.extend(write_object(&response.signature)?);
+        let quote = write_object(&response)?;
         let values = self.pcrs.values(device)?;
         key.verify_quote(&quote, &self.nonce, &values)?;
         if let Some(path) = &self.pcr_values {
