@@ -206,6 +206,12 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     let auth = cli.auth;
 
     command.dispatch(|command| {
+        let mut stdout = std::io::stdout();
+        let is_tty = stdout.is_terminal();
+        anyhow::ensure!(
+            !is_tty || !command.requires_redirected_stdout(),
+            "refusing to write binary data to a terminal; use -O or redirect stdout"
+        );
         let mut device = if command.is_local() {
             None
         } else {
@@ -219,8 +225,6 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
             let transport = tpm2_device::TpmTbsDevice::open().map_err(device_err)?;
             Some(TpmDevice::new(Box::new(transport)))
         };
-        let mut stdout = std::io::stdout();
-        let is_tty = stdout.is_terminal();
         run_task(
             command,
             device.as_mut(),

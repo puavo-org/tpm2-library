@@ -45,6 +45,12 @@ pub trait Task {
         Ok(())
     }
 
+    /// Whether this invocation requires a non-terminal standard output.
+    #[must_use]
+    fn requires_redirected_stdout(&self) -> bool {
+        false
+    }
+
     /// Returns `true` if the command can be run without a TPM device.
     #[must_use]
     fn is_local(&self) -> bool {

@@ -238,12 +238,16 @@ pub struct Challenge {
     /// file for the 32-byte secret
     #[argh(option)]
     secret: PathBuf,
-    /// credential file (default: standard output)
+    /// credential file (required if standard output is a terminal)
     #[argh(option, short = 'O')]
     output: Option<PathBuf>,
 }
 
 impl Task for Challenge {
+    fn requires_redirected_stdout(&self) -> bool {
+        self.output.is_none()
+    }
+
     fn is_local(&self) -> bool {
         true
     }

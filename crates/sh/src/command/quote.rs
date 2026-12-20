@@ -99,12 +99,16 @@ pub struct Quote {
     /// file for the quoted PCR values
     #[argh(option)]
     pcr_values: Option<PathBuf>,
-    /// quote file (default: standard output)
+    /// quote file (required if standard output is a terminal)
     #[argh(option, short = 'O')]
     output: Option<PathBuf>,
 }
 
 impl Task for Quote {
+    fn requires_redirected_stdout(&self) -> bool {
+        self.output.is_none()
+    }
+
     fn validate(&self) -> Result<()> {
         ensure!(
             self.pcr_values.is_none() || self.pcr_values != self.output,

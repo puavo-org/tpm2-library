@@ -40,7 +40,7 @@ pub struct Sign {
     #[argh(option, short = 'I')]
     input: Option<PathBuf>,
 
-    /// signature file (default: standard output)
+    /// signature file (required if standard output is a terminal)
     #[argh(option, short = 'O')]
     output: Option<PathBuf>,
 }
@@ -123,6 +123,10 @@ impl Sign {
 }
 
 impl Task for Sign {
+    fn requires_redirected_stdout(&self) -> bool {
+        self.output.is_none()
+    }
+
     fn run(&self, context: &mut TaskContext, writer: &mut dyn Write, _: bool) -> Result<()> {
         let (device, state) = context.parts()?;
         let (key, (scheme, digest), auth) =

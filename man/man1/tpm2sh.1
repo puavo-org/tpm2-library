@@ -206,6 +206,9 @@ Save a fresh 32-byte random secret in a new private file on the verifier.
 Write only the encrypted challenge, bound to the AK Name, to standard output
 or a new file specified by
 .BR \-O .
+If standard output is a terminal,
+.B \-O
+is required.
 The binary format is compatible with tpm2-tools version 1 credential files.
 .TP
 .B activate \fIattestation\-key
@@ -238,6 +241,9 @@ Each bank and each index within a bank may appear only once.
 Write the quote to standard output or
 .BR \-O :
 the TPM2B_ATTEST and TPMT_SIGNATURE response parameters of TPM2_Quote.
+If standard output is a terminal,
+.B \-O
+is required.
 .B \-\-pcr\-values
 writes the quoted PCRs to a new text file in selection order.
 Each line holds one PCR as
@@ -404,8 +410,10 @@ for RSA, or
 for ECC.
 .IP
 Read the message verbatim, including any final newline.
-Write a binary signature: raw bytes for RSA or a DER sequence of the two
-integers for ECDSA.
+Write raw bytes for RSA or a DER sequence of two integers for ECDSA.
+Without
+.BR \-O ,
+write to standard output and reject a terminal.
 With
 .BR \-O ,
 write to a new file without overwriting an existing file.
