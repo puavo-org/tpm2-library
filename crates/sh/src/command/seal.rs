@@ -13,7 +13,7 @@ use crate::{
     io::{read_file_input, write_key_data},
     task::{Auth, TaskContext, TaskState},
 };
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Result, ensure};
 use argh::FromArgs;
 use std::path::PathBuf;
 use tpm2_crypto::{TpmHash, TpmPublicTemplate};
@@ -77,10 +77,12 @@ pub struct Seal {
 
 impl Task for Seal {
     fn validate(&self) -> Result<()> {
-        if self.data.is_some() && self.input.is_some() {
-            return Err(anyhow!(
-                "invalid input: --data and --input are mutually exclusive"
-            ));
+        if let Some(data) = &self.data {
+            ensure!(
+                self.input.is_none(),
+                "--data and --input are mutually exclusive"
+            );
+            ensure!(!data.is_empty(), "empty --data");
         }
 
         if self.approve.is_some() {
