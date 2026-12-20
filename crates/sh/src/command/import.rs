@@ -239,7 +239,7 @@ impl Import {
             !self.policy.is_empty(),
             self.lock,
             &template,
-        )?;
+        );
         let symmetric = if template.is_storage_parent() {
             default_symmetric()
         } else {
