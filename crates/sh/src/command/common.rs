@@ -139,12 +139,9 @@ fn parse_handle_target(s: &str) -> Result<TpmHandle, String> {
 pub fn parse_auth(s: &str) -> Result<(TpmHandle, Auth), String> {
     let (handle_str, auth_str) = s
         .split_once(':')
-        .ok_or_else(|| "expected <handle>:<hex> or <handle>:hmac:<hex>".to_string())?;
-
-    let handle_str = handle_str.trim();
+        .ok_or("expected handle:hex or handle:hmac:hex")?;
+    let handle = parse_handle_target(handle_str.trim())?;
     let auth_str = auth_str.trim();
-
-    let handle = parse_handle_target(handle_str)?;
     let auth = if let Some(hex) = auth_str.strip_prefix("hmac:") {
         let value = parse_password(hex).map_err(|e| e.to_string())?;
         if value.as_ref().iter().all(|&byte| byte == 0) {
@@ -169,13 +166,14 @@ pub fn build_auth_map(
 ) -> Result<HashMap<TpmHandle, Auth>> {
     let mut map = HashMap::new();
 
-    if let Ok(env_str) = std::env::var("TPM2SH_AUTH") {
-        let env_str = Zeroizing::new(env_str);
-        if !env_str.trim().is_empty() {
+    match std::env::var("TPM2SH_AUTH").map(Zeroizing::new) {
+        Ok(value) if !value.trim().is_empty() => {
             let (handle, auth) =
-                parse_auth(&env_str).map_err(|e| anyhow!("invalid TPM2SH_AUTH: {e}"))?;
+                parse_auth(&value).map_err(|e| anyhow!("invalid TPM2SH_AUTH: {e}"))?;
             map.insert(handle, auth);
         }
+        Ok(_) | Err(std::env::VarError::NotPresent) => {}
+        Err(std::env::VarError::NotUnicode(_)) => anyhow::bail!("invalid UTF-8 in TPM2SH_AUTH"),
     }
 
     map.extend(auth_entries);
@@ -187,7 +185,7 @@ fn parse_password(hex: &str) -> Result<Tpm2bAuth> {
     let mut bytes = Zeroizing::new([0; MAX_DIGEST_SIZE]);
     let value = bytes
         .get_mut(..hex.len() / 2)
-        .context("capacity exceeded")?;
+        .with_context(|| format!("password exceeds {MAX_DIGEST_SIZE} bytes"))?;
     hex::decode_to_slice(hex, &mut *value)
         .map_err(|_| anyhow!("password is not a valid hex string"))?;
     Ok(Tpm2bAuth::try_from(&*value)?)
