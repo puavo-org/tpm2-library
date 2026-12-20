@@ -68,7 +68,7 @@ pub struct Read {
     #[argh(switch)]
     public: bool,
 
-    /// with --public, write DER instead of PEM
+    /// use DER with --public (file or redirected stdout)
     #[argh(switch)]
     der: bool,
 
@@ -103,6 +103,10 @@ impl Task for Read {
             anyhow::ensure!(self.output.is_none(), "-O requires --public or --pcrs");
         }
         Ok(())
+    }
+
+    fn requires_redirected_stdout(&self) -> bool {
+        self.der && self.output.is_none()
     }
 
     fn run(
