@@ -69,7 +69,7 @@ rustix = { version = "1.1", features = ["fs", "process", "stdio"] }
 tpm2-service = { workspace = true, features = ["qemu", "vtpm-proxy"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
