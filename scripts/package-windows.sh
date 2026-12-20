@@ -8,8 +8,16 @@ platform=$1
 src=$2
 out=$3
 case $platform in
-	win32-x64) target=x86_64-pc-windows-gnu; config=mingw64; machine=AMD64 ;;
-	win32-arm64) target=aarch64-pc-windows-gnullvm; config=mingwarm64; machine=ARM64 ;;
+	win32-x64)
+		target=x86_64-pc-windows-gnu
+		machine=AMD64
+		repo=clang64
+		package_sha=ed9141278dad21269d8694a7504a6d0bcf24141db4d9fe37e7612bf2f930404b ;;
+	win32-arm64)
+		target=aarch64-pc-windows-gnullvm
+		machine=ARM64
+		repo=clangarm64
+		package_sha=e46e21bd5f1a3c36e391dbb0c7e5cf4fb6a35b2acd52e1992bfdd90fa415a310 ;;
 	*) echo "Unsupported platform: $platform" >&2; exit 1 ;;
 esac
 
@@ -19,28 +27,44 @@ export CARGO_TARGET_DIR=$work/target
 export CARGO_ZIGBUILD_ZIG_PATH
 CARGO_ZIGBUILD_ZIG_PATH=$(command -v "${ZIG:-zig}")
 arch=${target%%-*}
-cc="$CARGO_ZIGBUILD_ZIG_PATH cc -target $arch-windows-gnu"
+runner=
+if [[ $(uname -sm) == "Linux $arch" ]]; then
+	runner=${WINE:-wine}
+	command -v "$runner" >/dev/null || { echo "Missing command: $runner" >&2; exit 1; }
+fi
 
-# Use the same OpenSSL sources for both MinGW targets. The openssl-src
-# build script does not map aarch64-pc-windows-gnullvm to mingwarm64.
-crate=openssl-src-300.6.1+3.6.3
-sha=46eb8fb9fb3b61ce1c0f8a026c4c1a0714d3a9e138e7fbde78753ce2babc3846
 cd "$work"
-curl -fsSL --retry 3 "https://static.crates.io/crates/openssl-src/$crate.crate" -o openssl.crate
-printf '%s  openssl.crate\n' "$sha" | shasum -a 256 -c -
-tar -xf openssl.crate "$crate/openssl"
-cd "$crate/openssl"
-CC="$cc" AR="$CARGO_ZIGBUILD_ZIG_PATH ar" RANLIB="$CARGO_ZIGBUILD_ZIG_PATH ranlib" \
-	perl Configure "$config" no-shared no-tests no-apps no-module no-dso no-engine \
-	no-makedepend --prefix="$work/install" --libdir=lib
-make -s -j"${JOBS:-4}" build_libs
-make -s install_dev
+package=mingw-w64-clang-$arch-openssl-3.6.3-1-any.pkg.tar.zst
+url=https://repo.msys2.org/mingw/$repo/$package
+curl -fsSL --retry 3 -o "$package" "$url"
+printf '%s  %s\n' "$package_sha" "$package" | shasum -a 256 -c -
+
+# Trust only the MSYS2 packager key that signed these two archives.
+keyring_commit=d3ca882336e9c7ee6d2d81d03d732d5aa87406aa
+key_sha=19565816a475b948c05d9cee76063f84b3b19de98015a950827ab2a896ab839f
+curl -fsSL --retry 3 -o lazka.asc \
+	"https://raw.githubusercontent.com/msys2/msys2-keyring/$keyring_commit/packager/lazka.asc"
+printf '%s  lazka.asc\n' "$key_sha" | shasum -a 256 -c -
+gpg --no-options --homedir "$work" --batch --dearmor -o signer.gpg lazka.asc
+curl -fsSL --retry 3 -o "$package.sig" "$url.sig"
+gpgv --keyring "$work/signer.gpg" "$package.sig" "$package"
+
+dll_arch=${platform#win32-}
+crypto=libcrypto-3-$dll_arch.dll
+ssl=libssl-3-$dll_arch.dll
+zstd -dc "$package" | tar -xf - "$repo/include/openssl" \
+	"$repo/lib/libcrypto.dll.a" "$repo/lib/libssl.dll.a" \
+	"$repo/bin/$crypto" "$repo/bin/$ssl" "$repo/share/licenses/openssl/LICENSE"
+# Zig looks for .lib files. Keep static archives out of its search path.
+ln -s libcrypto.dll.a "$repo/lib/crypto.lib"
+ln -s libssl.dll.a "$repo/lib/ssl.lib"
+export OPENSSL_INCLUDE_DIR=$work/$repo/include OPENSSL_LIB_DIR=$work/$repo/lib OPENSSL_STATIC=0
 
 bundle=$work/tpm2sh
 mkdir "$bundle"
-cp LICENSE.txt "$bundle/LICENSE-OpenSSL.txt"
+cp "$repo/share/licenses/openssl/LICENSE" "$bundle/LICENSE-OpenSSL.txt"
+cp "$repo/bin/$crypto" "$repo/bin/$ssl" "$bundle/"
 cd "$src"
-export OPENSSL_DIR=$work/install OPENSSL_STATIC=1
 zigbuild=${CARGO_ZIGBUILD:-cargo-zigbuild}
 "$zigbuild" clippy --locked --target "$target" --workspace --all-targets \
 	--features tpm2sh/selftest,tpm2-service/dispatcher,tpm2-service/in-process \
@@ -56,14 +80,24 @@ cp crates/sh/LICENSE man/man1/tpm2sh.1 crates/protocol/LICENSE-{Apache-2.0,MIT} 
 sed 's|../../man/man1/tpm2sh\.1|tpm2sh.1|' crates/sh/README.md > "$bundle/README.md"
 
 cd "$work"
-llvm-readobj --file-headers --coff-imports tpm2sh/tpm2sh.exe > headers
-grep -q "Machine: IMAGE_FILE_MACHINE_$machine " headers
-grep -Fiq 'Name: tbs.dll' headers
-grep -Fq 'Symbol: Tbsip_Submit_Command ' headers
-if grep -Ei 'Name: (lib(ssl|crypto|gcc|winpthread|stdc\+\+)|zlib)' headers; then
-	echo 'Unexpected runtime dependency in tpm2sh.exe' >&2
-	exit 1
-fi
+for binary in tpm2sh.exe "$crypto" "$ssl"; do
+	llvm-readobj --file-headers --coff-imports "tpm2sh/$binary" > "$binary.headers"
+	grep -q "Machine: IMAGE_FILE_MACHINE_$machine " "$binary.headers"
+	awk '$1 == "Name:" {print tolower($2)}' "$binary.headers" > "$binary.imports"
+	if grep -Ei 'Name: (lib(gcc|winpthread|stdc\+\+)|zlib)' "$binary.headers"; then
+		echo "Unexpected runtime dependency in $binary" >&2
+		exit 1
+	fi
+done
+grep -Fxq 'tbs.dll' tpm2sh.exe.imports
+grep -Fq 'Symbol: Tbsip_Submit_Command ' tpm2sh.exe.headers
+grep -Fxq "$crypto" tpm2sh.exe.imports
+grep -Fxq "$ssl" tpm2sh.exe.imports
+grep -Fxq "$crypto" "$ssl.imports"
 zip -qr "tpm2sh-$platform.zip" tpm2sh
 unzip -tq "tpm2sh-$platform.zip"
+if [[ -n $runner ]]; then
+	unzip -q "tpm2sh-$platform.zip" -d check
+	WINEPREFIX="$work/wine" "$runner" check/tpm2sh/tpm2sh.exe --version
+fi
 mv "tpm2sh-$platform.zip" "$out/"
