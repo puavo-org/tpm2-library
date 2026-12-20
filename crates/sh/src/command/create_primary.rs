@@ -27,7 +27,7 @@ use tpm2_protocol::{
 };
 
 /// Create a primary key and print its handle.
-#[derive(FromArgs, Debug, Clone)]
+#[derive(FromArgs, Debug)]
 #[argh(
     subcommand,
     name = "create-primary",

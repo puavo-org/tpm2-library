@@ -31,7 +31,7 @@ use tpm2_protocol::{
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
 
 /// Create a child object and write a TPMKey file.
-#[derive(FromArgs, Debug, Clone)]
+#[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "create", help_triggers("-h", "--help", "help"))]
 pub struct Create {
     /// parent handle (eight hexadecimal digits)

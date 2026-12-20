@@ -41,13 +41,13 @@ pub(super) struct ObjectPolicy {
     pub paths: Vec<TpmKeyAuthPolicy>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) enum PolicyArg {
     Plain(String),
     Signed(SignedBranch),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct SignedBranch {
     hash: TpmHash,
     path: Box<str>,
@@ -283,7 +283,7 @@ fn key_command(cmd: &TpmCommandValue, auths: &TpmAuthCommands) -> Result<TpmKeyP
     Ok(TpmKeyPolicyCommand::new(step.cc(), step.into_body()?))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Authority {
     key: PKey<Private>,
     hash: TpmHash,

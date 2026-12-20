@@ -31,7 +31,6 @@ use tpm2_protocol::{
 };
 use zeroize::Zeroizing;
 
-#[derive(Clone)]
 pub struct HexInput<const LIMIT: usize>(Zeroizing<Vec<u8>>);
 
 pub type Password = HexInput<MAX_DIGEST_SIZE>;
@@ -61,7 +60,6 @@ impl<const LIMIT: usize> fmt::Debug for HexInput<LIMIT> {
     }
 }
 
-#[derive(Clone)]
 pub enum SealedPassword {
     Hex(Password),
     File(Zeroizing<Vec<u8>>),
