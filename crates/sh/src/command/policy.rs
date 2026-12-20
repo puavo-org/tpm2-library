@@ -41,9 +41,34 @@ pub(super) struct ObjectPolicy {
     pub paths: Vec<TpmKeyAuthPolicy>,
 }
 
+// Check syntax now. Compilation binds PCR selections to the device's bank width.
+fn parse_expression(input: &str) -> Result<TpmPolicyExpression> {
+    let context =
+        TpmPolicyContext::offline(usize::from(tpm2_protocol::constant::TPM_PCR_SELECT_MAX) * 8);
+    Ok(TpmPolicyExpression::parse(input, &context)?)
+}
+
+#[derive(Debug)]
+pub(super) struct PlainPolicy(Box<str>);
+
+impl FromStr for PlainPolicy {
+    type Err = anyhow::Error;
+
+    fn from_str(input: &str) -> Result<Self> {
+        parse_expression(input)?;
+        Ok(Self(input.into()))
+    }
+}
+
+impl AsRef<str> for PlainPolicy {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum PolicyArg {
-    Plain(String),
+    Plain(PlainPolicy),
     Signed(SignedBranch),
 }
 
@@ -76,7 +101,7 @@ impl FromStr for PolicyArg {
             .split_once(':')
             .filter(|(head, _)| !head.contains('('))
         else {
-            return Ok(Self::Plain(input.to_owned()));
+            return input.parse().map(Self::Plain);
         };
         let hash = hash.parse::<TpmHash>().context("invalid signer hash")?;
         ensure!(
@@ -97,11 +122,7 @@ impl FromStr for PolicyArg {
             + start;
         let (path, expression) = (&rest[..separator], &rest[separator + 1..]);
         ensure!(!path.is_empty(), "missing signing key");
-        // Validate now, then bind PCR selections to the device's bank width.
-        let context =
-            TpmPolicyContext::offline(usize::from(tpm2_protocol::constant::TPM_PCR_SELECT_MAX) * 8);
-        let expr = TpmPolicyExpression::parse(expression, &context)?;
-        check_branch(&expr, &mut None)?;
+        check_branch(&parse_expression(expression)?, &mut None)?;
         Ok(Self::Signed(SignedBranch {
             hash,
             path: path.into(),
@@ -170,7 +191,7 @@ impl ObjectPolicy {
         let mut suffix = Vec::new();
         for arg in args {
             if let PolicyArg::Plain(expr) = arg {
-                suffix.push(expr.as_str());
+                suffix.push(expr.as_ref());
             }
         }
         let branches = &args[..args.len() - suffix.len()];

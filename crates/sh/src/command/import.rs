@@ -7,6 +7,7 @@ use crate::{
     command::common::{
         Password, build_policy_command_list, default_symmetric, parse_import_attributes,
     },
+    command::policy::PlainPolicy,
     command::wrap::OuterWrap,
     error::device_err,
     io::{read_key_input, write_key_data, write_object},
@@ -64,7 +65,7 @@ pub struct Import {
 
     /// policy expression (repeat to combine with and)
     #[argh(option)]
-    policy: Vec<String>,
+    policy: Vec<PlainPolicy>,
 
     /// enable dictionary attack protection
     #[argh(switch)]

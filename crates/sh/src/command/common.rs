@@ -251,8 +251,8 @@ pub fn parse_import_attributes(
 ///
 /// Returns an error when policy parsing, name resolution, or PCR reading fails.
 #[allow(clippy::type_complexity)]
-pub fn build_policy_command_list(
-    expressions: &[String],
+pub(super) fn build_policy_command_list(
+    expressions: &[super::policy::PlainPolicy],
     task_state: &mut TaskState,
     device: &mut TpmDevice,
     name_alg: TpmAlgId,
