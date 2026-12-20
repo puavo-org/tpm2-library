@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use crate::{cli::Task, handle::ObjectHandle, io::write_binary, task::TaskContext};
+use crate::{
+    cli::Task, command::common::HexInput, handle::ObjectHandle, io::write_binary, task::TaskContext,
+};
 use anyhow::{Context, Result, bail, ensure};
 use argh::FromArgs;
 use openssl::{bn::BigNum, ecdsa::EcdsaSig};
@@ -15,6 +17,7 @@ use std::{
 };
 use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
+    constant::MAX_DIGEST_SIZE,
     data::{
         Tpm2bDigest, TpmAlgId, TpmCc, TpmRh, TpmSt, TpmaObject, TpmsSchemeHash, TpmtPublic,
         TpmtSigScheme, TpmtSignature, TpmtTkHashcheck, TpmuAsymScheme, TpmuPublicParms,
@@ -24,7 +27,7 @@ use tpm2_protocol::{
 };
 use zeroize::Zeroizing;
 
-/// Sign a message with an unrestricted RSA or ECC key.
+/// Sign a message or digest with an unrestricted RSA or ECC key.
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "sign", help_triggers("-h", "--help", "help"))]
 pub struct Sign {
@@ -39,6 +42,10 @@ pub struct Sign {
     /// message file (default: standard input)
     #[argh(option, short = 'I')]
     input: Option<PathBuf>,
+
+    /// sign a hexadecimal digest instead of hashing a message
+    #[argh(option)]
+    digest: Option<HexInput<MAX_DIGEST_SIZE>>,
 
     /// signature file (required if standard output is a terminal)
     #[argh(option, short = 'O')]
@@ -102,6 +109,15 @@ impl Sign {
     }
 
     fn digest(&self, hash: TpmHash) -> Result<Tpm2bDigest> {
+        if let Some(digest) = self.digest.as_deref() {
+            let size = hash.size();
+            ensure!(
+                digest.len() == size,
+                "expected {size} bytes for a {hash} digest, got {}",
+                digest.len()
+            );
+            return Ok(Tpm2bDigest::try_from(digest)?);
+        }
         let reader: &mut dyn Read = match &self.input {
             Some(path) => {
                 &mut File::open(path).with_context(|| format!("opening {}", path.display()))?
@@ -123,6 +139,14 @@ impl Sign {
 }
 
 impl Task for Sign {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.digest.is_none() || self.input.is_none(),
+            "invalid input: --digest and --input are mutually exclusive"
+        );
+        Ok(())
+    }
+
     fn requires_redirected_stdout(&self) -> bool {
         self.output.is_none()
     }

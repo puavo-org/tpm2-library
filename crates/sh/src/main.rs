@@ -146,7 +146,10 @@ fn parse_cli() -> TopLevel {
 fn redact_arguments(args: &[&str], message: &mut String) {
     for (index, arg) in args.iter().enumerate() {
         let option = arg.split_once('=').map_or(*arg, |(name, _)| name);
-        if !matches!(option, "-A" | "--auth" | "--password" | "--data") {
+        if !matches!(
+            option,
+            "-A" | "--auth" | "--password" | "--data" | "--digest"
+        ) {
             continue;
         }
         if option != *arg && message.contains(*arg) {

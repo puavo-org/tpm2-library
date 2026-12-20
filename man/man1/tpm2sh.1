@@ -393,9 +393,9 @@ The parent must be a persistent handle or a hierarchy.
 See
 .BR "KERNEL TRUSTED KEYS" .
 .TP
-.B sign \fIkey\fR [\fB\-\-scheme\fI hash:scheme\fR]
-Hash the message on the host and sign the digest in the TPM.
-The key must be an unrestricted RSA or ECC signing key.
+.B sign \fIkey\fR [\fB\-\-scheme\fI hash:scheme\fR] \
+[\fB\-I\fI file\fR | \fB\-\-digest\fI hex\fR] [\fB\-O\fI file\fR]
+Sign a digest in the TPM using an unrestricted RSA or ECC signing key.
 For a fixed scheme, the key specifies both the hash and the signature
 algorithm; omit
 .BR \-\-scheme .
@@ -409,7 +409,13 @@ for RSA, or
 .B sha256:ecdsa
 for ECC.
 .IP
-Read the message verbatim, including any final newline.
+Hash the message from standard input or
+.B \-I
+verbatim, including any final newline.
+With
+.BR \-\-digest ,
+sign the hexadecimal digest directly.
+Its length must match the signing hash.
 Write raw bytes for RSA or a DER sequence of two integers for ECDSA.
 Without
 .BR \-O ,
