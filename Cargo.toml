@@ -16,7 +16,7 @@ authors = ["Jarkko Sakkinen <jarkko.sakkinen@opinsys.fi>"]
 edition = "2024"
 repository = "https://github.com/puavo-org/tpm2-library"
 rust-version = "1.95"
-version = "1.7.4"
+version = "1.7.5"
 
 [workspace.dependencies]
 hex = "0.4"
@@ -26,11 +26,11 @@ pem = "4.0"
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3.10"
 thiserror = "2"
-tpm2-crypto = { version = "1.7.4", path = "crates/crypto" }
-tpm2-device = { version = "1.7.4", path = "crates/device" }
-tpm2-policy-language = { version = "1.7.4", path = "crates/policy-language" }
-tpm2-protocol = { version = "1.7.4", path = "crates/protocol" }
-tpm2-service = { version = "1.7.4", path = "crates/service" }
-tpm2-tpmkey = { version = "1.7.4", path = "crates/tpmkey" }
-tpm2-vtpm = { version = "1.7.4", path = "crates/vtpm" }
+tpm2-crypto = { version = "1.7.5", path = "crates/crypto" }
+tpm2-device = { version = "1.7.5", path = "crates/device" }
+tpm2-policy-language = { version = "1.7.5", path = "crates/policy-language" }
+tpm2-protocol = { version = "1.7.5", path = "crates/protocol" }
+tpm2-service = { version = "1.7.5", path = "crates/service" }
+tpm2-tpmkey = { version = "1.7.5", path = "crates/tpmkey" }
+tpm2-vtpm = { version = "1.7.5", path = "crates/vtpm" }
 zeroize = "1"
