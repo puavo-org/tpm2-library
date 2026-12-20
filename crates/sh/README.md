@@ -21,7 +21,8 @@ make install PREFIX="$HOME/.local"
 ### Windows
 
 Use the ZIP and `.sha256` file from the same release. For ARM64, replace
-`x64` with `arm64` in the filename.
+`x64` with `arm64` in the filename. Extract the entire ZIP into a trusted
+location. Keep both OpenSSL DLLs beside `tpm2sh.exe`.
 
 ```powershell
 $zip = 'tpm2sh-win32-x64.zip'

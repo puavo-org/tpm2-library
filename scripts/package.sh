@@ -36,7 +36,9 @@ for platform in "${platforms[@]}"; do
 		linux-*) require "$CONTAINER" ;;
 		win32-*)
 			for tool in "$CARGO" "${CARGO_ZIGBUILD:-cargo-zigbuild}" "${ZIG:-zig}" \
-				curl make perl llvm-readobj zip unzip; do require "$tool"; done ;;
+				curl gpg gpgv zstd llvm-readobj zip unzip; do
+				require "$tool"
+			done ;;
 	esac
 done
 

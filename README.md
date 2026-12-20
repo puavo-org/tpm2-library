@@ -64,8 +64,11 @@ four release packages below. To check just the Windows builds, run:
 make ci CI_PACKAGE=1 PLATFORMS='win32-x64 win32-arm64'
 ```
 
-Cross-compilation checks only the executable architecture and imports. Run
-the PowerShell example in [tpm2sh] on Windows to exercise the TPM through TBS.
+Windows packaging checks the architecture and imports of the executable and
+both DLLs. When the target CPU matches the Linux host, the build also requires
+Wine to run `tpm2sh.exe --version` from the extracted ZIP in a fresh prefix.
+To test TPM access through TBS, run the PowerShell example in [tpm2sh] on
+Windows.
 
 ### Replaying tests
 
@@ -148,18 +151,20 @@ Linux packages use Docker on Linux and `container` on macOS. Building for a
 foreign architecture requires emulation. The build runs `tpm2sh --version`
 from each AppImage or its extracted contents.
 
-Windows packages use Zig, `cargo-zigbuild`, Clippy, LLVM (`llvm-readobj`),
-Make, Perl, `curl`, `tar`, `shasum`, `zip`, and `unzip` on the build host.
-Install the Rust targets and cross-build driver with:
+Windows packages require Zig, `cargo-zigbuild`, Clippy, `llvm-readobj`,
+`curl`, `gpg`, `gpgv`, `shasum`, `tar`, `zstd`, `zip`, and `unzip` on the
+build host. Install the Rust targets and cross-build driver with:
 
 ```sh
 rustup target add x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm
 cargo install --locked cargo-zigbuild --version 0.23.0
 ```
 
-The build checks the OpenSSL source archive against a pinned SHA-256 digest
-and links OpenSSL statically. Each ZIP contains the executable, manual,
-README, and licenses. No separate OpenSSL installation is needed on Windows.
+The build downloads prebuilt OpenSSL packages from MSYS2 (CLANG64 for x64,
+CLANGARM64 for ARM64). Before extraction, it checks the pinned SHA-256 digests
+of the package and signing key and verifies the detached signature. Each ZIP
+includes `tpm2sh.exe`, the `libcrypto` and `libssl` DLLs, the manual, README,
+and licenses. No separate OpenSSL installation is needed on Windows.
 
 `make publish` requires `gh`, `jq`, and a signed version tag at `HEAD`. It
 builds missing packages, reuses complete packages, and rejects incomplete
