@@ -13,8 +13,7 @@ tpm2sh \- manage TPM 2.0 objects and measurements or serve a software TPM
 .SY tpm2sh
 .B serve
 .BI "\-\-state " directory
-.BI "\-\-socket " path
-.OP \-\-startup\-clear
+.BI "(\-\-socket " path " [\-\-startup\-clear] | \-\-vtpm\-proxy)"
 .YS
 .SY tpm2sh
 .RI [ command ]
@@ -42,7 +41,7 @@ do not open a TPM.
 .P
 On Linux,
 .B serve
-emulates a TPM for one QEMU guest without opening the host TPM.
+emulates a TPM for QEMU or the kernel vTPM proxy without opening the host TPM.
 It runs in the foreground.
 The optional
 .B selftest
@@ -539,11 +538,14 @@ or
 .BR \-A .
 It records changes and checks the result of rollback against a snapshot.
 .TP
-.BI "serve \-\-state " directory " \-\-socket " path " [\-\-startup\-clear]"
-Serve a TPM 2.0 emulator to one QEMU guest on Linux.
+.BI "serve \-\-state " directory " (\-\-socket " path " [\-\-startup\-clear]" \
+" | \-\-vtpm\-proxy)"
+Serve a TPM 2.0 emulator on Linux.
+Choose either a QEMU control socket or the kernel vTPM proxy.
+.IP
 .I directory
 holds the persistent emulator state.
-The server creates and locks it before opening the socket.
+The server creates and locks it before accepting commands.
 The directory must belong to the current user and must not be writable
 by other users.
 .B serve
@@ -556,7 +558,9 @@ The server updates
 atomically and rejects corrupt state at startup.
 Protect this file and its backups: it contains unencrypted hierarchy keys.
 .IP
-Use a new Unix control socket path in a private directory.
+For
+.BR \-\-socket ,
+use a new Unix control socket path in a private directory.
 The short option is
 .BR \-s .
 The server creates the socket with owner-only permissions.
@@ -569,6 +573,18 @@ Use
 only if guest firmware skips TPM startup.
 This issues Startup(CLEAR) at locality 0 on cold boot and leaves
 Startup(STATE) to the guest after Shutdown(STATE).
+.IP
+.B \-\-vtpm\-proxy
+requires the Linux tpm_vtpm_proxy driver, access to
+.B /dev/vtpmx
+and CAP_SYS_ADMIN.
+The server prints the assigned /dev/tpmN path to standard output.
+Registration is asynchronous. Wait for /dev/tpmrmN to appear before use.
+The kernel starts the TPM, so
+.B \-\-startup\-clear
+is valid only with
+.BR \-\-socket .
+Stopping the server removes both device nodes.
 .IP
 The emulator implements Startup, Shutdown, SelfTest, GetCapability, GetRandom,
 PCR_Read, PCR_Extend, PCR_Event, PCR_Reset, CreatePrimary, ReadPublic,
@@ -1007,6 +1023,14 @@ In PowerShell, run these commands from the extracted directory:
 \&.\etpm2sh.exe algorithm
 \&.\etpm2sh.exe random 32 \-O seed.bin
 .EE
+.SS Create a Linux vTPM proxy device
+.EX
+tpm2sh serve \-\-state ./proxy\-state \-\-vtpm\-proxy
+.EE
+.P
+If the server prints /dev/tpm1, wait for /dev/tpmrm1 to appear, then run
+.B tpm2sh \-d /dev/tpmrm1 read \-\-pcrs sha256:0
+in another terminal.
 .SS Serve a TPM to a QEMU guest
 On the Linux host, start the server in a private runtime directory:
 .P

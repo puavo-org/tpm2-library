@@ -45,7 +45,7 @@ zeroize.workspace = true
 libc = "0.2.177"
 rand = { version = "0.10", default-features = false, optional = true }
 rustix = { version = "1.1", features = ["fs", "process"] }
-tpm2-service = { workspace = true, features = ["qemu"] }
+tpm2-service = { workspace = true, features = ["qemu", "vtpm-proxy"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

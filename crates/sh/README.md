@@ -1,7 +1,8 @@
 # tpm2sh
 
 [tpm2sh(1)] manages TPM 2.0 keys, signs messages, seals data and verifies
-attestations. On Linux, `serve` emulates a TPM for one QEMU guest.
+attestations. On Linux, `serve` exposes a software TPM through a QEMU socket
+or a kernel TPM character device.
 
 ## Installation
 
@@ -62,7 +63,7 @@ cache and unseal them:
 ```
 
 [tpm2sh(1)] describes every command, the policy language, remote
-attestation, kernel trusted keys and the QEMU emulator.
+attestation, kernel trusted keys and the TPM emulator.
 [`examples/attestation`](examples/attestation) runs enrollment, credential
 activation and quote verification between a client and a verifier over
 TCP.

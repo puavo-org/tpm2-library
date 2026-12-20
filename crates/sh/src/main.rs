@@ -7,10 +7,10 @@
 //! Device commands use the Linux resource manager or Windows TPM Base
 //! Services. A context directory lets later invocations reuse a virtual handle.
 //!
-//! On Linux, `serve` connects the software TPM to QEMU through `tpm2-service`.
-//! Its state directory holds the guest's persistent TPM keys. The optional
-//! `selftest` command runs the same emulator in process without opening a
-//! socket or device.
+//! On Linux, `serve` connects the software TPM to QEMU or the kernel vTPM
+//! proxy through `tpm2-service`. Its state directory holds persistent TPM keys.
+//! The optional `selftest` command runs the same emulator in process without
+//! opening a socket or device.
 
 #![deny(clippy::all)]
 #![deny(clippy::pedantic)]

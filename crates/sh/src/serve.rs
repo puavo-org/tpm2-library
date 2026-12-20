@@ -4,10 +4,13 @@
 use crate::{TEARDOWN, emulator::PersistentEmulator};
 use anyhow::{Context, Result};
 use argh::FromArgs;
-use std::path::PathBuf;
-use tpm2_service::qemu::Qemu;
+use std::{
+    io::{self, Write},
+    path::PathBuf,
+};
+use tpm2_service::{qemu::Qemu, vtpm_proxy::VtpmProxy};
 
-/// Serve a TPM 2.0 emulator to one QEMU guest.
+/// Serve a TPM 2.0 emulator to QEMU or the Linux vTPM proxy.
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "serve", help_triggers("-h", "--help", "help"))]
 pub struct Serve {
@@ -16,14 +19,25 @@ pub struct Serve {
     state: PathBuf,
     /// path for the QEMU control socket
     #[argh(option, short = 's', arg_name = "path")]
-    socket: PathBuf,
-    /// issue Startup(CLEAR) on cold boot
+    socket: Option<PathBuf>,
+    /// create a Linux TPM device through /dev/vtpmx instead of a QEMU socket
+    #[argh(switch)]
+    vtpm_proxy: bool,
+    /// issue Startup(CLEAR) on cold boot for QEMU
     #[argh(switch)]
     startup_clear: bool,
 }
 
 impl Serve {
     pub(crate) fn run(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.socket.is_some() != self.vtpm_proxy,
+            "supply exactly one of --socket and --vtpm-proxy"
+        );
+        anyhow::ensure!(
+            !self.startup_clear || self.socket.is_some(),
+            "--startup-clear requires --socket"
+        );
         let directory = &self.state;
         anyhow::ensure!(
             !directory.as_os_str().is_empty(),
@@ -31,7 +45,14 @@ impl Serve {
         );
         let mut emulator = PersistentEmulator::open(directory, self.startup_clear)
             .with_context(|| format!("cannot open emulator state in {}", directory.display()))?;
-        Qemu::serve(&self.socket, &mut emulator, &TEARDOWN)
-            .with_context(|| format!("cannot serve QEMU on {}", self.socket.display()))
+        if let Some(socket) = &self.socket {
+            return Qemu::serve(socket, &mut emulator, &TEARDOWN)
+                .with_context(|| format!("cannot serve QEMU on {}", socket.display()));
+        }
+        let (proxy, device) = VtpmProxy::create().context("cannot create TPM via /dev/vtpmx")?;
+        writeln!(io::stdout().lock(), "/dev/tpm{}", device.number)?;
+        proxy
+            .run(&mut emulator, &TEARDOWN)
+            .context("serving Linux vTPM proxy")
     }
 }
