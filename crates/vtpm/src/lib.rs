@@ -176,9 +176,15 @@ impl VtpmKey {
         let (public, tail) = TpmtPublic::unmarshal(tail).map_err(VtpmError::Unmarshal)?;
         let (parent, tail) = TpmtPublic::unmarshal(tail).map_err(VtpmError::Unmarshal)?;
         let (context, tail) = TpmsContext::unmarshal(tail).map_err(VtpmError::Unmarshal)?;
-
+        // Let Drop scrub the context even if the remaining record is invalid.
+        let mut key = Self {
+            handle,
+            public,
+            parent,
+            context,
+            policy: Vec::new(),
+        };
         let (policy, tail) = vtpm_unmarshal_policy_list(tail)?;
-
         if !tail.is_empty() {
             return Err(VtpmError::Unmarshal(TpmError::TrailingData {
                 offset: buffer.len() - tail.len(),
@@ -186,13 +192,8 @@ impl VtpmKey {
             }));
         }
 
-        Ok(Self {
-            handle,
-            public,
-            parent,
-            context,
-            policy,
-        })
+        key.policy = policy;
+        Ok(key)
     }
 
     fn new(
@@ -202,9 +203,6 @@ impl VtpmKey {
         context: TpmsContext,
         policy: Vec<VtpmPolicyCommand>,
     ) -> Result<Self, VtpmError> {
-        if policy.len() > MAX_POLICY_COMMANDS {
-            return Err(VtpmError::TooManyPolicies(policy.len()));
-        }
         let key = Self {
             handle,
             public,
@@ -218,6 +216,9 @@ impl VtpmKey {
 
     /// Returns the exact serialized length of this cache record.
     fn serialized_len(&self) -> Result<usize, VtpmError> {
+        if self.policy.len() > MAX_POLICY_COMMANDS {
+            return Err(VtpmError::TooManyPolicies(self.policy.len()));
+        }
         let mut len = TpmUint32::SIZE
             + TpmSized::len(&self.handle)
             + TpmSized::len(&self.public)
