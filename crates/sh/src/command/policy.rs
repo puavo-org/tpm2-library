@@ -259,16 +259,15 @@ impl ObjectPolicy {
         let mut paths = Vec::new();
         let mut or_command = None;
         for (cmd, auths) in commands {
-            let step = policy_step(cmd, auths, context)?;
-            if step.cc() == TpmCc::PolicyOr {
+            if matches!(cmd, TpmCommandValue::PolicyOr(_)) {
                 paths.push(TpmKeyAuthPolicy::new(None, std::mem::take(&mut steps)));
-                or_command = Some(step);
-            } else {
-                steps.push(step);
+                or_command = Some((cmd, auths));
+                continue;
             }
+            steps.push(policy_step(cmd, auths, context)?);
         }
-        if let Some(or_command) = or_command {
-            steps.insert(0, or_command);
+        if let Some((cmd, auths)) = or_command {
+            steps.insert(0, policy_step(cmd, auths, context)?);
         }
         Ok(Self {
             digest: compiled.digest(),
