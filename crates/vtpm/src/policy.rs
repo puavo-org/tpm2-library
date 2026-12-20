@@ -52,12 +52,11 @@ impl VtpmPolicyCommand {
             }
             TpmCc::PolicySecret => unmarshal_exact(cc, body).map(Self::Secret),
             _ => {
-                let parameters = VtpmPolicyParameters {
+                VtpmPolicyParameters::decode(cc, body)?;
+                Ok(Self::Parameters(VtpmPolicyParameters {
                     cc,
                     body: body.to_vec(),
-                };
-                parameters.to_command()?;
-                Ok(Self::Parameters(parameters))
+                }))
             }
         }
     }
@@ -154,7 +153,7 @@ impl VtpmPolicyCommand {
                 expiration: TpmInt32::new(0),
                 handles: [secret.object_handle_hint, ZERO_HANDLE],
             })),
-            Self::Parameters(parameters) => parameters.to_command(),
+            Self::Parameters(params) => VtpmPolicyParameters::decode(params.cc, &params.body),
         }
     }
 
@@ -200,9 +199,7 @@ impl VtpmPolicyParameters {
         &self.body
     }
 
-    fn to_command(&self) -> Result<TpmCommandValue, VtpmError> {
-        let cc = self.cc;
-        let body = self.body.as_slice();
+    fn decode(cc: TpmCc, body: &[u8]) -> Result<TpmCommandValue, VtpmError> {
         let handles = [ZERO_HANDLE];
         let empty = || {
             if body.is_empty() {
@@ -295,11 +292,9 @@ impl VtpmPolicyParameters {
     /// `operandB || offset || operation`, where `operandB` has no size prefix
     /// and spans the bytes before the trailing `offset` and `operation`.
     fn decode_counter_timer(body: &[u8]) -> Result<(Tpm2bMaxBuffer, TpmUint16, TpmEo), VtpmError> {
-        let operand_len = body
-            .len()
-            .checked_sub(TpmUint16::SIZE + TpmEo::SIZE)
+        let (operand_b, rest) = body
+            .split_last_chunk::<{ TpmUint16::SIZE + TpmEo::SIZE }>()
             .ok_or(VtpmError::InvalidPolicy(TpmCc::PolicyCounterTimer))?;
-        let (operand_b, rest) = body.split_at(operand_len);
         let operand_b = Tpm2bMaxBuffer::try_from(operand_b)
             .map_err(|_| VtpmError::InvalidPolicy(TpmCc::PolicyCounterTimer))?;
         let (offset, rest) = TpmUint16::unmarshal(rest).map_err(VtpmError::Unmarshal)?;
