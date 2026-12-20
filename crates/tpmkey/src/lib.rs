@@ -266,11 +266,7 @@ impl TpmKeyFile {
     /// Sets the `authPolicy` entries or removes the field for an empty list.
     #[must_use]
     pub fn with_auth_policy(mut self, auth_policy: Vec<TpmKeyAuthPolicy>) -> Self {
-        self.auth_policy = if auth_policy.is_empty() {
-            None
-        } else {
-            Some(auth_policy)
-        };
+        self.auth_policy = (!auth_policy.is_empty()).then_some(auth_policy);
         self
     }
 
@@ -485,23 +481,17 @@ impl TpmKeyFile {
     }
 
     fn to_asn1(&self) -> TpmKeyAsn1 {
-        let policy = if self.policy.is_empty() {
-            None
-        } else {
-            Some(self.policy.iter().map(TpmKeyCommandAsn1::from).collect())
-        };
-
-        let auth_policy_asn1 = self
-            .auth_policy
-            .as_ref()
-            .map(|list| list.iter().map(TpmAuthPolicyAsn1::from).collect::<Vec<_>>());
-
+        let policy = (!self.policy.is_empty())
+            .then(|| self.policy.iter().map(TpmKeyCommandAsn1::from).collect());
+        let auth_policy = self
+            .auth_policy()
+            .map(|list| list.iter().map(TpmAuthPolicyAsn1::from).collect());
         TpmKeyAsn1 {
             key_type: self.kind.oid(),
             empty_auth: self.empty_auth.then_some(true),
             policy,
             secret: self.secret().map(OctetString::from_slice),
-            auth_policy: auth_policy_asn1,
+            auth_policy,
             description: self.description.as_deref().map(Utf8String::from),
             rsa_parent: self.rsa_parent.then_some(true),
             parent: self.parent.into(),
@@ -524,7 +514,6 @@ impl TpmKeyFile {
         }
 
         kind.validate_secret(asn1.secret.as_deref())?;
-        let secret = asn1.secret.as_deref().map(EncodedField::copy);
 
         let policy = asn1
             .policy
@@ -543,21 +532,18 @@ impl TpmKeyFile {
             })
             .transpose()?;
 
-        let empty_auth = asn1.empty_auth.unwrap_or_default();
-        let rsa_parent = asn1.rsa_parent.unwrap_or_default();
-
         Ok(Self {
             kind,
             public: EncodedField::copy(&asn1.pubkey),
             private: EncodedField::copy(&asn1.privkey),
             public_alg,
             parent: TpmHandle::new(asn1.parent),
-            empty_auth,
+            empty_auth: asn1.empty_auth.unwrap_or_default(),
             policy,
             auth_policy,
-            secret,
+            secret: asn1.secret.as_deref().map(EncodedField::copy),
             description: asn1.description,
-            rsa_parent,
+            rsa_parent: asn1.rsa_parent.unwrap_or_default(),
         })
     }
 }
