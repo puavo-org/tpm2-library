@@ -482,32 +482,24 @@ A binding failure terminates the command.
 Reset the dictionary attack lockout counter.
 .TP
 .B selftest \fR[\fB\-\-seed\fI n\fR] [\fB\-\-cases\fI n\fR] [\fB\-\-steps\fI n\fR]
-Run model-based shell tests against a fresh in-process TPM emulator.
-This command requires a Linux build with the
+Run shell tests in an isolated emulator (Linux builds with the
 .B selftest
-Cargo feature.
-Case and step counts must be positive.
-The defaults are a random seed, 8 cases, and 16 steps per case.
-Supply a decimal or hexadecimal seed to replay a run.
-.IP
-The test uses neither the host TPM nor the kernel keyring.
-It ignores the device path and environment settings and manages its own
-cache and authorization. Do not pass
+feature only). The host TPM and kernel keyring are not used.
+The default is 8 cases of 16 steps each. Both counts must be positive.
+Supply a decimal or hexadecimal seed to replay a run; otherwise the seed
+is random. The command ignores device and environment settings and rejects
 .B \-\-vtpm
-or
+and
 .BR \-A .
-It records changes and checks the result of rollback against a snapshot.
 .TP
 .BI "serve \-\-state " directory " (\-\-socket " path " [\-\-startup\-clear]" \
 " | \-\-vtpm\-proxy) " \
 "[\-\-ca\-cert " file " \-\-ca\-key " file "] " profile
-Run the emulator on Linux.
-Choose either a QEMU control socket or the kernel vTPM proxy.
-Pass the chip profile as a single Varlink parameters object encoded in JSON
-(maximum 16 KiB).
-All fields are required.
-The server rejects unknown fields, duplicate entries and unsupported features
-before opening the state directory.
+Run the emulator on Linux with either a QEMU socket or the kernel vTPM proxy.
+Pass the profile as one JSON object (up to 16 KiB). Start with
+.I crates/sh/examples/serve.json
+for the full command set. All fields are required. Unknown fields,
+duplicate entries and unsupported features are rejected.
 .IP
 Use printable ASCII for
 .B manufacturer
@@ -541,14 +533,9 @@ Use an empty array for each disabled family's sizes or curves.
 .IP
 Include Startup, Shutdown, SelfTest, GetCapability, GetRandom, PCR_Read
 and PCR_Extend.
-List each additional command and its dependencies explicitly.
-For example, PolicyAuthorize requires StartAuthSession and VerifySignature;
-VerifySignature requires LoadExternal.
-Quote requires Load.
-Load requires Create, which requires CreatePrimary.
-ActivateCredential requires Load and PolicySecret.
-PolicySecret requires StartAuthSession.
-Enable NV_Read and NV_ReadPublic together.
+List dependencies explicitly. For example, Quote requires Load, Load
+requires Create, and Create requires CreatePrimary. Enable NV_Read and
+NV_ReadPublic together.
 .IP
 To provision a new state, pass a PEM manufacturer CA certificate with
 .B \-\-ca\-cert
@@ -567,11 +554,8 @@ using the index or owner handle with an empty password.
 The indices are write-locked.
 Without provisioning, the indices are absent.
 .IP
-.I directory
-holds the persistent emulator state.
-The server creates and locks it before accepting commands.
-The directory must belong to the current user and must not be writable
-by other users.
+The server creates and locks the state directory. You must own it and
+other users must not have write access.
 .B serve
 rejects
 .B \-\-vtpm
@@ -580,21 +564,15 @@ and
 The server updates
 .I emulator.state
 atomically and rejects corrupt state at startup.
-Use a new directory when changing the profile or state format.
-Whitespace, object field order and the order of entries
-in feature lists do not affect the profile identity.
-Protect this file and its backups: it contains unencrypted hierarchy keys.
+Protect the file and backups: they contain unencrypted hierarchy keys.
+Use a new directory when changing the profile or state format. Whitespace,
+field order and feature list order do not affect profile identity.
 .IP
 For
-.BR \-\-socket ,
-use a new Unix control socket path in a private directory.
-The short option is
-.BR \-s .
-The server creates the socket with owner-only permissions.
-After accepting the control connection, it removes the listening socket.
-QEMU passes a second socket for command and response frames.
-The server exits when the control connection closes or QEMU requests
-shutdown.
+.BR \-s " or " \-\-socket ,
+choose an unused Unix socket path in a private directory.
+The owner-only socket accepts one QEMU connection and is then unlinked.
+The server exits on disconnect or shutdown.
 Use
 .B \-\-startup\-clear
 only if guest firmware skips TPM startup.
@@ -613,16 +591,7 @@ is valid only with
 .BR \-\-socket .
 Stopping the server removes both device nodes.
 .IP
-The full profile in crates/sh/examples/serve.json enables
-Startup, Shutdown, SelfTest, GetCapability, GetRandom,
-PCR_Read, PCR_Extend, PCR_Event, PCR_Reset, CreatePrimary, ReadPublic,
-EvictControl, FlushContext, Create, Load, Quote, Unseal, StartAuthSession,
-PolicyPCR, PolicyPassword, PolicyAuthValue, PolicyRestart, PolicyOR,
-PolicyGetDigest, LoadExternal, VerifySignature, PolicyAuthorize,
-PolicyCommandCode, PolicySecret, ActivateCredential, NV_Read, NV_ReadPublic,
-ContextSave and
-ContextLoad.
-Its SHA-256 bank has 24 PCRs.
+The emulator has 24 SHA-256 PCRs.
 PCR_Reset accepts PCRs 16 and 23 at localities 0 to 3, PCRs 17 to 19 at
 locality 4 and PCRs 20 to 22 at localities 2 to 4.
 CreatePrimary supports ECC P-256 and RSA-2048 storage templates with
@@ -633,28 +602,14 @@ PolicySecret accepts the endorsement hierarchy, zero expiration and an
 empty cpHash.
 ActivateCredential requires separate authorizations for the AK and EK.
 An AK with ADMIN_WITH_POLICY requires a policy bound to ActivateCredential.
-Storage primaries and sealed objects support SHA-512, SHA-384, SHA-256 and
-SHA-1 Names.
-Create and Load bind sealed data and restricted signing keys to a storage
-primary.
-Quote signs the nonce, PCR selection and digest, qualified signer, clock
-information and firmware version.
-It supports ECDSA on P-256 and RSASSA or RSA-PSS on RSA-2048.
-The signing hash must match the key's SHA-256, SHA-384 or SHA-512 Name
-algorithm.
-Quote and Unseal accept a password, HMAC or matching policy as allowed by
-the object.
-PolicyPassword requires the object's password in addition to the policy digest.
-PolicyAuthValue uses the authorization value for command and response HMACs.
-PolicyOR accepts two to eight branch digests.
-PolicyRestart clears policy assertions without releasing the session.
-LoadExternal accepts public P-256 and RSA-2048 signing keys under the
-owner hierarchy.
-VerifySignature checks ECDSA, RSASSA and RSA-PSS signatures and issues
-verification tickets.
-PolicyAuthorize checks the ticket, policy digest and reference without
-clearing the restrictions imposed by PolicyCommandCode.
+Storage primaries and sealed objects support SHA-1, SHA-256, SHA-384 and
+SHA-512 Names. Quote supports ECDSA on P-256 and RSASSA or RSA-PSS on
+RSA-2048. The signing hash must match the key's SHA-256, SHA-384 or SHA-512
+Name algorithm.
+LoadExternal accepts public P-256 and RSA-2048 signing keys under the owner
+hierarchy. PolicyAuthorize retains PolicyCommandCode restrictions.
 A PCR update invalidates an outstanding PCR assertion.
+.IP
 The emulator supports three unbound HMAC, policy or trial sessions using
 SHA-512, SHA-384, SHA-256 or legacy SHA-1.
 Guests can salt sessions with an ECC P-256 storage primary and use AES-128-CFB

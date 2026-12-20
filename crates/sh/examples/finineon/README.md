@@ -4,13 +4,9 @@
 certificates under this root. Keep it out of production trust stores.
 The root and its signed, empty CRL expire on 1 January 2041.
 
-`profile.json` models a subset of the Infineon OPTIGA TPM SLB 9672
-(FW16.xx datasheet, revision 1.5, pages 20, 27, 28 and 32). It uses the
-manufacturer ID `FNOY`, firmware 16.25 (build `0x4D3E`, uncertified) and
-one bank of 24 SHA-256 PCRs. The emulator supports AES-128-CFB, RSA-2048
-and NIST P-256. It provisions the RSA-2048 and P-256 EK certificates at
-`0x01C00002` and `0x01C0000A`. The chip also ships with RSA-3072 and
-P-384 EK certificates and supports PCR bank reallocation.
+`profile.json` models a subset of the Infineon OPTIGA TPM SLB 9672 with
+24 SHA-256 PCRs. The emulator provisions RSA-2048 and P-256 EK certificates
+at NV indices `0x01C00002` and `0x01C0000A`, respectively.
 
 ## Provision the emulator
 
