@@ -21,19 +21,33 @@ or the Linux vTPM proxy.
 
 `tpm2-protocol` and the synchronous `tpm2-service` API need only `core`.
 The `dispatcher` feature requires `alloc` and the host adapters require `std`.
-`tpm2-crypto` requires OpenSSL.
+`tpm2-crypto` uses OpenSSL by default.
 
 ## Build and test
 
 ```sh
 make
 make ci
-cargo doc --workspace --all-features --no-deps
+cargo doc --workspace --no-deps
 ```
+
+Select exactly one host crypto backend. The default (`openssl`) keeps all
+existing algorithms. For AWS-LC on Linux, choose one of these builds:
+
+```sh
+cargo build --locked -p tpm2sh --no-default-features --features aws-lc
+cargo build --locked -p tpm2sh --no-default-features --features aws-lc-fips
+```
+
+Both AWS-LC builds use the `openssl` crate's AWS-LC bindings and omit host
+support for SM2, SM3, P-192 and Brainpool. EK verification requires RSA
+PKCS#1 or ECDSA signatures with SHA-256, SHA-384 or SHA-512, and issuer-signed
+OCSP responses or valid CRLs.
 
 `make ci` checks README line lengths, builds with `Cargo.lock`, runs the
 protocol wire tests and the shell selftest, checks Clippy and rustfmt, and
-builds and tests the API documentation.
+builds and tests the API documentation. It exercises all three backends and
+requires CMake, Go and libclang in addition to the OpenSSL build dependencies.
 No TPM is required. On macOS, the checks run in a Linux container. Set
 `CONTAINER` to select the container runtime. `CI_MSRV=1 make ci` also uses
 `rustup` to build and run the wire tests with the Rust version in `Cargo.toml`.

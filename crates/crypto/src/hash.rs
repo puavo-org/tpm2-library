@@ -34,6 +34,7 @@ pub enum TpmHash {
     /// SHA-512, 64 bytes.
     Sha512,
     /// SM3, 32 bytes.
+    #[cfg(not(any(feature = "aws-lc", feature = "aws-lc-fips")))]
     Sm3_256,
     /// SHA3-256, 32 bytes.
     Sha3_256,
@@ -58,6 +59,7 @@ impl TryFrom<TpmAlgId> for TpmHash {
             TpmAlgId::Sha256 => Ok(Self::Sha256),
             TpmAlgId::Sha384 => Ok(Self::Sha384),
             TpmAlgId::Sha512 => Ok(Self::Sha512),
+            #[cfg(not(any(feature = "aws-lc", feature = "aws-lc-fips")))]
             TpmAlgId::Sm3_256 => Ok(Self::Sm3_256),
             TpmAlgId::Sha3_256 => Ok(Self::Sha3_256),
             TpmAlgId::Sha3_384 => Ok(Self::Sha3_384),
@@ -77,6 +79,7 @@ impl From<TpmHash> for TpmAlgId {
             TpmHash::Sha256 => Self::Sha256,
             TpmHash::Sha384 => Self::Sha384,
             TpmHash::Sha512 => Self::Sha512,
+            #[cfg(not(any(feature = "aws-lc", feature = "aws-lc-fips")))]
             TpmHash::Sm3_256 => Self::Sm3_256,
             TpmHash::Sha3_256 => Self::Sha3_256,
             TpmHash::Sha3_384 => Self::Sha3_384,
@@ -97,6 +100,7 @@ impl From<TpmHash> for MessageDigest {
             TpmHash::Sha256 => MessageDigest::sha256(),
             TpmHash::Sha384 => MessageDigest::sha384(),
             TpmHash::Sha512 => MessageDigest::sha512(),
+            #[cfg(not(any(feature = "aws-lc", feature = "aws-lc-fips")))]
             TpmHash::Sm3_256 => MessageDigest::sm3(),
             TpmHash::Sha3_256 => MessageDigest::sha3_256(),
             TpmHash::Sha3_384 => MessageDigest::sha3_384(),

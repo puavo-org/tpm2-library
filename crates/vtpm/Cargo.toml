@@ -9,6 +9,12 @@ repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
+[features]
+default = ["openssl"]
+openssl = ["tpm2-crypto/openssl"]
+aws-lc = ["tpm2-crypto/aws-lc"]
+aws-lc-fips = ["tpm2-crypto/aws-lc-fips"]
+
 [dependencies]
 log.workspace = true
 tempfile.workspace = true

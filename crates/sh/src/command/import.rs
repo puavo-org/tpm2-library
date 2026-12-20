@@ -208,6 +208,11 @@ impl Import {
         let der = der.ok_or_else(|| anyhow!("no supported private key found in PEM"))?;
         let key = PKey::private_key_from_der(&der).context("invalid DER private key")?;
         drop(der);
+        let ec_ids = [
+            Id::EC,
+            #[cfg(feature = "openssl")]
+            Id::SM2,
+        ];
         match key.id() {
             Id::RSA | Id::RSA_PSS => {
                 let (key, private) = TpmRsaExternalKey::from_private_key(key.rsa()?.as_ref())?;
@@ -218,7 +223,7 @@ impl Import {
                     TpmuSensitiveComposite::Rsa(private),
                 ))
             }
-            Id::EC | Id::SM2 => {
+            id if ec_ids.contains(&id) => {
                 let (key, private) = TpmEccExternalKey::from_private_key(key.ec_key()?.as_ref())?;
                 let template = self
                     .resolve_import_template(ImportKeyShape::Ecc(key.curve().into()), name_alg)?;

@@ -34,6 +34,7 @@ impl Trust {
     pub fn load(directory: &Path) -> Result<Self> {
         let mut roots = X509StoreBuilder::new()?;
         let mut params = X509VerifyParam::new()?;
+        #[cfg(feature = "openssl")]
         params.set_auth_level(2);
         params.set_depth(MAX_ISSUERS);
         params.set_flags(X509VerifyFlags::X509_STRICT | X509VerifyFlags::CHECK_SS_SIGNATURE)?;

@@ -63,21 +63,25 @@ $CARGO build --workspace --locked
 printf '==> protocol wire models\n'
 $CARGO test -p tpm2-protocol --locked --test message --test return_code
 
-printf '==> tpm2sh emulator selftest\n'
-$CARGO run --locked -p tpm2sh --features selftest -- selftest --seed 0x1234
-
-printf '==> cargo clippy\n'
-$CARGO clippy --workspace --all-targets --locked --features tpm2sh/selftest
-
 printf '==> cargo fmt --check\n'
 $CARGO fmt --check
 
-printf '==> cargo doc\n'
-RUSTDOCFLAGS="${RUSTDOCFLAGS:-} -D warnings" \
-	$CARGO doc --workspace --all-features --no-deps --locked
+for backend in aws-lc aws-lc-fips openssl; do
+	backend_flags=(--locked --no-default-features --features "$backend")
+	printf '==> %s: emulator selftest\n' "$backend"
+	$CARGO run "${backend_flags[@]}" -p tpm2sh --features selftest -- selftest --seed 0x1234
 
-printf '==> cargo test --doc\n'
-$CARGO test --workspace --all-features --doc --locked
+	flags=("${backend_flags[@]}" --workspace --features "tpm2sh/selftest,tpm2-service/dispatcher")
+	printf '==> %s: cargo clippy\n' "$backend"
+	$CARGO clippy "${flags[@]}" --all-targets
+
+	printf '==> %s: cargo doc\n' "$backend"
+	RUSTDOCFLAGS="${RUSTDOCFLAGS:-} -D warnings" \
+		$CARGO doc "${flags[@]}" --no-deps
+
+	printf '==> %s: cargo test --doc\n' "$backend"
+	$CARGO test "${flags[@]}" --doc
+done
 
 if [[ -n "${CI_MSRV:-}" ]]; then
 	version="$(sed -n 's/^rust-version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml)"

@@ -8,15 +8,14 @@ use openssl::{
     hash::MessageDigest,
     nid::Nid,
     ocsp::{OcspCertId, OcspCertStatus, OcspFlag, OcspRequest, OcspResponse, OcspResponseStatus},
-    ssl::SslFiletype,
     stack::Stack,
     x509::{
         X509, X509Crl, X509Ref, X509StoreContext,
-        store::{X509Lookup, X509StoreBuilder},
+        store::{X509Store, X509StoreBuilder},
         verify::{X509VerifyFlags, X509VerifyParam},
     },
 };
-use std::{io::Write, path::PathBuf};
+use std::path::PathBuf;
 
 enum Status {
     Good,
@@ -24,14 +23,39 @@ enum Status {
 }
 
 // The full path was verified first. Pin each check to its actual issuer.
-fn issuer_store(issuer: &X509Ref, flags: X509VerifyFlags) -> Result<X509StoreBuilder> {
+fn issuer_store(issuer: &X509Ref, crl: Option<&X509Crl>) -> Result<X509Store> {
     let mut store = X509StoreBuilder::new()?;
     store.add_cert(issuer.to_owned())?;
     let mut params = X509VerifyParam::new()?;
+    #[cfg(feature = "openssl")]
     params.set_auth_level(2);
-    params.set_flags(X509VerifyFlags::PARTIAL_CHAIN | flags)?;
+    let mut flags = X509VerifyFlags::PARTIAL_CHAIN;
+    if let Some(crl) = crl {
+        flags |= X509VerifyFlags::CRL_CHECK;
+        #[cfg(feature = "openssl")]
+        {
+            use openssl::{ssl::SslFiletype, x509::store::X509Lookup};
+            use std::io::Write;
+
+            let mut file = tempfile::NamedTempFile::new()?;
+            file.write_all(&crl.to_pem()?)?;
+            let path = file.path().to_str().context("CRL path must be UTF-8")?;
+            store
+                .add_lookup(X509Lookup::file())?
+                .load_crl_file(path, SslFiletype::PEM)?;
+        }
+        #[cfg(not(feature = "openssl"))]
+        {
+            use foreign_types::ForeignType;
+
+            if unsafe { openssl_sys::X509_STORE_add_crl(store.as_ptr(), crl.as_ptr()) } != 1 {
+                return Err(openssl::error::ErrorStack::get().into());
+            }
+        }
+    }
+    params.set_flags(flags)?;
     store.set_param(&params)?;
-    Ok(store)
+    Ok(store.build())
 }
 
 fn ocsp(cert: &X509Ref, issuer: &X509Ref, discovery: &mut Discovery) -> Result<Status> {
@@ -46,7 +70,7 @@ fn ocsp(cert: &X509Ref, issuer: &X509Ref, discovery: &mut Discovery) -> Result<S
     request.add_id(id()?)?;
     let request = request.to_der()?;
     let expected = id()?;
-    let store = issuer_store(issuer, X509VerifyFlags::empty())?.build();
+    let store = issuer_store(issuer, None)?;
     let mut issuers = Stack::new()?;
     issuers.push(issuer.to_owned())?;
     discovery.obtain(Resource::Ocsp(&request), urls, |bytes| {
@@ -56,7 +80,10 @@ fn ocsp(cert: &X509Ref, issuer: &X509Ref, discovery: &mut Discovery) -> Result<S
             "OCSP request failed"
         );
         let basic = response.basic()?;
-        basic.verify(&issuers, &store, OcspFlag::NO_EXPLICIT)?;
+        let flags = OcspFlag::NO_EXPLICIT;
+        #[cfg(not(feature = "openssl"))]
+        let flags = flags | OcspFlag::NO_INTERN;
+        basic.verify(&issuers, &store, flags)?;
         let status = basic
             .find_status(&expected)
             .context("OCSP response for another certificate")?;
@@ -79,16 +106,10 @@ fn decode_crl(bytes: &[u8]) -> Result<X509Crl> {
 fn check_crl(cert: &X509Ref, issuer: &X509Ref, crl: &X509Crl) -> Result<Status> {
     ensure!(crl.next_update().is_some(), "CRL has no expiry");
     // OpenSSL checks the signature, validity, key usage and distribution point.
-    let mut store = issuer_store(issuer, X509VerifyFlags::CRL_CHECK)?;
-    let mut file = tempfile::NamedTempFile::new()?;
-    file.write_all(&crl.to_pem()?)?;
-    let path = file.path().to_str().context("CRL path must be UTF-8")?;
-    store
-        .add_lookup(X509Lookup::file())?
-        .load_crl_file(path, SslFiletype::PEM)?;
+    let store = issuer_store(issuer, Some(crl))?;
     let mut ctx = X509StoreContext::new()?;
     let untrusted = Stack::new()?;
-    ctx.init(&store.build(), cert, &untrusted, |ctx| {
+    ctx.init(&store, cert, &untrusted, |ctx| {
         if ctx.verify_cert()? {
             Ok(Ok(Status::Good))
         } else if ctx.error().as_raw() == openssl_sys::X509_V_ERR_CERT_REVOKED {

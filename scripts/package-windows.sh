@@ -42,7 +42,9 @@ cp LICENSE.txt "$bundle/LICENSE-OpenSSL.txt"
 cd "$src"
 export OPENSSL_DIR=$work/install OPENSSL_STATIC=1
 zigbuild=${CARGO_ZIGBUILD:-cargo-zigbuild}
-"$zigbuild" clippy --locked --target "$target" --workspace --all-targets --all-features
+"$zigbuild" clippy --locked --target "$target" --workspace --all-targets \
+	--features tpm2sh/selftest,tpm2-service/dispatcher,tpm2-service/in-process \
+	--features tpm2-service/qemu,tpm2-service/vtpm-proxy
 if [[ $platform == win32-arm64 ]]; then
 	# Zig does not link the unwinder requested by Rust's gnullvm target implicitly.
 	"$zigbuild" rustc --locked --release --target "$target" -p tpm2sh -- -C link-arg=-lunwind

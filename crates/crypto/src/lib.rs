@@ -50,6 +50,13 @@
 #![deny(clippy::pedantic)]
 #![deny(missing_docs)]
 
+#[cfg(any(
+    not(any(feature = "openssl", feature = "aws-lc", feature = "aws-lc-fips")),
+    all(feature = "openssl", any(feature = "aws-lc", feature = "aws-lc-fips")),
+    all(feature = "aws-lc", feature = "aws-lc-fips"),
+))]
+compile_error!("select exactly one crypto backend: openssl, aws-lc or aws-lc-fips");
+
 mod ecc;
 mod error;
 mod hash;

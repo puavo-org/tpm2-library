@@ -140,6 +140,42 @@ impl EndorsementKey {
     pub(crate) fn check_issuer(issuer: &X509Ref) -> Result<()> {
         const ANY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.37.0");
         let ca = Certificate::from_der(&issuer.to_der()?)?.tbs_certificate;
+        #[cfg(not(feature = "openssl"))]
+        {
+            use x509_cert::ext::pkix::SubjectKeyIdentifier;
+
+            ensure!(
+                ca.version == Version::V3 && !ca.subject.is_empty() && !ca.issuer.is_empty(),
+                "invalid EK issuer certificate"
+            );
+            ensure!(
+                ca.get::<SubjectKeyIdentifier>()?
+                    .is_some_and(|(critical, id)| !critical && !id.0.as_bytes().is_empty()),
+                "invalid EK issuer subject key identifier"
+            );
+            match ca.get::<AuthorityKeyIdentifier>()? {
+                Some((false, aki)) if aki.key_identifier.is_some() => (),
+                None if ca.subject == ca.issuer => (),
+                _ => bail!("invalid EK issuer authority key identifier"),
+            }
+            let key = issuer.public_key()?;
+            ensure!(
+                match key.id() {
+                    Id::RSA | Id::RSA_PSS => key.bits() >= 2048,
+                    Id::EC => key.bits() >= 224,
+                    _ => false,
+                },
+                "weak or unsupported EK issuer key"
+            );
+            ensure!(
+                ca.get::<BasicConstraints>()?
+                    .is_some_and(|(critical, bc)| critical && bc.ca)
+                    && ca
+                        .get::<KeyUsage>()?
+                        .is_some_and(|(_, usage)| usage.key_cert_sign()),
+                "invalid EK issuer constraints or key usage"
+            );
+        }
         if let Some((_, usage)) = ca.get::<ExtendedKeyUsage>()? {
             ensure!(
                 usage.0.contains(&Self::EK_CERTIFICATE) || usage.0.contains(&ANY_USAGE),
@@ -152,6 +188,21 @@ impl EndorsementKey {
     fn verify_issuers(chain: Option<&openssl::stack::StackRef<X509>>) -> Result<Vec<X509>> {
         let chain = chain.context("missing verified EK certificate chain")?;
         ensure!(chain.len() >= 2, "EK certificate must be issued by a CA");
+        #[cfg(not(feature = "openssl"))]
+        for cert in chain.iter().take(chain.len() - 1) {
+            ensure!(
+                matches!(
+                    cert.signature_algorithm().object().nid(),
+                    Nid::SHA256WITHRSAENCRYPTION
+                        | Nid::SHA384WITHRSAENCRYPTION
+                        | Nid::SHA512WITHRSAENCRYPTION
+                        | Nid::ECDSA_WITH_SHA256
+                        | Nid::ECDSA_WITH_SHA384
+                        | Nid::ECDSA_WITH_SHA512
+                ),
+                "weak or unsupported EK certificate signature"
+            );
+        }
         for issuer in chain.iter().skip(1) {
             Self::check_issuer(issuer)?;
         }
