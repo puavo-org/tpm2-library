@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     io::{read_key_input, write_object},
-    task::{TaskState, policy_step},
+    task::TaskState,
 };
 use anyhow::{Context, Result, bail, ensure};
 use openssl::{
@@ -23,17 +23,22 @@ use tpm2_crypto::{
     TpmEccExternalKey, TpmExternalKey, TpmHash, TpmPublicTemplate, TpmRsaExternalKey,
 };
 use tpm2_device::TpmDevice;
-use tpm2_policy_language::{TpmCompiledPolicy, TpmPolicyContext, TpmPolicyExpression};
+use tpm2_policy_language::{
+    TpmCompiledPolicy, TpmPolicyContext, TpmPolicyError, TpmPolicyExpression,
+};
 use tpm2_protocol::{
+    TpmWriter,
+    constant::TPM_MAX_COMMAND_SIZE,
     data::{
-        Tpm2bDigest, Tpm2bName, Tpm2bPublic, TpmAlgId, TpmCc, TpmaObject, TpmsSignatureEcc,
-        TpmsSignatureRsa, TpmtEccScheme, TpmtRsaScheme, TpmtSignature, TpmuPublicParms,
-        TpmuSignature,
+        Tpm2bDigest, Tpm2bName, Tpm2bPublic, TpmAlgId, TpmCc, TpmHt, TpmSt, TpmaObject,
+        TpmsSignatureEcc, TpmsSignatureRsa, TpmtEccScheme, TpmtRsaScheme, TpmtSignature,
+        TpmuPublicParms, TpmuSignature,
     },
-    frame::TpmCommandValue,
+    frame::{TpmAuthCommands, TpmCommand, TpmCommandValue},
 };
 use tpm2_tpmkey::{TpmKeyAuthPolicy, TpmKeyFile, TpmKeyPolicyCommand};
-use tpm2_vtpm::VtpmPolicyAuthorizeCommand;
+use tpm2_vtpm::{VtpmPolicyAuthorizeCommand, VtpmPolicyCommand};
+use zeroize::Zeroizing;
 
 #[derive(Default)]
 pub(super) struct ObjectPolicy {
@@ -192,10 +197,39 @@ pub(super) fn validate(args: &[PolicyArg]) -> Result<()> {
     Ok(())
 }
 
+fn policy_step(
+    cmd: &TpmCommandValue,
+    auths: &TpmAuthCommands,
+    context: &TpmPolicyContext,
+) -> Result<TpmKeyPolicyCommand> {
+    let name = if let TpmCommandValue::PolicySecret(secret) = cmd {
+        let handle = secret.handles[0];
+        if TpmHt::from_handle(handle.value()) == Some(TpmHt::Permanent) {
+            Tpm2bName::try_from(handle.as_bytes().as_slice())?
+        } else {
+            *context
+                .name(handle)
+                .ok_or(TpmPolicyError::MissingName(handle.value()))?
+        }
+    } else {
+        Tpm2bName::default()
+    };
+    let tag = if auths.is_empty() {
+        TpmSt::NoSessions
+    } else {
+        TpmSt::Sessions
+    };
+    let mut frame = Zeroizing::new([0; TPM_MAX_COMMAND_SIZE]);
+    let mut writer = TpmWriter::new(&mut *frame);
+    cmd.marshal_frame(tag, auths, &mut writer)?;
+    let step = VtpmPolicyCommand::from_command(TpmCommand::cast(writer.as_bytes())?, &name)?;
+    Ok(TpmKeyPolicyCommand::new(step.cc(), step.into_body()?))
+}
+
 impl ObjectPolicy {
     pub fn plain<'a>(
         expressions: impl ExactSizeIterator<Item = Result<&'a PlainPolicy>>,
-        state: &mut TaskState,
+        state: &TaskState,
         device: &mut TpmDevice,
         alg: TpmAlgId,
     ) -> Result<Self> {
@@ -204,13 +238,12 @@ impl ObjectPolicy {
         }
         let context = policy_context(state, device)?;
         let compiled = PlainPolicy::compile(expressions, alg, &context)?;
-        Self::from_compiled(&compiled, state, device)
+        Self::from_compiled(&compiled, &context)
     }
 
     pub(super) fn from_compiled(
         compiled: &TpmCompiledPolicy,
-        state: &TaskState,
-        device: &mut TpmDevice,
+        context: &TpmPolicyContext,
     ) -> Result<Self> {
         let commands = compiled.commands();
         if let Some(index) = commands
@@ -226,13 +259,7 @@ impl ObjectPolicy {
         let mut paths = Vec::new();
         let mut or_command = None;
         for (cmd, auths) in commands {
-            let name = match cmd {
-                TpmCommandValue::PolicySecret(secret) => {
-                    state.policy_secret_name(device, secret.handles[0])?
-                }
-                _ => Tpm2bName::default(),
-            };
-            let step = policy_step(cmd, auths, &name)?;
+            let step = policy_step(cmd, auths, context)?;
             if step.cc() == TpmCc::PolicyOr {
                 paths.push(TpmKeyAuthPolicy::new(None, std::mem::take(&mut steps)));
                 or_command = Some(step);
@@ -252,7 +279,7 @@ impl ObjectPolicy {
 
     pub fn compile(
         args: &[PolicyArg],
-        state: &mut TaskState,
+        state: &TaskState,
         device: &mut TpmDevice,
         alg: TpmAlgId,
     ) -> Result<Self> {
@@ -280,7 +307,7 @@ impl ObjectPolicy {
                     ),
                     "invalid signed policy suffix"
                 );
-                common.push(policy_step(cmd, auths, &Tpm2bName::default())?);
+                common.push(policy_step(cmd, auths, &context)?);
             }
         }
         let authority = first.authority()?;
@@ -379,7 +406,7 @@ impl Authority {
             check_limits(alg, count)?;
             let mut steps = Vec::with_capacity(compiled.commands().len() + 1);
             for (cmd, auths) in compiled.commands() {
-                steps.push(policy_step(cmd, auths, &Tpm2bName::default())?);
+                steps.push(policy_step(cmd, auths, context)?);
             }
             policies.push((compiled.digest(), steps));
         }

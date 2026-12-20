@@ -107,17 +107,15 @@ impl CreatePrimary {
             _ => bail!("unsupported EK type"),
         })
     }
-    pub(super) fn ek_policy(
-        task_state: &TaskState,
-        device: &mut TpmDevice,
-    ) -> Result<ObjectPolicy> {
+
+    pub(super) fn ek_policy() -> Result<ObjectPolicy> {
         let expression = TpmPolicyExpression::Secret {
             auth_handle: TpmRh::Endorsement.value().into(),
             copy_ref: None,
         };
-        let compiled =
-            expression.compile(TpmAlgId::Sha256, &TpmPolicyContext::builder().build()?)?;
-        ObjectPolicy::from_compiled(&compiled, task_state, device)
+        let context = TpmPolicyContext::default();
+        let compiled = expression.compile(TpmAlgId::Sha256, &context)?;
+        ObjectPolicy::from_compiled(&compiled, &context)
     }
 
     /// Builds the TPM2_CreatePrimary command.
@@ -127,7 +125,7 @@ impl CreatePrimary {
     /// Returns an error if argument parsing or policy resolution fails.
     fn build_command(
         &self,
-        task_state: &mut TaskState,
+        task_state: &TaskState,
         device: &mut TpmDevice,
     ) -> Result<(TpmCreatePrimaryCommand, ObjectPolicy)> {
         let primary_handle = if self.ek {
@@ -145,7 +143,7 @@ impl CreatePrimary {
         );
 
         let policy = if self.ek {
-            Self::ek_policy(task_state, device)?
+            Self::ek_policy()?
         } else {
             ObjectPolicy::compile(&self.policy, task_state, device, self.algorithm.name_alg())?
         };

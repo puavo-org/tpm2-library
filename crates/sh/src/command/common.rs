@@ -259,7 +259,7 @@ pub(crate) fn policy_or_digest(
 }
 
 pub(super) fn policy_context(
-    state: &mut TaskState,
+    state: &TaskState,
     device: &mut TpmDevice,
 ) -> Result<TpmPolicyContext> {
     let mut builder = TpmPolicyContext::builder().with_names(fetch_handle_names(state, device)?);
@@ -405,7 +405,7 @@ pub fn fetch_device_names(
 /// Fetches a map of all available names: persistent handles, and either the
 /// virtual handles of the vTPM cache or the physical transient handles.
 fn fetch_handle_names(
-    state: &mut TaskState,
+    state: &TaskState,
     device: &mut TpmDevice,
 ) -> Result<HashMap<TpmHandle, Tpm2bName>> {
     let mut map = fetch_device_names(device, TpmHt::Persistent)?;

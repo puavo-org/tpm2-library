@@ -496,7 +496,7 @@ impl Task for Activate {
         let ek = state.load_key_by_handle(device, ek_handle)?;
         let (public, ek_name) = device.read_public(ek).map_err(device_err)?;
         state.remember_object_name(ek, &public, ek_name)?;
-        let policy = CreatePrimary::ek_policy(state, device)?;
+        let policy = CreatePrimary::ek_policy()?;
         credential.validate_ek(&public, &policy.digest)?;
         let steps = replay_policy(&policy.common, &policy.paths)?;
         let (ak, key, auth) =

@@ -18,24 +18,21 @@ use tpm2_device::{
     TpmSession,
 };
 use tpm2_protocol::{
-    TpmWriter,
     basic::{TpmHandle, TpmInt32, TpmList},
-    constant::{MAX_HANDLES, TPM_MAX_COMMAND_SIZE},
+    constant::MAX_HANDLES,
     data::{
         Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bNonce,
-        Tpm2bNvPublic, Tpm2bPrivate, Tpm2bPublic, TpmAlgId, TpmCc, TpmHt, TpmRcBase, TpmRh, TpmSt,
+        Tpm2bNvPublic, Tpm2bPrivate, Tpm2bPublic, TpmAlgId, TpmCc, TpmHt, TpmRcBase, TpmRh,
         TpmsContext, TpmtPublic, TpmtSymDefObject,
     },
     frame::{
-        TpmAuthCommands, TpmCommand as TpmCommandFrame, TpmCommandValue as TpmCommand,
-        TpmEvictControlCommand, TpmEvictControlResponse, TpmFrame, TpmImportCommand,
-        TpmImportResponse, TpmNvReadPublicCommand, TpmNvReadPublicResponse, TpmPolicySecretCommand,
-        TpmPolicySecretResponse, TpmResponse,
+        TpmAuthCommands, TpmEvictControlCommand, TpmEvictControlResponse, TpmFrame,
+        TpmImportCommand, TpmImportResponse, TpmNvReadPublicCommand, TpmNvReadPublicResponse,
+        TpmPolicySecretCommand, TpmPolicySecretResponse, TpmResponse,
     },
 };
-use tpm2_tpmkey::TpmKeyPolicyCommand;
 use tpm2_vtpm::{VtpmCache, VtpmPolicyCommand, VtpmPolicySecretCommand};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
 
 /// Interface for reporting progress of long-running TPM operations.
 pub trait TaskStateProgress {
@@ -558,23 +555,6 @@ impl TaskState<'_> {
         Ok(())
     }
 
-    pub(crate) fn policy_secret_name(
-        &self,
-        device: &mut TpmDevice,
-        handle: TpmHandle,
-    ) -> Result<Tpm2bName> {
-        if TpmHt::from_handle(handle.value()) == Some(TpmHt::Permanent) {
-            return Ok(Tpm2bName::try_from(handle.as_bytes().as_slice())?);
-        }
-        if let Some(cache) = &self.cache
-            && let Some(key) = cache.find_by_handle(handle)
-        {
-            return Ok(tpm_make_name(key.public())?);
-        }
-        let (_, name) = device.read_public(handle).map_err(device_err)?;
-        Ok(name)
-    }
-
     fn refresh_key(
         device: &mut TpmDevice,
         vhandle: TpmHandle,
@@ -630,7 +610,7 @@ impl TaskState<'_> {
                 matches!(
                     TpmRh::try_from(hint.value()),
                     Ok(TpmRh::Owner | TpmRh::Endorsement | TpmRh::Platform | TpmRh::Lockout)
-                ) && name.as_ref() == hint.value().to_be_bytes(),
+                ) && name.as_ref() == hint.as_bytes(),
                 "invalid PolicySecret hierarchy Name"
             );
             (hint, self.auth_for(hint))
@@ -683,21 +663,4 @@ impl Drop for TaskContext<'_> {
             }
         }
     }
-}
-
-pub(crate) fn policy_step(
-    cmd: &TpmCommand,
-    auths: &TpmAuthCommands,
-    name: &Tpm2bName,
-) -> Result<TpmKeyPolicyCommand> {
-    let tag = if auths.is_empty() {
-        TpmSt::NoSessions
-    } else {
-        TpmSt::Sessions
-    };
-    let mut frame = Zeroizing::new([0; TPM_MAX_COMMAND_SIZE]);
-    let mut writer = TpmWriter::new(&mut *frame);
-    cmd.marshal_frame(tag, auths, &mut writer)?;
-    let step = VtpmPolicyCommand::from_command(TpmCommandFrame::cast(writer.as_bytes())?, name)?;
-    Ok(TpmKeyPolicyCommand::new(step.cc(), step.into_body()?))
 }

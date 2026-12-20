@@ -128,7 +128,7 @@ impl Create {
     /// Returns an error if parsing arguments, handling sensitive data, or resolving the policy fails.
     fn build_create_command(
         &self,
-        task_state: &mut TaskState,
+        task_state: &TaskState,
         device: &mut TpmDevice,
         parent_handle: TpmHandle,
     ) -> Result<(TpmCreateCommand, ObjectPolicy, bool)> {
