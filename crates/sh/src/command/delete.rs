@@ -13,11 +13,11 @@ use argh::FromArgs;
 use tpm2_device::TpmDevice;
 use tpm2_protocol::{basic::TpmUint32, data::TpmHt};
 
-/// Delete matching objects, sessions, and cache entries.
+/// Delete objects and sessions.
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "delete", help_triggers("-h", "--help", "help"))]
 pub struct Delete {
-    /// handle (eight hexadecimal digits) or pattern with ? or *
+    /// handle or pattern (? for one digit, * for the rest)
     #[argh(positional)]
     handle: HandlePattern,
 }

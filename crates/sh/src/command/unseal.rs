@@ -9,15 +9,15 @@ use tpm2_protocol::{
     basic::Tpm2b, constant::MAX_SENSITIVE_DATA, data::TpmCc, frame::TpmUnsealCommand,
 };
 
-/// Read data from a sealed object.
+/// Unseal data.
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "unseal", help_triggers("-h", "--help", "help"))]
 pub struct Unseal {
-    /// object handle (eight hexadecimal digits)
+    /// sealed object handle (8 hex digits)
     #[argh(positional)]
     handle: crate::handle::ObjectHandle,
 
-    /// output file (default: hexadecimal on standard output)
+    /// binary file (default: hex on stdout)
     #[argh(option, short = 'O')]
     pub output: Option<PathBuf>,
 }

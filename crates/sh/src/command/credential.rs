@@ -280,23 +280,28 @@ impl Enrollment {
     }
 }
 
-/// Verify the EK certificate and issue an activation challenge.
+/// Issue an activation challenge.
 #[derive(FromArgs, Debug)]
-#[argh(subcommand, name = "challenge", help_triggers("-h", "--help", "help"))]
+#[argh(
+    subcommand,
+    name = "challenge",
+    usage = "[options] --state <file> <enrollment>",
+    help_triggers("-h", "--help", "help")
+)]
 pub struct Challenge {
-    /// enrollment file from create --enrollment
+    /// request from create --enrollment
     #[argh(positional)]
     enrollment: PathBuf,
     /// manufacturer CA directory (default: TPM2SH_CA)
     #[argh(option, arg_name = "directory")]
     ca: Option<PathBuf>,
-    /// use only local and cached certificates and revocation data
+    /// use only local and cached CA data
     #[argh(switch)]
     offline: bool,
-    /// private verifier file for the pending enrollment
-    #[argh(option)]
+    /// private state file for enroll
+    #[argh(option, arg_name = "file")]
     state: PathBuf,
-    /// credential file (required if standard output is a terminal)
+    /// challenge file (default: redirected stdout)
     #[argh(option, short = 'O')]
     output: Option<PathBuf>,
 }
@@ -344,17 +349,17 @@ impl Task for Challenge {
     }
 }
 
-/// Check a credential activation response and record the enrolled attestation key.
+/// Enroll an attestation key.
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "enroll", help_triggers("-h", "--help", "help"))]
 pub struct Enroll {
-    /// private pending enrollment file from challenge
+    /// private state file from challenge
     #[argh(positional)]
     state: PathBuf,
-    /// raw activation response (default: standard input)
+    /// activation response (default: stdin)
     #[argh(option, short = 'I')]
     input: Option<PathBuf>,
-    /// output file for the trusted attestation key record
+    /// trusted attestation key file
     #[argh(option, short = 'O')]
     output: PathBuf,
 }
@@ -437,17 +442,17 @@ impl Task for Enroll {
     }
 }
 
-/// Recover the challenge secret with the AK and its parent EK.
+/// Answer an activation challenge.
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "activate", help_triggers("-h", "--help", "help"))]
 pub struct Activate {
     /// attestation key handle
     #[argh(positional, arg_name = "attestation-key")]
     attestation_key: ObjectHandle,
-    /// binary credential file (default: standard input)
+    /// challenge file (default: stdin)
     #[argh(option, short = 'I')]
     input: Option<PathBuf>,
-    /// raw response file (required if standard output is a terminal)
+    /// response file (default: redirected stdout)
     #[argh(option, short = 'O')]
     output: Option<PathBuf>,
 }

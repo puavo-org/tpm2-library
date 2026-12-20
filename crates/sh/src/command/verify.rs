@@ -14,23 +14,28 @@ use anyhow::Result;
 use argh::FromArgs;
 use std::{io::Write, path::PathBuf};
 
-/// Verify a quote, nonce and PCR digest without a TPM.
+/// Verify a PCR quote.
 #[derive(FromArgs, Debug)]
-#[argh(subcommand, name = "verify", help_triggers("-h", "--help", "help"))]
+#[argh(
+    subcommand,
+    name = "verify",
+    usage = "[options] --nonce <hex> --baseline <file> <enrolled-key>",
+    help_triggers("-h", "--help", "help")
+)]
 pub struct Verify {
-    /// trusted attestation key record from enroll
+    /// trusted key file from enroll
     #[argh(positional, arg_name = "enrolled-key")]
     enrolled_key: PathBuf,
-    /// expected nonce in hexadecimal (16 to 64 bytes)
-    #[argh(option)]
+    /// expected nonce (16 to 64 bytes)
+    #[argh(option, arg_name = "hex")]
     nonce: Nonce,
-    /// trusted PCR values from read --pcrs or quote --pcr-values
-    #[argh(option)]
+    /// trusted PCR values
+    #[argh(option, arg_name = "file")]
     baseline: PathBuf,
-    /// binary TCG EFI event log for PCRs 0 through 15
-    #[argh(option)]
+    /// binary TCG EFI event log (PCRs 0 to 15)
+    #[argh(option, arg_name = "file")]
     event_log: Option<PathBuf>,
-    /// binary quote file (default: standard input)
+    /// quote file (default: stdin)
     #[argh(option, short = 'I')]
     input: Option<PathBuf>,
 }

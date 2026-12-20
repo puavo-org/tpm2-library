@@ -56,25 +56,30 @@ pub(super) const KERNEL_BLOBAUTH_MAX_SIZE: usize = 64;
 #[cfg(target_os = "linux")]
 const KERNEL_BLOB_MAX_SIZE: usize = 2048;
 
-/// Load an object from a PEM or DER TPMKey file.
+/// Load an object from a PEM/DER TPMKey.
 #[derive(FromArgs, Debug)]
-#[argh(subcommand, name = "load", help_triggers("-h", "--help", "help"))]
+#[argh(
+    subcommand,
+    name = "load",
+    usage = "[options] <parent>",
+    help_triggers("-h", "--help", "help")
+)]
 pub struct Load {
-    /// PEM or DER input file (default: standard input)
+    /// TPMKey file (default: stdin)
     #[argh(option, short = 'I')]
     pub input: Option<PathBuf>,
 
-    /// parent handle or hierarchy (owner, endorsement or platform)
+    /// parent handle, owner, endorsement or platform
     #[argh(positional)]
     parent: Parent,
 
     #[cfg(target_os = "linux")]
-    /// trusted key name in the kernel keyring
-    #[argh(option)]
+    /// load a trusted key into the kernel keyring
+    #[argh(option, arg_name = "name")]
     pub kernel: Option<String>,
 
     #[cfg(target_os = "linux")]
-    /// authorization value for --kernel in hexadecimal or file:PATH
+    /// password for --kernel (hex or file:PATH)
     #[argh(option)]
     pub password: Option<SealedPassword>,
 }

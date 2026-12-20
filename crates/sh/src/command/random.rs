@@ -13,7 +13,7 @@ use std::{io::Write, num::NonZeroU16, path::PathBuf};
 use tpm2_protocol::data::TpmRh;
 use zeroize::Zeroizing;
 
-/// Read random bytes from the TPM.
+/// Generate random bytes.
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "random", help_triggers("-h", "--help", "help"))]
 pub struct Random {
@@ -21,11 +21,11 @@ pub struct Random {
     #[argh(positional)]
     count: NonZeroU16,
 
-    /// hierarchy for an encrypted HMAC session
-    #[argh(option)]
+    /// bind an encrypted HMAC session to a hierarchy
+    #[argh(option, arg_name = "hierarchy")]
     bind: Option<Hierarchy>,
 
-    /// output file (default: hexadecimal on standard output)
+    /// binary file (default: hex on stdout)
     #[argh(option, short = 'O')]
     output: Option<PathBuf>,
 }

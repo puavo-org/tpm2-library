@@ -31,39 +31,44 @@ use tpm2_protocol::data::{
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
 use zeroize::Zeroizing;
 
-/// Convert a PEM private key to a TPMKey file.
+/// Import a PEM private key.
 #[derive(FromArgs, Debug)]
-#[argh(subcommand, name = "import", help_triggers("-h", "--help", "help"))]
+#[argh(
+    subcommand,
+    name = "import",
+    usage = "[options] <parent> [<algorithm>]",
+    help_triggers("-h", "--help", "help")
+)]
 pub struct Import {
-    /// parent handle (eight hexadecimal digits)
+    /// parent handle (8 hex digits)
     #[argh(positional)]
     parent: crate::handle::ObjectHandle,
 
-    /// object algorithm, e.g., rsa-2048:sha256:rsassa
+    /// key template, e.g. rsa-2048:sha256:rsassa
     #[argh(positional)]
     pub algorithm: Option<TpmPublicTemplate>,
 
-    /// create a loadable key instead of an importable key
+    /// write a loadable TPMKey (default: importable)
     #[argh(switch)]
     pub loadable: bool,
 
-    /// description to store in the TPMKey file
+    /// TPMKey description
     #[argh(option)]
     pub description: Option<String>,
 
-    /// PEM input file (default: standard input)
+    /// PEM input file (default: stdin)
     #[argh(option, short = 'I')]
     pub input: Option<PathBuf>,
 
-    /// PEM output file (default: standard output)
+    /// PEM output file (default: stdout)
     #[argh(option, short = 'O')]
     pub output: Option<PathBuf>,
 
-    /// authorization value for the new object in hexadecimal
-    #[argh(option)]
+    /// new key password (hex)
+    #[argh(option, arg_name = "hex")]
     pub password: Option<Password>,
 
-    /// policy expression (repeat to combine with and)
+    /// policy expression (repeat for AND)
     #[argh(option)]
     policy: Vec<PlainPolicy>,
 

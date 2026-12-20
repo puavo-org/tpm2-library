@@ -14,11 +14,11 @@ use argh::FromArgs;
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "evict", help_triggers("-h", "--help", "help"))]
 pub struct Evict {
-    /// transient handle (eight hexadecimal digits)
+    /// source handle (8 hex digits)
     #[argh(positional)]
     transient: TransientHandle,
 
-    /// persistent handle (eight hexadecimal digits)
+    /// destination handle (8 hex digits)
     #[argh(positional)]
     persistent: PersistentHandle,
 }

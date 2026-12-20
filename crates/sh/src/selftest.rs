@@ -49,11 +49,11 @@ const PARENT: &str = "81000042";
 /// The template of the storage parent.
 const TEMPLATE: &str = "ecc-nist-p256:sha256";
 
-/// Run model-based tests on an isolated TPM emulator.
+/// Test the emulator.
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "selftest", help_triggers("-h", "--help", "help"))]
 pub struct Selftest {
-    /// seed as a decimal or hexadecimal number (default: random)
+    /// decimal or 0x-prefixed hex seed (default: random)
     #[argh(option, from_str_fn(parse_seed))]
     seed: Option<u64>,
 

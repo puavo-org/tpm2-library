@@ -18,7 +18,7 @@ use tpm2_protocol::{
     frame::{TpmPcrEventCommand, TpmPcrEventResponse},
 };
 
-/// Extend a PCR and print the event digests.
+/// Extend a PCR with an event.
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "pcr-event", help_triggers("-h", "--help", "help"))]
 pub struct PcrEvent {
@@ -26,12 +26,12 @@ pub struct PcrEvent {
     #[argh(positional)]
     index: PcrIndex,
 
-    /// event file (default: standard input)
+    /// event file (default: stdin)
     #[argh(option, short = 'I')]
     pub input: Option<PathBuf>,
 
-    /// event data in hexadecimal instead of binary input
-    #[argh(option)]
+    /// event data instead of --input
+    #[argh(option, arg_name = "hex")]
     data: Option<HexInput<MAX_EVENT_SIZE>>,
 }
 
