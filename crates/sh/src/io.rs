@@ -209,6 +209,16 @@ pub(crate) fn write_binary(
     Ok(())
 }
 
+pub(crate) fn write_hex(writer: &mut dyn Write, data: &[u8]) -> Result<()> {
+    let mut buffer = Zeroizing::new([0; 1024]);
+    for chunk in data.chunks(buffer.len() / 2) {
+        let encoded = &mut buffer[..2 * chunk.len()];
+        hex::encode_to_slice(chunk, encoded)?;
+        writer.write_all(encoded)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn write_secret(
     writer: &mut dyn Write,
     output: Option<&Path>,
@@ -217,8 +227,8 @@ pub(crate) fn write_secret(
     if output.is_some() {
         write_binary(writer, output, data)?;
     } else {
-        let hex = Zeroizing::new(hex::encode(data));
-        writeln!(writer, "{}", hex.as_str())?;
+        write_hex(writer, data)?;
+        writeln!(writer)?;
     }
     Ok(())
 }

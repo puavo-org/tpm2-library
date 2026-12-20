@@ -4,7 +4,7 @@
 use crate::{
     cli::Task,
     command::common::HexInput,
-    io::{parse_u32, read_file_input},
+    io::{parse_u32, read_file_input, write_hex},
     task::TaskContext,
 };
 use anyhow::{Result, ensure};
@@ -74,28 +74,20 @@ impl Task for PcrEvent {
         let resp = task_state.execute(device, &command, Some(&auth))?;
         let pcr_resp = resp.unmarshal::<TpmPcrEventResponse>()?;
 
-        let clauses: Vec<String> = pcr_resp
-            .digests
-            .iter()
-            .filter_map(|digest_struct| {
-                if let TpmuHa::Digest(bytes) = &digest_struct.digest {
-                    let hash = TpmHash::try_from(digest_struct.hash_alg).map_or_else(
-                        |_| format!("{:?}", digest_struct.hash_alg),
-                        |hash| hash.to_string(),
-                    );
-                    Some(format!(
-                        "{}:{}:{}",
-                        hash,
-                        self.pcr_index.value(),
-                        hex::encode(bytes)
-                    ))
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        writeln!(writer, "{}", clauses.join("+"))?;
+        let index = self.pcr_index.value();
+        let mut separator = "";
+        for entry in pcr_resp.digests.iter() {
+            let TpmuHa::Digest(bytes) = &entry.digest else {
+                continue;
+            };
+            match TpmHash::try_from(entry.hash_alg) {
+                Ok(hash) => write!(writer, "{separator}{hash}:{index}:"),
+                Err(_) => write!(writer, "{separator}{:?}:{index}:", entry.hash_alg),
+            }?;
+            write_hex(writer, bytes.as_ref())?;
+            separator = "+";
+        }
+        writeln!(writer)?;
 
         Ok(())
     }
