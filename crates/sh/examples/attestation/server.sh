@@ -13,8 +13,7 @@
 # BASELINE holds the PCR values of a trusted boot of the client
 # configuration. Record it on the client with:
 #
-#   tpm2sh quote "$ak" --nonce "$(openssl rand -hex 32)" \
-#       --pcrs sha256:0,2,7 --pcr-values baseline.txt > /dev/null
+#   tpm2sh read --pcrs sha256:0,2,7 -O baseline.txt
 #
 # The server listens on ADDRESS (default 127.0.0.1) and PORT (default 23230)
 # for a single client and needs no TPM. Each message is one line of base64.

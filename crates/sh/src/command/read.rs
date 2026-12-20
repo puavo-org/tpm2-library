@@ -6,7 +6,8 @@ use crate::{
     cli::Task,
     command::print_table,
     error::device_err,
-    io::KeyOutput,
+    io::{KeyOutput, write_binary},
+    pcr::PcrSelection,
     task::{TaskContext, TaskState},
 };
 use anyhow::{Result, anyhow};
@@ -51,7 +52,7 @@ struct HandleRow {
     details: String,
 }
 
-/// List handles, inspect an object, or read an NV index.
+/// List handles, inspect objects, or read NV indices or PCRs.
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "read", help_triggers("-h", "--help", "help"))]
 pub struct Read {
@@ -71,14 +72,23 @@ pub struct Read {
     #[argh(switch)]
     der: bool,
 
-    /// output file for --public (default: standard output)
+    /// read PCR values for a baseline, e.g. sha256:0,2,7
+    #[argh(option, arg_name = "selection")]
+    pcrs: Option<PcrSelection>,
+
+    /// output file for --public or --pcrs (default: standard output)
     #[argh(option, short = 'O')]
     output: Option<PathBuf>,
 }
 
 impl Task for Read {
     fn validate(&self) -> Result<()> {
-        if self.public {
+        if self.pcrs.is_some() {
+            anyhow::ensure!(
+                self.handle.is_none() && !self.no_cache && !self.public && !self.der,
+                "--pcrs cannot be combined with a handle, --no-cache, --public or --der"
+            );
+        } else if self.public {
             let handle = self.handle.and_then(|h| h.require_value().ok());
             anyhow::ensure!(
                 !self.no_cache
@@ -90,7 +100,7 @@ impl Task for Read {
             );
         } else {
             anyhow::ensure!(!self.der, "--der requires --public");
-            anyhow::ensure!(self.output.is_none(), "-O requires --public");
+            anyhow::ensure!(self.output.is_none(), "-O requires --public or --pcrs");
         }
         Ok(())
     }
@@ -102,7 +112,10 @@ impl Task for Read {
         is_tty: bool,
     ) -> Result<()> {
         let (device, session) = context.parts()?;
-        if let Some(handle) = self.handle {
+        if let Some(selection) = &self.pcrs {
+            let values = selection.values(device)?;
+            write_binary(writer, self.output.as_deref(), values.encode().as_bytes())
+        } else if let Some(handle) = self.handle {
             let handle_val = handle
                 .require_value()
                 .map_err(|_| anyhow!("handle pattern not allowed: {handle}"))?;

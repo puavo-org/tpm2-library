@@ -140,6 +140,14 @@ Write to standard output by default.
 .B \-O
 replaces an existing regular file atomically and rejects symbolic links.
 .TP
+.B read \-\-pcrs \fIselection\fR [\fB\-O\fI file\fR]
+Write unsigned PCR values to standard output or a new file in the same
+format as
+.BR "quote \-\-pcr\-values" .
+Use the PCR selection syntax of
+.BR quote .
+A change in the PCR update counter between reads aborts the command.
+.TP
 .BI "return\-code " code
 Decode a TPM return code locally.
 Specify a decimal number or a hexadecimal number prefixed with
@@ -256,7 +264,7 @@ then check the quote
 type, nonce and PCR digest without opening a TPM.
 .I file
 contains trusted reference values in the
-.B \-\-pcr\-values
+.B read \-\-pcrs
 format, in any order.
 The quote must select exactly the PCRs in
 .IR file .
@@ -626,6 +634,7 @@ Write output from
 .BR import ,
 .BR quote ,
 .BR random ,
+.BR "read \-\-pcrs" ,
 .BR "read \-\-public" ,
 .BR seal ,
 .BR sign ,
@@ -926,6 +935,13 @@ On the verifier, accept only an exact match with expected.bin for this
 session and AK, then discard the challenge and both copies of the secret.
 Keep enrollment.pem only after a match.
 .SS Verify PCRs 0, 2 and 7
+Record the baseline during a trusted boot of the client configuration:
+.P
+.EX
+tpm2sh read \-\-pcrs sha256:0,2,7 \-O baseline.txt
+.EE
+.P
+Transfer baseline.txt to the verifier over an authenticated channel.
 Generate a fresh nonce on the verifier and send it to the client:
 .P
 .EX
@@ -982,7 +998,7 @@ instead of
 .B tpm\-crb
 for the TIS interface.
 Run
-.B tpm2sh algorithm
+.B tpm2sh read \-\-pcrs sha256:0
 inside the guest to check the connection.
 If Linux reports
 .B TPM2_SelfTest: TPM error 256

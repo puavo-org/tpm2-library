@@ -27,7 +27,7 @@ pub struct Verify {
     /// expected nonce in hexadecimal (16 to 64 bytes)
     #[argh(option)]
     nonce: Nonce,
-    /// trusted PCR values from quote --pcr-values
+    /// trusted PCR values from read --pcrs or quote --pcr-values
     #[argh(option)]
     baseline: PathBuf,
     /// binary TCG EFI event log for PCRs 0 through 15
