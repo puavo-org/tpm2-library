@@ -584,6 +584,7 @@ and PCR_Extend.
 List each additional command and its dependencies explicitly.
 For example, PolicyAuthorize requires StartAuthSession and VerifySignature;
 VerifySignature requires LoadExternal.
+Quote requires Load.
 Load requires Create, which requires CreatePrimary.
 PolicySecret requires StartAuthSession.
 .IP
@@ -636,7 +637,7 @@ Stopping the server removes both device nodes.
 The full profile in crates/sh/examples/serve.json enables
 Startup, Shutdown, SelfTest, GetCapability, GetRandom,
 PCR_Read, PCR_Extend, PCR_Event, PCR_Reset, CreatePrimary, ReadPublic,
-EvictControl, FlushContext, Create, Load, Unseal, StartAuthSession,
+EvictControl, FlushContext, Create, Load, Quote, Unseal, StartAuthSession,
 PolicyPCR, PolicyPassword, PolicyAuthValue, PolicyRestart, PolicyOR,
 PolicyGetDigest, LoadExternal, VerifySignature, PolicyAuthorize,
 PolicyCommandCode, PolicySecret,
@@ -653,8 +654,15 @@ PolicySecret accepts the endorsement hierarchy, zero expiration and an
 empty cpHash.
 Storage primaries and sealed objects support SHA-512, SHA-384, SHA-256 and
 SHA-1 Names.
-Create and Load bind sealed data to the selected storage primary.
-Unseal accepts a password, HMAC or matching policy as allowed by the object.
+Create and Load bind sealed data and restricted signing keys to a storage
+primary.
+Quote signs the nonce, PCR selection and digest, qualified signer, clock
+information and firmware version.
+It supports ECDSA on P-256 and RSASSA or RSA-PSS on RSA-2048.
+The signing hash must match the key's SHA-256, SHA-384 or SHA-512 Name
+algorithm.
+Quote and Unseal accept a password, HMAC or matching policy as allowed by
+the object.
 PolicyPassword requires the object's password in addition to the policy digest.
 PolicyAuthValue uses the authorization value for command and response HMACs.
 PolicyOR accepts two to eight branch digests.
@@ -673,8 +681,8 @@ to protect the sensitive input to Create and the output of Unseal and GetRandom.
 An additional HMAC session can protect the response to a policy-based Unseal.
 Trial sessions compute policy digests and cannot authorize commands.
 PCRs, hierarchies and storage primaries have empty authorization values.
-ContextSave and ContextLoad support transient primaries, sealed objects
-and external signing keys.
+ContextSave and ContextLoad support transient primaries, sealed objects,
+attestation keys and external signing keys.
 Encrypted, authenticated contexts survive state resume but not Startup(CLEAR)
 or a new server process.
 Session contexts, binding, RSA salting and dictionary attack protection are
@@ -682,7 +690,7 @@ not supported.
 The emulator offers three transient and seven persistent slots.
 Reuse the same directory to retain persistent handles and the owner,
 endorsement and platform keys across server restarts.
-Sealed blobs under these keys remain usable with the same parent.
+Sealed blobs and attestation keys remain usable with the same parent.
 The null hierarchy, transient handles, sessions and PCRs are volatile.
 Migration is not supported.
 .SH COMMAND OPTIONS

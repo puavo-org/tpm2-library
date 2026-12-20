@@ -158,14 +158,10 @@ impl Task for Sign {
                 let scheme = self.scheme(public)?;
                 Ok((scheme, self.digest(scheme.hash())?))
             })?;
-        let hash_alg = scheme.hash().into();
         let command = TpmSignCommand {
             handles: [key],
             digest,
-            in_scheme: TpmtSigScheme {
-                scheme: scheme.algorithm(),
-                details: TpmuSigScheme::Hash(TpmsSchemeHash { hash_alg }),
-            },
+            in_scheme: scheme.into(),
             validation: TpmtTkHashcheck {
                 tag: TpmSt::HashCheck,
                 hierarchy: TpmRh::Null,
@@ -177,6 +173,17 @@ impl Task for Sign {
             .unmarshal::<TpmSignResponse>()?;
         let bytes = scheme.signature(&response.signature)?;
         write_binary(writer, self.output.as_deref(), &bytes)
+    }
+}
+
+impl From<Scheme> for TpmtSigScheme {
+    fn from(scheme: Scheme) -> Self {
+        Self {
+            scheme: scheme.algorithm(),
+            details: TpmuSigScheme::Hash(TpmsSchemeHash {
+                hash_alg: scheme.hash().into(),
+            }),
+        }
     }
 }
 
@@ -196,7 +203,7 @@ impl Scheme {
         }
     }
 
-    fn algorithm(self) -> TpmAlgId {
+    pub(crate) fn algorithm(self) -> TpmAlgId {
         match self {
             Self::Rsassa(_) => TpmAlgId::Rsassa,
             Self::Rsapss(_) => TpmAlgId::Rsapss,

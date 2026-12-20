@@ -17,6 +17,6 @@
     "StartAuthSession", "PolicyPCR", "PolicyPassword", "PolicyAuthValue",
     "PolicyRestart", "PolicyOR", "PolicyGetDigest", "LoadExternal",
     "VerifySignature", "PolicyAuthorize", "PolicyCommandCode", "ContextSave",
-    "ContextLoad", "PolicySecret"
+    "ContextLoad", "Quote", "PolicySecret"
   ]
 }

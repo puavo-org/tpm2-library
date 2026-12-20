@@ -332,6 +332,14 @@ impl Emulator {
                 self.profile.check_public(&request.in_public)?;
                 self.objects.load(request).map(TpmResponseValue::Load)
             }
+            TpmCc::Quote => self
+                .objects
+                .quote(
+                    &cmd.unmarshal().map_err(Self::parameter_error)?,
+                    &self.pcrs,
+                    self.profile.firmware,
+                )
+                .map(TpmResponseValue::Quote),
             TpmCc::Unseal => self
                 .objects
                 .unseal(cmd.unmarshal().map_err(Self::parameter_error)?)

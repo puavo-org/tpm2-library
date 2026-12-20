@@ -32,6 +32,8 @@ pub use algorithm::*;
 pub use common::*;
 pub use create::*;
 pub use create_primary::*;
+#[cfg(target_os = "linux")]
+pub(crate) use credential::AttestationKey;
 pub use credential::{Activate, Challenge, Enroll};
 pub use delete::*;
 pub use evict::*;

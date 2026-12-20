@@ -25,7 +25,7 @@ impl Object {
         let mut writer = TpmWriter::new(buffer);
         let parent = match self {
             Self::Primary(primary) => primary.id,
-            Self::Sealed(child) => child.parent,
+            Self::Child(child) => child.parent,
             Self::Signer(signer) => {
                 signer
                     .public
@@ -45,7 +45,7 @@ impl Object {
             .out_public
             .marshal(&mut writer)
             .map_err(|_| Emulator::FAILURE)?;
-        if let Self::Sealed(child) = self {
+        if let Self::Child(child) = self {
             writer
                 .write_bytes(&child.private)
                 .map_err(|_| Emulator::FAILURE)?;
@@ -63,7 +63,7 @@ impl Object {
             }
             Ok(Self::Primary(Rc::clone(primary)))
         } else {
-            Ok(Self::Sealed(Rc::new(primary.load(public, private)?)))
+            Ok(Self::Child(Rc::new(primary.load(public, private)?)))
         }
     }
 }

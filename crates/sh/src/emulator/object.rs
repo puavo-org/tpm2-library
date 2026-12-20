@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
+mod child;
 mod context;
 mod persistence;
 mod quote;
 mod salt;
-mod sealed;
 mod signer;
 mod wrapping;
 
-use self::{quote::Clock, sealed::Sealed, signer::Signer};
+use self::{child::Child, quote::Clock, signer::Signer};
 
 use super::{Emulator, PcrBank, session::AuthValue};
 use crate::command::{CreatePrimary, default_symmetric, storage_primary_template};
@@ -223,7 +223,7 @@ impl Primary {
 #[derive(Clone)]
 enum Object {
     Primary(Rc<Primary>),
-    Sealed(Rc<Sealed>),
+    Child(Rc<Child>),
     Signer(Rc<Signer>),
 }
 
@@ -233,7 +233,7 @@ impl Object {
     fn hierarchy(&self) -> TpmRh {
         match self {
             Self::Primary(primary) => primary.id.hierarchy,
-            Self::Sealed(child) => child.parent.hierarchy,
+            Self::Child(child) => child.parent.hierarchy,
             Self::Signer(_) => TpmRh::Owner,
         }
     }
@@ -241,7 +241,7 @@ impl Object {
     fn public(&self) -> &TpmReadPublicResponse {
         match self {
             Self::Primary(primary) => &primary.public,
-            Self::Sealed(child) => &child.public,
+            Self::Child(child) => &child.public,
             Self::Signer(signer) => &signer.public,
         }
     }
@@ -334,7 +334,7 @@ impl ObjectStore {
     fn parent(&self, handle: TpmHandle) -> Result<&Primary, TpmRc> {
         match self.get(handle)? {
             Object::Primary(primary) => Ok(primary),
-            Object::Sealed(_) | Object::Signer(_) => Err(TpmRc::Fmt0(TpmRcBase::Parent)),
+            Object::Child(_) | Object::Signer(_) => Err(TpmRc::Fmt0(TpmRcBase::Parent)),
         }
     }
 
@@ -413,8 +413,7 @@ impl ObjectStore {
         let handle = self.vacant_handle()?;
         let child = parent.load(request.in_public, &request.in_private)?;
         let name = child.public.name;
-        self.transient
-            .insert(handle, Object::Sealed(Rc::new(child)));
+        self.transient.insert(handle, Object::Child(Rc::new(child)));
         Ok(TpmLoadResponse {
             handles: [handle.into()],
             name,
@@ -425,9 +424,9 @@ impl ObjectStore {
         Ok(&self.get(handle)?.public().name)
     }
 
-    fn sealed(&self, handle: TpmHandle) -> Result<&Sealed, TpmRc> {
+    fn child(&self, handle: TpmHandle) -> Result<&Child, TpmRc> {
         match self.get(handle)? {
-            Object::Sealed(child) => Ok(child),
+            Object::Child(child) => Ok(child),
             Object::Primary(_) | Object::Signer(_) => {
                 Err(Emulator::indexed(TpmRcBase::Type, TpmRcIndex::Handle(1)))
             }
@@ -447,7 +446,7 @@ impl ObjectStore {
             }
         })?;
         match object {
-            Object::Sealed(child) => Ok((&child.public, &child.auth)),
+            Object::Child(child) => Ok((&child.public, &child.auth)),
             Object::Primary(primary) => Ok((&primary.public, &primary.auth)),
             Object::Signer(_) => Err(Emulator::indexed(
                 TpmRcBase::Type,
@@ -457,7 +456,7 @@ impl ObjectStore {
     }
 
     pub(super) fn unseal(&self, request: TpmUnsealCommand) -> Result<TpmUnsealResponse, TpmRc> {
-        self.sealed(request.handles[0])?.unseal()
+        self.child(request.handles[0])?.unseal()
     }
 
     pub(super) fn read_public(

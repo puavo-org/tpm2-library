@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (c) 2026 Jarkko Sakkinen
+
+use super::{
+    Emulator, KeyKind, Object, ObjectStore, PcrBank, Primary, PrimaryId, wrapping::WrappingKey,
+};
+use crate::{
+    command::{AttestationKey, Scheme},
+    emulator::session::AuthValue,
+    io::write_object,
+};
+use openssl::{
+    pkey::{PKey, Private},
+    rand::rand_bytes,
+};
+use tpm2_crypto::{TpmHash, tpm_make_name};
+use tpm2_protocol::{
+    TpmMarshal, TpmUnmarshal, TpmWriter,
+    data::{
+        Tpm2bAuth, Tpm2bCreationData, Tpm2bDigest, Tpm2bPublic, Tpm2bSensitive, Tpm2bSensitiveData,
+        TpmAlgId, TpmEccCurve, TpmRc, TpmRcBase, TpmRcIndex, TpmaLocality, TpmaObject,
+        TpmsCreationData, TpmsSensitiveCreate, TpmtPublic, TpmtSensitive, TpmuPublicId,
+        TpmuPublicParms, TpmuSensitiveComposite,
+    },
+    frame::{TpmCreateCommand, TpmCreateResponse, TpmReadPublicResponse, TpmUnsealResponse},
+};
+use zeroize::Zeroizing;
+
+pub(super) struct Child {
+    pub(super) parent: PrimaryId,
+    pub(super) public: TpmReadPublicResponse,
+    pub(super) private: Box<[u8]>,
+    pub(super) auth: AuthValue,
+    pub(super) material: Material,
+}
+
+pub(super) enum Material {
+    Sealed(Zeroizing<Vec<u8>>),
+    Attestation { key: PKey<Private>, scheme: Scheme },
+}
+
+#[derive(Clone, Copy)]
+enum Template {
+    Sealed(TpmHash),
+    Attestation(KeyKind, Scheme),
+}
+
+impl Template {
+    fn validate(public: &TpmtPublic) -> Result<Self, TpmRc> {
+        if public.object_type != TpmAlgId::KeyedHash {
+            let scheme = AttestationKey::validate_template(public).map_err(|_| Object::PUBLIC)?;
+            let kind = match &public.parameters {
+                TpmuPublicParms::Ecc(ecc) if ecc.curve_id == TpmEccCurve::NistP256 => {
+                    KeyKind::EccP256
+                }
+                TpmuPublicParms::Rsa(rsa) if rsa.key_bits.value() == 2048 => KeyKind::Rsa2048,
+                _ => return Err(Object::PUBLIC),
+            };
+            return Ok(Self::Attestation(kind, scheme));
+        }
+        let hash = Emulator::hash(public.name_alg, 2)?;
+        let fixed = TpmaObject::FIXED_TPM | TpmaObject::FIXED_PARENT;
+        let attrs = public.object_attributes;
+        let (kernel, shell) = if public.auth_policy.is_empty() {
+            (TpmaObject::USER_WITH_AUTH, TpmaObject::USER_WITH_AUTH)
+        } else {
+            if public.auth_policy.len() != hash.size() {
+                return Err(Object::PUBLIC);
+            }
+            (
+                TpmaObject::empty(),
+                TpmaObject::ADMIN_WITH_POLICY | (attrs & TpmaObject::USER_WITH_AUTH),
+            )
+        };
+        if ![kernel, kernel | fixed, shell | fixed | TpmaObject::NO_DA].contains(&attrs)
+            || !matches!(&public.parameters, TpmuPublicParms::KeyedHash(parms) if parms.scheme.scheme == TpmAlgId::Null)
+        {
+            return Err(Object::PUBLIC);
+        }
+        Ok(Self::Sealed(hash))
+    }
+
+    fn hash(self) -> TpmHash {
+        match self {
+            Self::Sealed(hash) => hash,
+            Self::Attestation(_, scheme) => scheme.hash(),
+        }
+    }
+
+    fn create(
+        self,
+        public: &mut TpmtPublic,
+        input: &TpmsSensitiveCreate,
+    ) -> Result<Zeroizing<Vec<u8>>, TpmRc> {
+        if input.user_auth.len() > self.hash().size() {
+            return Err(Emulator::SIZE);
+        }
+        match &public.unique {
+            TpmuPublicId::KeyedHash(digest) if digest.is_empty() => (),
+            TpmuPublicId::Rsa(modulus) if modulus.is_empty() => (),
+            TpmuPublicId::Ecc(point) if point.x.is_empty() && point.y.is_empty() => (),
+            _ => return Err(Object::PUBLIC),
+        }
+        match self {
+            Self::Attestation(kind, _) => {
+                if !input.data.is_empty() {
+                    return Err(Emulator::SIZE);
+                }
+                let key = kind.generate()?;
+                public.unique = kind.unique(&key)?;
+                let der = Zeroizing::new(key.private_key_to_der().map_err(|_| Emulator::FAILURE)?);
+                let size = tpm2_protocol::TpmSized::len(&input.user_auth) + der.len();
+                let mut bytes = Zeroizing::new(vec![0; size]);
+                let mut writer = TpmWriter::new(&mut bytes);
+                input
+                    .user_auth
+                    .marshal(&mut writer)
+                    .map_err(|_| Emulator::FAILURE)?;
+                writer.write_bytes(&der).map_err(|_| Emulator::FAILURE)?;
+                Ok(bytes)
+            }
+            Self::Sealed(hash) => {
+                if input.data.is_empty() {
+                    return Err(Emulator::SIZE);
+                }
+                let mut seed = Zeroizing::new([0; Emulator::MAX_DIGEST_SIZE]);
+                let seed = &mut seed[..hash.size()];
+                rand_bytes(seed).map_err(|_| Emulator::FAILURE)?;
+                let unique = hash
+                    .digest_tpm2b(&[seed, &input.data])
+                    .map_err(|_| Emulator::FAILURE)?;
+                public.unique = TpmuPublicId::KeyedHash(unique);
+                let sensitive = Tpm2bSensitive {
+                    inner: TpmtSensitive {
+                        sensitive_type: TpmAlgId::KeyedHash,
+                        auth_value: input.user_auth,
+                        seed_value: Tpm2bDigest::try_from(&*seed).map_err(|_| Emulator::FAILURE)?,
+                        sensitive: TpmuSensitiveComposite::Bits(input.data),
+                    },
+                };
+                write_object(&sensitive)
+                    .map(Zeroizing::new)
+                    .map_err(|_| Emulator::FAILURE)
+            }
+        }
+    }
+
+    fn load(self, unique: &TpmuPublicId, plaintext: &[u8]) -> Result<(AuthValue, Material), TpmRc> {
+        match self {
+            Self::Attestation(kind, scheme) => {
+                let (auth, der) =
+                    Tpm2bAuth::unmarshal(plaintext).map_err(|_| WrappingKey::INTEGRITY)?;
+                let key = PKey::private_key_from_der(der).map_err(|_| WrappingKey::INTEGRITY)?;
+                if auth.len() > scheme.hash().size() || kind.unique(&key)? != *unique {
+                    return Err(WrappingKey::INTEGRITY);
+                }
+                Ok((
+                    AuthValue::from(&auth),
+                    Material::Attestation { key, scheme },
+                ))
+            }
+            Self::Sealed(hash) => {
+                let (sensitive, rest) =
+                    Tpm2bSensitive::unmarshal(plaintext).map_err(|_| WrappingKey::INTEGRITY)?;
+                let sensitive = sensitive.inner;
+                let TpmuSensitiveComposite::Bits(data) = sensitive.sensitive else {
+                    return Err(WrappingKey::INTEGRITY);
+                };
+                if !rest.is_empty()
+                    || sensitive.seed_value.len() != hash.size()
+                    || sensitive.auth_value.len() > hash.size()
+                {
+                    return Err(WrappingKey::INTEGRITY);
+                }
+                let digest = hash
+                    .digest_tpm2b(&[&sensitive.seed_value, &data])
+                    .map_err(|_| Emulator::FAILURE)?;
+                if *unique != TpmuPublicId::KeyedHash(digest) {
+                    return Err(WrappingKey::INTEGRITY);
+                }
+                Ok((
+                    AuthValue::from(&sensitive.auth_value),
+                    Material::Sealed(Zeroizing::new(data.to_vec())),
+                ))
+            }
+        }
+    }
+}
+
+impl Child {
+    pub(super) fn unseal(&self) -> Result<TpmUnsealResponse, TpmRc> {
+        let Material::Sealed(data) = &self.material else {
+            return Err(Emulator::indexed(TpmRcBase::Type, TpmRcIndex::Handle(1)));
+        };
+        let out_data =
+            Tpm2bSensitiveData::try_from(data.as_slice()).map_err(|_| Emulator::FAILURE)?;
+        Ok(TpmUnsealResponse {
+            handles: [],
+            out_data,
+        })
+    }
+}
+
+impl Primary {
+    pub(super) fn create(
+        &self,
+        request: &TpmCreateCommand,
+        pcrs: &PcrBank,
+        locality: u8,
+    ) -> Result<TpmCreateResponse, TpmRc> {
+        let mut out_public = request.in_public.clone();
+        let template = Template::validate(&out_public)?;
+        let hash = template.hash();
+        let parent = &self.public;
+        let creation = TpmsCreationData {
+            pcr_select: request.creation_pcr,
+            pcr_digest: pcrs.digest(&request.creation_pcr, 4, hash)?,
+            locality: TpmaLocality::from_bits_truncate(1 << locality),
+            parent_name_alg: parent.out_public.name_alg,
+            parent_name: parent.name,
+            parent_qualified_name: parent.qualified_name,
+            outside_info: request.outside_info,
+        };
+        let creation_hash = ObjectStore::creation_hash(&creation, hash)?;
+        let plaintext = template.create(&mut out_public, &request.in_sensitive.inner)?;
+        let name = tpm_make_name(&out_public).map_err(|_| Emulator::FAILURE)?;
+        let out_private =
+            WrappingKey::derive(self.id.hash, self.seed.as_ref(), &name)?.wrap(&plaintext)?;
+        Ok(TpmCreateResponse {
+            handles: [],
+            out_private,
+            out_public,
+            creation_data: Tpm2bCreationData { inner: creation },
+            creation_hash,
+            creation_ticket: self.ticket(&name, &creation_hash)?,
+        })
+    }
+
+    pub(super) fn load(&self, public: Tpm2bPublic, private: &[u8]) -> Result<Child, TpmRc> {
+        let template = Template::validate(&public)?;
+        let public = Object::describe(public.inner, &self.public.qualified_name)?;
+        let plaintext =
+            WrappingKey::derive(self.id.hash, self.seed.as_ref(), &public.name)?.unwrap(private)?;
+        let (auth, material) = template.load(&public.out_public.unique, &plaintext)?;
+        Ok(Child {
+            parent: self.id,
+            public,
+            private: private.into(),
+            auth,
+            material,
+        })
+    }
+}

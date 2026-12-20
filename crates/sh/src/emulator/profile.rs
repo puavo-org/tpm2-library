@@ -171,7 +171,7 @@ impl Config {
                 C::StartAuthSession => &[C::FlushContext],
                 C::Create | C::EvictControl => &[C::CreatePrimary],
                 C::Load => &[C::Create],
-                C::Unseal => &[C::Load],
+                C::Unseal | C::Quote => &[C::Load],
                 C::ContextLoad => &[C::ContextSave],
                 C::ContextSave => &[C::ContextLoad],
                 C::VerifySignature => &[C::LoadExternal],

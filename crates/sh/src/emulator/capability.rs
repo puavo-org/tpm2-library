@@ -25,6 +25,7 @@ impl Emulator {
         (TpmCc::PolicySecret, 2 << 25),
         (TpmCc::Create, 1 << 25),
         (TpmCc::Load, TpmaCc::R_HANDLE.bits() | (1 << 25)),
+        (TpmCc::Quote, 1 << 25),
         (TpmCc::Unseal, 1 << 25),
         (TpmCc::ContextLoad, TpmaCc::R_HANDLE.bits()),
         (TpmCc::ContextSave, 1 << 25),
