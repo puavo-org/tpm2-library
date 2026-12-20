@@ -322,15 +322,16 @@ impl Task for Challenge {
     }
 
     fn run(&self, _: &mut TaskContext, writer: &mut dyn Write, _: bool) -> Result<()> {
+        let default_ca = std::env::var_os("TPM2SH_CA").map(PathBuf::from);
         let ca = self
             .ca
-            .clone()
-            .or_else(|| std::env::var_os("TPM2SH_CA").map(PathBuf::from))
+            .as_deref()
+            .or(default_ca.as_deref())
             .filter(|dir| !dir.as_os_str().is_empty())
             .context("specify the CA directory with --ca or TPM2SH_CA")?;
         let enrollment = Enrollment::read(&self.enrollment)?;
         let ak = enrollment.attestation_key()?;
-        let ek = EndorsementKey::verify(&enrollment.certificate, &ca, self.offline)?;
+        let ek = EndorsementKey::verify(&enrollment.certificate, ca, self.offline)?;
         let mut plaintext = Zeroizing::new([0; 2 + ACTIVATION_SECRET_SIZE]);
         plaintext[..2].copy_from_slice(&u16::try_from(ACTIVATION_SECRET_SIZE)?.to_be_bytes());
         rand_bytes(&mut plaintext[2..])?;
