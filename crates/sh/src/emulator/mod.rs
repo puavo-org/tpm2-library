@@ -412,12 +412,13 @@ impl Emulator {
     }
 
     fn get_random(&self, request: TpmGetRandomCommand) -> Result<TpmGetRandomResponse, TpmRc> {
-        let mut bytes = [0; Self::MAX_DIGEST_SIZE];
         let len = usize::from(request.bytes_requested.value()).min(self.profile.max_digest);
-        rand::rand_bytes(&mut bytes[..len]).map_err(|_| Self::FAILURE)?;
+        let mut random_bytes =
+            Tpm2bDigest::try_from(&[0; Self::MAX_DIGEST_SIZE][..len]).map_err(|_| Self::FAILURE)?;
+        rand::rand_bytes(random_bytes.as_mut()).map_err(|_| Self::FAILURE)?;
         Ok(TpmGetRandomResponse {
             handles: [],
-            random_bytes: Tpm2bDigest::try_from(&bytes[..len]).map_err(|_| Self::FAILURE)?,
+            random_bytes,
         })
     }
 
