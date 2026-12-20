@@ -83,6 +83,10 @@ pub struct Read {
 
 impl Task for Read {
     fn validate(&self) -> Result<()> {
+        anyhow::ensure!(
+            !self.no_cache || self.handle.is_none(),
+            "--no-cache is only for listing handles"
+        );
         if self.pcrs.is_some() {
             anyhow::ensure!(
                 self.handle.is_none() && !self.no_cache && !self.public && !self.der,
