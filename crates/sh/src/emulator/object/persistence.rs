@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{Emulator, KeyKind, Object, ObjectStore, Primary, PrimaryId};
+use super::{Emulator, KeyKind, Object, ObjectStore, Primary, PrimaryId, PrimaryRole};
 use crate::emulator::Profile;
 use anyhow::{Context, Result, anyhow, ensure};
 use openssl::{
@@ -10,7 +10,10 @@ use openssl::{
     sha::sha256,
 };
 use std::{io::Read, rc::Rc};
-use tpm2_protocol::{TpmMarshal, TpmUnmarshal, TpmWriter, data::TpmRh};
+use tpm2_protocol::{
+    TpmMarshal, TpmUnmarshal, TpmWriter,
+    data::{TpmCc, TpmRh},
+};
 use zeroize::Zeroizing;
 
 impl KeyKind {
@@ -40,6 +43,12 @@ impl KeyKind {
             "invalid primary encoding"
         );
         Ok(key)
+    }
+}
+
+impl PrimaryId {
+    fn has_certificate_record(self, profile: &Profile) -> bool {
+        self.role == PrimaryRole::Endorsement && profile.commands.contains_key(&TpmCc::NvRead)
     }
 }
 
@@ -80,6 +89,14 @@ impl ObjectStore {
             Self::write_record(&mut writer, &key)?;
             writer.write_bytes(primary.proof.as_ref())?;
             writer.write_bytes(primary.seed.as_ref())?;
+            if primary.id.has_certificate_record(profile) {
+                let index = primary.id.algorithm.certificate_index();
+                let der = self
+                    .certificates
+                    .get(&index)
+                    .map_or(&[][..], |cert| cert.der.as_slice());
+                Self::write_record(&mut writer, der)?;
+            }
         }
         let mut buffer = [0; Self::MAX_CONTEXT];
         for (handle, object) in &self.persistent {
@@ -153,6 +170,12 @@ impl ObjectStore {
             input.read_exact(seed.as_mut())?;
             let primary = Primary::new(id, key, proof, seed)
                 .map_err(|rc| anyhow!("cannot restore primary: {rc}"))?;
+            if id.has_certificate_record(profile) {
+                let der = Self::record(&mut input)?;
+                if !der.is_empty() {
+                    store.install_certificate(&primary, der.to_vec())?;
+                }
+            }
             store.primaries.insert(id, Rc::new(primary));
         }
         while !input.is_empty() {

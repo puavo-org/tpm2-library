@@ -35,6 +35,7 @@ impl Authorization {
                 | TpmCc::PcrReset
                 | TpmCc::CreatePrimary
                 | TpmCc::EvictControl
+                | TpmCc::NvRead
                 | TpmCc::Create
                 | TpmCc::Load
                 | TpmCc::Unseal
@@ -141,7 +142,7 @@ impl Authorization {
                 | TpmCc::Quote
                 | TpmCc::ActivateCredential => TpmaSession::DECRYPT | TpmaSession::ENCRYPT,
                 TpmCc::PcrEvent => TpmaSession::DECRYPT,
-                TpmCc::GetRandom | TpmCc::Unseal => TpmaSession::ENCRYPT,
+                TpmCc::GetRandom | TpmCc::Unseal | TpmCc::NvRead => TpmaSession::ENCRYPT,
                 _ => TpmaSession::empty(),
             };
         }

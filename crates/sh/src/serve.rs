@@ -29,6 +29,12 @@ pub struct Serve {
     /// create a Linux TPM device through /dev/vtpmx instead of a QEMU socket
     #[argh(switch)]
     vtpm_proxy: bool,
+    /// manufacturer CA certificate in PEM for a new state
+    #[argh(option, arg_name = "file")]
+    ca_cert: Option<PathBuf>,
+    /// manufacturer CA signing key in PEM for a new state
+    #[argh(option, arg_name = "file")]
+    ca_key: Option<PathBuf>,
     /// issue Startup(CLEAR) on cold boot for QEMU
     #[argh(switch)]
     startup_clear: bool,
@@ -50,7 +56,12 @@ impl Serve {
             "invalid input: empty --state directory"
         );
         let profile = self.profile.parse::<Profile>()?;
-        let mut emulator = PersistentEmulator::open(directory, self.startup_clear, profile)
+        let issuer = match (self.ca_cert.as_deref(), self.ca_key.as_deref()) {
+            (Some(cert), Some(key)) => Some((cert, key)),
+            (None, None) => None,
+            _ => anyhow::bail!("--ca-cert and --ca-key must be supplied together"),
+        };
+        let mut emulator = PersistentEmulator::open(directory, self.startup_clear, profile, issuer)
             .with_context(|| format!("cannot open emulator state in {}", directory.display()))?;
         if let Some(socket) = &self.socket {
             return Qemu::serve(socket, &mut emulator, &TEARDOWN)

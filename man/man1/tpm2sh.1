@@ -14,6 +14,7 @@ tpm2sh \- manage TPM 2.0 objects and measurements or serve a software TPM
 .B serve
 .BI "\-\-state " directory
 .BI "(\-\-socket " path " [\-\-startup\-clear] | \-\-vtpm\-proxy)"
+.BI "[\-\-ca\-cert " file " \-\-ca\-key " file "]"
 .I profile
 .YS
 .SY tpm2sh
@@ -540,7 +541,8 @@ or
 It records changes and checks the result of rollback against a snapshot.
 .TP
 .BI "serve \-\-state " directory " (\-\-socket " path " [\-\-startup\-clear]" \
-" | \-\-vtpm\-proxy) " profile
+" | \-\-vtpm\-proxy) " \
+"[\-\-ca\-cert " file " \-\-ca\-key " file "] " profile
 Serve a TPM 2.0 emulator on Linux.
 Choose either a QEMU control socket or the kernel vTPM proxy.
 Pass the chip profile as a single Varlink parameters object encoded in JSON
@@ -588,6 +590,24 @@ Quote requires Load.
 Load requires Create, which requires CreatePrimary.
 ActivateCredential requires Load and PolicySecret.
 PolicySecret requires StartAuthSession.
+Enable NV_Read and NV_ReadPublic together.
+.IP
+To provision a new state, pass a PEM manufacturer CA certificate with
+.B \-\-ca\-cert
+and its unencrypted PEM signing key with
+.BR \-\-ca\-key .
+The profile must enable CreatePrimary, PolicySecret and NV_Read.
+The server issues one low-range EK certificate per enabled key family.
+The certificate records the manufacturer ID, vendor string as the TPM model
+and both firmware words as the TPM version.
+The server discards the CA key before opening the socket or creating the
+TPM device.
+Omit both options on subsequent starts.
+.IP
+Read the DER certificates from NV indices 01c00002 (RSA) and 01c0000a (ECC)
+using the index or owner handle with an empty password.
+The indices are write-locked.
+Without provisioning, the indices are absent.
 .IP
 .I directory
 holds the persistent emulator state.
@@ -641,7 +661,7 @@ PCR_Read, PCR_Extend, PCR_Event, PCR_Reset, CreatePrimary, ReadPublic,
 EvictControl, FlushContext, Create, Load, Quote, Unseal, StartAuthSession,
 PolicyPCR, PolicyPassword, PolicyAuthValue, PolicyRestart, PolicyOR,
 PolicyGetDigest, LoadExternal, VerifySignature, PolicyAuthorize,
-PolicyCommandCode, PolicySecret, ActivateCredential,
+PolicyCommandCode, PolicySecret, ActivateCredential, NV_Read, NV_ReadPublic,
 ContextSave and
 ContextLoad.
 Its SHA-256 bank has 24 PCRs.
@@ -680,7 +700,8 @@ A PCR update invalidates an outstanding PCR assertion.
 The emulator supports three unbound HMAC, policy or trial sessions using
 SHA-512, SHA-384, SHA-256 or legacy SHA-1.
 Guests can salt sessions with an ECC P-256 storage primary and use AES-128-CFB
-to protect the sensitive input to Create and the output of Unseal and GetRandom.
+to protect the sensitive input to Create and the output of Unseal,
+NV_Read and GetRandom.
 An additional HMAC session can protect the response to a policy-based Unseal.
 Trial sessions compute policy digests and cannot authorize commands.
 PCRs, hierarchies and storage primaries have empty authorization values.

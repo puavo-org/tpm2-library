@@ -36,6 +36,8 @@ pub use create_primary::*;
 pub(crate) use credential::AttestationKey;
 pub use credential::{Activate, Challenge, Enroll};
 pub use delete::*;
+#[cfg(target_os = "linux")]
+pub(crate) use ek::{ECC_EK_CERT, EndorsementKey, RSA_EK_CERT};
 pub use evict::*;
 pub use extend::*;
 pub use import::*;

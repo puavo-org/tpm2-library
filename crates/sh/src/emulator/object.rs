@@ -4,7 +4,9 @@
 mod child;
 mod context;
 mod credential;
+mod nv;
 mod persistence;
+mod provision;
 mod quote;
 mod salt;
 mod signer;
@@ -267,6 +269,7 @@ impl Object {
 #[derive(Default)]
 pub(super) struct ObjectStore {
     primaries: HashMap<PrimaryId, Rc<Primary>>,
+    certificates: BTreeMap<u32, nv::Certificate>,
     transient: BTreeMap<u32, Object>,
     persistent: BTreeMap<u32, Object>,
     pub(super) dirty: bool,
@@ -315,6 +318,7 @@ impl ObjectStore {
         self.transient
             .keys()
             .chain(self.persistent.keys())
+            .chain(self.certificates.keys())
             .copied()
             .filter(move |&handle| TpmHt::from_handle(handle) == class)
     }

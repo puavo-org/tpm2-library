@@ -173,6 +173,8 @@ impl Config {
                 C::Load => &[C::Create],
                 C::Unseal | C::Quote => &[C::Load],
                 C::ActivateCredential => &[C::Load, C::PolicySecret],
+                C::NvRead => &[C::NvReadPublic],
+                C::NvReadPublic => &[C::NvRead],
                 C::ContextLoad => &[C::ContextSave],
                 C::ContextSave => &[C::ContextLoad],
                 C::VerifySignature => &[C::LoadExternal],
@@ -259,6 +261,15 @@ impl FromStr for Profile {
 }
 
 impl Profile {
+    pub(super) fn check_provisioning(&self) -> Result<()> {
+        for cc in [TpmCc::CreatePrimary, TpmCc::PolicySecret, TpmCc::NvRead] {
+            ensure!(
+                self.commands.contains_key(&cc),
+                "EK provisioning requires {cc}"
+            );
+        }
+        Ok(())
+    }
     fn attributes(id: TpmAlgId) -> Result<TpmaAlgorithm> {
         use TpmAlgId as A;
         use TpmaAlgorithm as F;

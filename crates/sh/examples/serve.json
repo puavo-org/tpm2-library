@@ -17,6 +17,7 @@
     "StartAuthSession", "PolicyPCR", "PolicyPassword", "PolicyAuthValue",
     "PolicyRestart", "PolicyOR", "PolicyGetDigest", "LoadExternal",
     "VerifySignature", "PolicyAuthorize", "PolicyCommandCode", "ContextSave",
-    "ContextLoad", "Quote", "PolicySecret", "ActivateCredential"
+    "ContextLoad", "Quote", "PolicySecret", "ActivateCredential", "NV_Read",
+    "NV_ReadPublic"
   ]
 }

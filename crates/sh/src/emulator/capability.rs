@@ -4,7 +4,7 @@
 use super::{Emulator, ObjectStore, PcrBank, SessionStore};
 use tpm2_protocol::{
     basic::TpmList,
-    constant::{MAX_BUFFER_SIZE, TPM_MAX_COMMAND_SIZE},
+    constant::{MAX_BUFFER_SIZE, MAX_NV_BUFFER_SIZE, TPM_MAX_COMMAND_SIZE},
     data::{
         TpmAlgId, TpmCap, TpmCc, TpmHt, TpmPt, TpmRc, TpmaCc, TpmsAlgProperty, TpmsCapabilityData,
         TpmsTaggedProperty, TpmuCapabilities,
@@ -23,6 +23,7 @@ impl Emulator {
         (TpmCc::Startup, TpmaCc::NV.bits()),
         (TpmCc::Shutdown, TpmaCc::NV.bits()),
         (TpmCc::ActivateCredential, 2 << 25),
+        (TpmCc::NvRead, 2 << 25),
         (TpmCc::PolicySecret, 2 << 25),
         (TpmCc::Create, 1 << 25),
         (TpmCc::Load, TpmaCc::R_HANDLE.bits() | (1 << 25)),
@@ -36,6 +37,7 @@ impl Emulator {
         (TpmCc::PolicyAuthValue, 1 << 25),
         (TpmCc::PolicyCommandCode, 1 << 25),
         (TpmCc::PolicyOr, 1 << 25),
+        (TpmCc::NvReadPublic, 1 << 25),
         (TpmCc::ReadPublic, 1 << 25),
         (TpmCc::StartAuthSession, TpmaCc::R_HANDLE.bits() | (2 << 25)),
         (TpmCc::VerifySignature, 1 << 25),
@@ -88,6 +90,7 @@ impl Emulator {
             (TpmPt::ActiveSessionsMax, SessionStore::LIMIT),
             (TpmPt::PcrCount, PcrBank::COUNT),
             (TpmPt::PcrSelectMin, PcrBank::WIDTH),
+            (TpmPt::NvIndexMax, u32::from(ObjectStore::NV_INDEX_MAX)),
             (TpmPt::ContextHash, u32::from(TpmAlgId::Sha256.value())),
             (TpmPt::ContextSym, u32::from(TpmAlgId::Aes.value())),
             (TpmPt::ContextSymSize, 128),
@@ -101,7 +104,12 @@ impl Emulator {
             (TpmPt::TotalCommands, count),
             (TpmPt::LibraryCommands, count),
             (TpmPt::VendorCommands, 0),
+            (
+                TpmPt::NvBufferMax,
+                u32::try_from(MAX_NV_BUFFER_SIZE).map_err(|_| Self::FAILURE)?,
+            ),
             (TpmPt::MaxCapBuffer, buffer),
+            (TpmPt::HrNvIndex, self.objects.nv_count()?),
             (TpmPt::HrLoaded, loaded),
             (TpmPt::HrLoadedAvail, SessionStore::LIMIT - loaded),
             (TpmPt::HrActive, loaded),
@@ -113,15 +121,24 @@ impl Emulator {
                 ObjectStore::PERSISTENT_LIMIT - persistent,
             ),
         ];
-        let entries = properties.into_iter().map(|(property, value)| {
-            (
-                property.value(),
-                TpmsTaggedProperty {
+        let nv = self.profile.commands.contains_key(&TpmCc::NvRead);
+        let entries = properties
+            .into_iter()
+            .filter(move |(property, _)| {
+                nv || !matches!(
                     property,
-                    value: value.into(),
-                },
-            )
-        });
+                    TpmPt::NvIndexMax | TpmPt::NvBufferMax | TpmPt::HrNvIndex
+                )
+            })
+            .map(|(property, value)| {
+                (
+                    property.value(),
+                    TpmsTaggedProperty {
+                        property,
+                        value: value.into(),
+                    },
+                )
+            });
         Ok(entries)
     }
 

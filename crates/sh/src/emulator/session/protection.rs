@@ -66,6 +66,9 @@ impl Protection {
                 Ok(TpmHt::Transient | TpmHt::Persistent) => {
                     objects.name(u32::from_be_bytes(*handle).into())?
                 }
+                Ok(TpmHt::NvIndex) if cc == TpmCc::NvRead => {
+                    objects.nv_name(u32::from_be_bytes(*handle))?
+                }
                 Ok(TpmHt::Pcr | TpmHt::Permanent | TpmHt::PolicySession) => handle,
                 _ => return Err(Emulator::VALUE),
             };

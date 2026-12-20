@@ -29,13 +29,20 @@ use x509_cert::{
     },
 };
 
-pub(super) enum EndorsementKey {
+pub(crate) const RSA_EK_CERT: u32 = 0x01c0_0002;
+pub(crate) const ECC_EK_CERT: u32 = 0x01c0_000a;
+
+pub(crate) enum EndorsementKey {
     Rsa(Box<TpmRsaExternalKey>),
     Ecc(TpmEccExternalKey),
 }
 
 impl EndorsementKey {
-    const EK_CERTIFICATE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.23.133.8.1");
+    pub(crate) const EK_CERTIFICATE: ObjectIdentifier =
+        ObjectIdentifier::new_unwrap("2.23.133.8.1");
+    pub(crate) const MANUFACTURER: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.23.133.2.1");
+    pub(crate) const MODEL: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.23.133.2.2");
+    pub(crate) const VERSION: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.23.133.2.3");
 
     fn from_certificate(cert: &X509Ref) -> Result<Self> {
         let key = cert.public_key()?;
@@ -69,8 +76,8 @@ impl EndorsementKey {
         kind: TpmAlgId,
     ) -> Result<(Vec<u8>, TpmuPublicId)> {
         let index = match kind {
-            TpmAlgId::Rsa => 0x01c0_0002,
-            TpmAlgId::Ecc => 0x01c0_000a,
+            TpmAlgId::Rsa => RSA_EK_CERT,
+            TpmAlgId::Ecc => ECC_EK_CERT,
             _ => bail!("unsupported EK type"),
         };
         let der = Read::read_nv_index(state, device, index)
@@ -130,18 +137,23 @@ impl EndorsementKey {
         Ok(certs)
     }
 
-    fn verify_issuers(chain: Option<&openssl::stack::StackRef<X509>>) -> Result<Vec<X509>> {
+    pub(crate) fn check_issuer(issuer: &X509Ref) -> Result<()> {
         const ANY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.37.0");
+        let ca = Certificate::from_der(&issuer.to_der()?)?.tbs_certificate;
+        if let Some((_, usage)) = ca.get::<ExtendedKeyUsage>()? {
+            ensure!(
+                usage.0.contains(&Self::EK_CERTIFICATE) || usage.0.contains(&ANY_USAGE),
+                "issuer does not permit EK certificates"
+            );
+        }
+        Ok(())
+    }
+
+    fn verify_issuers(chain: Option<&openssl::stack::StackRef<X509>>) -> Result<Vec<X509>> {
         let chain = chain.context("missing verified EK certificate chain")?;
         ensure!(chain.len() >= 2, "EK certificate must be issued by a CA");
         for issuer in chain.iter().skip(1) {
-            let ca = Certificate::from_der(&issuer.to_der()?)?.tbs_certificate;
-            if let Some((_, usage)) = ca.get::<ExtendedKeyUsage>()? {
-                ensure!(
-                    usage.0.contains(&Self::EK_CERTIFICATE) || usage.0.contains(&ANY_USAGE),
-                    "issuer does not permit EK certificates"
-                );
-            }
+            Self::check_issuer(issuer)?;
         }
         Ok(chain.iter().map(X509Ref::to_owned).collect())
     }
@@ -191,9 +203,6 @@ impl EndorsementKey {
     }
 
     fn verify_identity(cert: &TbsCertificate) -> Result<()> {
-        const MANUFACTURER: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.23.133.2.1");
-        const MODEL: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.23.133.2.2");
-        const VERSION: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.23.133.2.3");
         let (critical, san) = cert
             .get::<SubjectAltName>()?
             .context("missing EK subject alternative name")?;
@@ -207,7 +216,7 @@ impl EndorsementKey {
         });
         let name = names.next().context("missing TPM directory name")?;
         ensure!(names.next().is_none(), "ambiguous TPM directory name");
-        for oid in [MANUFACTURER, MODEL, VERSION] {
+        for oid in [Self::MANUFACTURER, Self::MODEL, Self::VERSION] {
             let mut attributes = name
                 .0
                 .iter()
@@ -223,10 +232,10 @@ impl EndorsementKey {
                 !value.trim().is_empty() && !value.contains('\0'),
                 "invalid TPM attribute {oid}"
             );
-            if oid != MODEL {
+            if oid != Self::MODEL {
                 ensure!(
                     value.strip_prefix("id:").is_some_and(|hex| {
-                        (oid == VERSION || hex.len() == 8)
+                        (oid == Self::VERSION || hex.len() == 8)
                             && !hex.is_empty()
                             && hex.bytes().all(|b| b.is_ascii_hexdigit())
                     }),

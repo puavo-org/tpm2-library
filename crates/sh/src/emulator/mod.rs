@@ -373,6 +373,14 @@ impl Emulator {
                     .create_primary(&request, &self.pcrs, locality)
                     .map(TpmResponseValue::CreatePrimary)
             }
+            TpmCc::NvReadPublic => self
+                .objects
+                .nv_read_public(cmd.unmarshal().map_err(Self::parameter_error)?)
+                .map(TpmResponseValue::NvReadPublic),
+            TpmCc::NvRead => self
+                .objects
+                .nv_read(cmd.unmarshal().map_err(Self::parameter_error)?)
+                .map(TpmResponseValue::NvRead),
             TpmCc::ReadPublic => self
                 .objects
                 .read_public(cmd.unmarshal().map_err(Self::parameter_error)?)

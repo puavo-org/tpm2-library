@@ -28,7 +28,15 @@ impl PersistentEmulator {
     const STATE: &str = "emulator.state";
     const TEMP: &str = ".emulator.state.tmp";
 
-    pub(crate) fn open(path: &Path, startup_clear: bool, profile: Profile) -> Result<Self> {
+    pub(crate) fn open(
+        path: &Path,
+        startup_clear: bool,
+        profile: Profile,
+        issuer: Option<(&Path, &Path)>,
+    ) -> Result<Self> {
+        if issuer.is_some() {
+            profile.check_provisioning()?;
+        }
         DirBuilder::new().recursive(true).mode(0o700).create(path)?;
         let directory = File::options()
             .read(true)
@@ -45,6 +53,10 @@ impl PersistentEmulator {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
         let objects = match openat(&directory, Self::STATE, flags, Mode::empty()) {
             Ok(fd) => {
+                ensure!(
+                    issuer.is_none(),
+                    "cannot provision an existing emulator state"
+                );
                 let file = File::from(fd);
                 let metadata = file.metadata()?;
                 ensure!(
@@ -60,6 +72,11 @@ impl PersistentEmulator {
             }
             Err(Errno::NOENT) => {
                 let mut store = ObjectStore::default();
+                if let Some((cert, key)) = issuer {
+                    store
+                        .provision(&profile, cert, key)
+                        .context("cannot provision EK certificates")?;
+                }
                 store.dirty = true;
                 store
             }
