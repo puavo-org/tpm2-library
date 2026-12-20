@@ -93,7 +93,7 @@ impl Resource<'_> {
         directory.join(format!("{kind}-{}", hex::encode(hash.finish())))
     }
 
-    fn limit(&self) -> usize {
+    pub(super) const fn limit(&self) -> usize {
         match self {
             Self::Crl => 16 * 1024 * 1024,
             Self::Issuer | Self::Ocsp(_) => 1024 * 1024,
