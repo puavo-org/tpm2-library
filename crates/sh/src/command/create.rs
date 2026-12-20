@@ -131,7 +131,7 @@ impl Create {
         task_state: &TaskState,
         device: &mut TpmDevice,
         parent_handle: TpmHandle,
-    ) -> Result<(TpmCreateCommand, ObjectPolicy, bool)> {
+    ) -> Result<(TpmCreateCommand, ObjectPolicy)> {
         let user_auth = Tpm2bAuth::try_from(self.password.as_deref().unwrap_or_default())?;
         let mut object_attributes = parse_creation_attributes(
             self.password.is_some(),
@@ -161,7 +161,7 @@ impl Create {
             handles: [parent_handle],
         };
 
-        Ok((create_cmd, policy, user_auth.is_empty()))
+        Ok((create_cmd, policy))
     }
 
     fn create_object(
@@ -181,7 +181,7 @@ impl Create {
             None => None,
         };
 
-        let (create_cmd, policy, empty_auth) =
+        let (create_cmd, policy) =
             self.build_create_command(task_state, device, parent_phys_handle)?;
 
         let resp = task_state.execute(device, &create_cmd, Some(&auth))?;
@@ -194,7 +194,7 @@ impl Create {
             &resp.out_private,
             None,
         )?
-        .with_empty_auth(empty_auth)
+        .with_empty_auth(create_cmd.in_sensitive.inner.user_auth.is_empty())
         .with_description(self.description.clone())
         .with_policy(policy.common)
         .with_auth_policy(policy.paths);
