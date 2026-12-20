@@ -554,16 +554,13 @@ impl TpmPolicySession {
 
     fn policy_or(&mut self, cmd: &TpmPolicyOrCommand) -> Result<(), TpmPolicyError> {
         // PolicyOR starts from zero and hashes the digests without size prefixes.
-        let cc = (TpmCc::PolicyOr as u32).to_be_bytes();
-        let mut chunks: [&[u8]; 2 + MAX_OR_BRANCHES] = [&[]; 2 + MAX_OR_BRANCHES];
-        chunks[0] = &[0; MAX_DIGEST_SIZE][..self.hash_alg.size()];
-        chunks[1] = &cc;
-        for (slot, digest) in chunks[2..].iter_mut().zip(cmd.p_hash_list.iter()) {
-            *slot = digest.as_ref();
+        let mut hasher = self.hash_alg.hasher()?;
+        hasher.update(&[0; MAX_DIGEST_SIZE][..self.hash_alg.size()])?;
+        hasher.update(&TpmCc::PolicyOr.value().to_be_bytes())?;
+        for digest in cmd.p_hash_list.iter() {
+            hasher.update(digest)?;
         }
-        self.digest = self
-            .hash_alg
-            .digest_tpm2b(&chunks[..2 + cmd.p_hash_list.iter().len()])?;
+        self.digest = hasher.finish()?;
         Ok(())
     }
 

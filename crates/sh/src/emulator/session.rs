@@ -6,7 +6,10 @@ mod protection;
 mod unseal;
 
 use super::{Emulator, ObjectStore, PcrBank};
-use crate::{command::default_symmetric, io::write_object};
+use crate::{
+    command::{default_symmetric, policy_or_digest},
+    io::write_object,
+};
 pub(super) use authorization::Authorization;
 use openssl::rand::rand_bytes;
 use tpm2_crypto::TpmHash;
@@ -389,17 +392,7 @@ impl SessionStore {
         if !session.trial && !list.contains(&session.digest) {
             return Err(Emulator::VALUE);
         }
-        let code = TpmCc::PolicyOr.value().to_be_bytes();
-        let mut chunks: [&[u8]; 2 + 8] = [&[]; 2 + 8];
-        chunks[0] = &[0; Emulator::MAX_DIGEST_SIZE][..size];
-        chunks[1] = &code;
-        for (chunk, digest) in chunks[2..].iter_mut().zip(list.iter()) {
-            *chunk = digest.as_ref();
-        }
-        session.digest = session
-            .hash
-            .digest_tpm2b(&chunks[..2 + list.len()])
-            .map_err(|_| Emulator::FAILURE)?;
+        session.digest = policy_or_digest(session.hash, list).map_err(|_| Emulator::FAILURE)?;
         Ok(TpmPolicyOrResponse::default())
     }
 }

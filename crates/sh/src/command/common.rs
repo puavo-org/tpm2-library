@@ -12,7 +12,7 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, ensure};
 use std::{collections::HashMap, fmt, fs::File, io::IsTerminal, str::FromStr};
-use tpm2_crypto::{TpmPublicTemplate, tpm_make_name};
+use tpm2_crypto::{TpmCryptoError, TpmHash, TpmPublicTemplate, tpm_make_name};
 use tpm2_device::{TpmDevice, TpmDeviceError};
 use tpm2_policy_language::{TpmCompiledPolicy, TpmPolicyContext, TpmPolicyExpression};
 use tpm2_protocol::{
@@ -20,9 +20,9 @@ use tpm2_protocol::{
     constant::MAX_DIGEST_SIZE,
     data::{
         Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bPublic, Tpm2bSensitiveCreate, TpmAlgId,
-        TpmEccCurve, TpmHt, TpmRcBase, TpmRh, TpmaObject, TpmlPcrSelection, TpmsEccParms,
-        TpmsEccPoint, TpmtEccScheme, TpmtKdfScheme, TpmtPublic, TpmtSymDefObject, TpmuPublicId,
-        TpmuPublicParms, TpmuSymKeyBits, TpmuSymMode,
+        TpmCc, TpmEccCurve, TpmHt, TpmRcBase, TpmRh, TpmaObject, TpmlDigest, TpmlPcrSelection,
+        TpmsEccParms, TpmsEccPoint, TpmtEccScheme, TpmtKdfScheme, TpmtPublic, TpmtSymDefObject,
+        TpmuPublicId, TpmuPublicParms, TpmuSymKeyBits, TpmuSymMode,
     },
     frame::{
         TpmAuthCommands, TpmCommandValue as TpmCommand, TpmCreatePrimaryCommand,
@@ -280,6 +280,20 @@ pub(super) fn compile_policy(
     let compiled = compile_expressions(expressions, name_alg, &context)?;
     let (commands, final_digest) = compiled.into_parts();
     Ok((final_digest, commands))
+}
+
+pub(crate) fn policy_or_digest(
+    hash: TpmHash,
+    list: &TpmlDigest,
+) -> Result<Tpm2bDigest, TpmCryptoError> {
+    // PolicyOR resets the digest and omits the TPM2B length prefixes.
+    let mut hasher = hash.hasher()?;
+    hasher.update(&[0; MAX_DIGEST_SIZE][..hash.size()])?;
+    hasher.update(&TpmCc::PolicyOr.value().to_be_bytes())?;
+    for digest in list.iter() {
+        hasher.update(digest)?;
+    }
+    hasher.finish()
 }
 
 pub(super) fn compile_expressions(

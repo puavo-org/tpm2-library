@@ -204,10 +204,7 @@ impl KernelPolicy {
             }
             ensure!(digest == *expected, "PolicyOR branch digest mismatch");
         }
-        let code = (TpmCc::PolicyOr as u32).to_be_bytes();
-        let mut chunks = vec![self.zero(), &code];
-        chunks.extend(list.iter().map(AsRef::as_ref));
-        Ok(self.hash.digest_tpm2b(&chunks)?)
+        Ok(crate::command::policy_or_digest(self.hash, &list)?)
     }
 
     fn step(&mut self, previous: &Tpm2bDigest, cc: TpmCc, body: &[u8]) -> Result<Tpm2bDigest> {
