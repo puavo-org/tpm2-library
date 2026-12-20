@@ -33,7 +33,7 @@ use tpm2_protocol::{
         TpmPolicySecretResponse, TpmResponse,
     },
 };
-use tpm2_tpmkey::{TpmKeyAuthPolicy, TpmKeyPolicyCommand};
+use tpm2_tpmkey::TpmKeyPolicyCommand;
 use tpm2_vtpm::{VtpmCache, VtpmPolicyCommand, VtpmPolicySecretCommand};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -324,34 +324,6 @@ impl TaskState<'_> {
         Ok((phys_handle, prepared, Auth::default()))
     }
 
-    /// Converts policy commands to [`TpmKeyPolicyCommand`] entries for a key file.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the TPM transmission fails or a response is invalid.
-    pub fn save_key_policy(
-        &self,
-        device: &mut TpmDevice,
-        commands: Vec<(TpmCommand, TpmAuthCommands)>,
-    ) -> Result<(Vec<TpmKeyPolicyCommand>, Vec<TpmKeyAuthPolicy>)> {
-        let mut paths = Vec::new();
-        let mut policy = Vec::new();
-        let mut prefix = None;
-        for cmd in self.save_vtpm_policy(device, commands)? {
-            let step = TpmKeyPolicyCommand::new(cmd.cc(), cmd.into_body()?);
-            if step.cc() == TpmCc::PolicyOr {
-                paths.push(TpmKeyAuthPolicy::new(None, std::mem::take(&mut policy)));
-                prefix = Some(step);
-            } else {
-                policy.push(step);
-            }
-        }
-        if let Some(prefix) = prefix {
-            policy.insert(0, prefix);
-        }
-        Ok((policy, paths))
-    }
-
     /// Runs the `TPM2_Import` command to load a duplicate blob into the TPM.
     ///
     /// # Errors
@@ -586,45 +558,21 @@ impl TaskState<'_> {
         Ok(())
     }
 
-    /// Converts an ephemeral list of TPM policy commands into a storable vTPM policy.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if reading a public area, computing a name, or creating
-    /// a vTPM policy command fails.
-    pub(crate) fn save_vtpm_policy(
+    pub(crate) fn policy_secret_name(
         &self,
         device: &mut TpmDevice,
-        commands: Vec<(TpmCommand, TpmAuthCommands)>,
-    ) -> Result<Vec<VtpmPolicyCommand>> {
-        if commands.is_empty() {
-            return Ok(Vec::new());
+        handle: TpmHandle,
+    ) -> Result<Tpm2bName> {
+        if TpmHt::from_handle(handle.value()) == Some(TpmHt::Permanent) {
+            return Ok(Tpm2bName::try_from(handle.as_bytes().as_slice())?);
         }
-
-        let mut vtpm_policy = Vec::with_capacity(commands.len());
-        for (cmd, auths) in commands {
-            let object_name = if let TpmCommand::PolicySecret(inner) = &cmd {
-                let handle = inner.handles[0];
-                if TpmHt::from_handle(handle.value()) == Some(TpmHt::Permanent) {
-                    Tpm2bName::try_from(handle.value().to_be_bytes().as_slice())?
-                } else if let Some(key) = self
-                    .cache
-                    .as_ref()
-                    .and_then(|cache| cache.find_by_handle(handle))
-                {
-                    tpm_make_name(key.public())?
-                } else {
-                    let (_, name) = device.read_public(handle).map_err(device_err)?;
-                    name
-                }
-            } else {
-                Tpm2bName::default()
-            };
-
-            vtpm_policy.push(policy_step(&cmd, &auths, &object_name)?);
+        if let Some(cache) = &self.cache
+            && let Some(key) = cache.find_by_handle(handle)
+        {
+            return Ok(tpm_make_name(key.public())?);
         }
-
-        Ok(vtpm_policy)
+        let (_, name) = device.read_public(handle).map_err(device_err)?;
+        Ok(name)
     }
 
     fn refresh_key(
@@ -741,7 +689,7 @@ pub(crate) fn policy_step(
     cmd: &TpmCommand,
     auths: &TpmAuthCommands,
     name: &Tpm2bName,
-) -> Result<VtpmPolicyCommand> {
+) -> Result<TpmKeyPolicyCommand> {
     let tag = if auths.is_empty() {
         TpmSt::NoSessions
     } else {
@@ -750,8 +698,6 @@ pub(crate) fn policy_step(
     let mut frame = Zeroizing::new([0; TPM_MAX_COMMAND_SIZE]);
     let mut writer = TpmWriter::new(&mut *frame);
     cmd.marshal_frame(tag, auths, &mut writer)?;
-    Ok(VtpmPolicyCommand::from_command(
-        TpmCommandFrame::cast(writer.as_bytes())?,
-        name,
-    )?)
+    let step = VtpmPolicyCommand::from_command(TpmCommandFrame::cast(writer.as_bytes())?, name)?;
+    Ok(TpmKeyPolicyCommand::new(step.cc(), step.into_body()?))
 }

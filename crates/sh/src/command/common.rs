@@ -14,7 +14,7 @@ use anyhow::{Context, Result, anyhow, ensure};
 use std::{collections::HashMap, fmt, fs::File, io::IsTerminal, str::FromStr};
 use tpm2_crypto::{TpmCryptoError, TpmHash, TpmPublicTemplate, tpm_make_name};
 use tpm2_device::{TpmDevice, TpmDeviceError};
-use tpm2_policy_language::{TpmCompiledPolicy, TpmPolicyContext, TpmPolicyExpression};
+use tpm2_policy_language::TpmPolicyContext;
 use tpm2_protocol::{
     basic::{TpmHandle, TpmUint16, TpmUint32},
     constant::MAX_DIGEST_SIZE,
@@ -24,10 +24,7 @@ use tpm2_protocol::{
         TpmsEccParms, TpmsEccPoint, TpmtEccScheme, TpmtKdfScheme, TpmtPublic, TpmtSymDefObject,
         TpmuPublicId, TpmuPublicParms, TpmuSymKeyBits, TpmuSymMode,
     },
-    frame::{
-        TpmAuthCommands, TpmCommandValue as TpmCommand, TpmCreatePrimaryCommand,
-        TpmCreatePrimaryResponse,
-    },
+    frame::{TpmCreatePrimaryCommand, TpmCreatePrimaryResponse},
 };
 use zeroize::Zeroizing;
 
@@ -247,43 +244,6 @@ pub(super) fn parse_import_attributes(
     parse_auth_attributes(has_password, has_policy, lock) | alg.usage_attributes()
 }
 
-/// Compiles the policy expressions in order into one digest and command list.
-///
-/// # Errors
-///
-/// Returns an error when policy parsing, name resolution, or PCR reading fails.
-#[allow(clippy::type_complexity)]
-pub(super) fn build_policy_command_list(
-    expressions: &[super::policy::PlainPolicy],
-    task_state: &mut TaskState,
-    device: &mut TpmDevice,
-    name_alg: TpmAlgId,
-) -> Result<(Tpm2bDigest, Vec<(TpmCommand, TpmAuthCommands)>)> {
-    let (digest, commands) = compile_policy(expressions, task_state, device, name_alg)?;
-    ensure!(
-        !commands
-            .iter()
-            .any(|(cmd, _)| matches!(cmd, TpmCommand::PolicyAuthValue(_))),
-        "authvalue() is supported only by seal"
-    );
-    Ok((digest, commands))
-}
-
-pub(super) fn compile_policy(
-    expressions: &[impl AsRef<str>],
-    task_state: &mut TaskState,
-    device: &mut TpmDevice,
-    name_alg: TpmAlgId,
-) -> Result<(Tpm2bDigest, Vec<(TpmCommand, TpmAuthCommands)>)> {
-    if expressions.is_empty() {
-        return Ok((Tpm2bDigest::default(), Vec::new()));
-    }
-    let context = policy_context(task_state, device)?;
-    let compiled = compile_expressions(expressions, name_alg, &context)?;
-    let (commands, final_digest) = compiled.into_parts();
-    Ok((final_digest, commands))
-}
-
 pub(crate) fn policy_or_digest(
     hash: TpmHash,
     list: &TpmlDigest,
@@ -296,21 +256,6 @@ pub(crate) fn policy_or_digest(
         hasher.update(digest)?;
     }
     hasher.finish()
-}
-
-pub(super) fn compile_expressions(
-    expressions: &[impl AsRef<str>],
-    name_alg: TpmAlgId,
-    context: &TpmPolicyContext,
-) -> Result<TpmCompiledPolicy> {
-    let terms = expressions
-        .iter()
-        .map(|expr| TpmPolicyExpression::parse(expr.as_ref(), context))
-        .collect::<Result<Vec<_>, _>>()
-        .context("policy")?;
-    TpmPolicyExpression::And(terms)
-        .compile(name_alg, context)
-        .context("policy")
 }
 
 pub(super) fn policy_context(
