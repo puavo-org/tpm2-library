@@ -7,7 +7,7 @@ use crate::{
     command::print_table,
     error::device_err,
     handle::ReadHandle,
-    io::{KeyOutput, write_binary},
+    io::{KeyOutput, write_binary, write_hex},
     pcr::PcrSelection,
     task::{TaskContext, TaskState},
 };
@@ -28,11 +28,13 @@ use tpm2_crypto::{
 use tpm2_device::{TpmDevice, TpmDeviceError};
 use tpm2_policy_language::TpmPolicyExpression;
 use tpm2_protocol::{
-    basic::{TpmHandle, TpmUint16, TpmUint32},
-    data::{TpmAlgId, TpmHt, TpmPt, TpmRcBase, TpmRh, TpmaNv, TpmtPublic},
-    frame::{TpmNvReadCommand, TpmNvReadResponse},
+    basic::{Tpm2b, TpmHandle, TpmUint16},
+    constant::MAX_NV_BUFFER_SIZE,
+    data::{TpmAlgId, TpmCc, TpmHt, TpmPt, TpmRcBase, TpmRh, TpmaNv, TpmtPublic},
+    frame::TpmNvReadCommand,
 };
 use tpm2_vtpm::{VtpmCache, VtpmKey, VtpmPolicyCommand};
+use zeroize::Zeroizing;
 
 #[derive(Debug, Display, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[strum(serialize_all = "kebab-case")]
@@ -130,7 +132,7 @@ impl Task for Read {
                 self.inspect_object(session, device, writer, handle.into())
             }
             Some(ReadHandle::Nv(index)) => {
-                Self::inspect_nv_index(session, device, writer, TpmHandle::from(index).value())
+                Self::inspect_nv_index(session, device, writer, index.into())
             }
             None => Self::list_handles(session, device, writer, is_tty, self.no_cache),
         }
@@ -399,84 +401,75 @@ impl Read {
     ) -> Result<()> {
         for handle in device.fetch_handles(TpmHt::NvIndex).map_err(device_err)? {
             let handle_val = handle.value();
-            let details = Self::fetch_nv_details(session, device, handle);
             rows.push(HandleRow {
                 handle: format!("{handle_val:08x}"),
                 class: HandleClass::NvIndex,
-                details,
+                details: Self::fetch_nv_details(session, device, handle).unwrap_or_default(),
             });
         }
         Ok(())
     }
 
-    /// Determines the correct handle to use for authorization based on NV
-    /// attributes.
-    fn resolve_nv_auth(attributes: TpmaNv, handle: u32) -> u32 {
+    fn resolve_nv_auth(attributes: TpmaNv, handle: TpmHandle) -> Option<TpmHandle> {
         if attributes.contains(TpmaNv::AUTHREAD) {
-            handle
+            Some(handle)
         } else if attributes.contains(TpmaNv::PPREAD) {
-            TpmRh::Platform as u32
+            Some(TpmRh::Platform.value().into())
         } else if attributes.contains(TpmaNv::OWNERREAD) {
-            TpmRh::Owner as u32
+            Some(TpmRh::Owner.value().into())
         } else {
-            handle
+            None
         }
     }
 
     pub(super) fn read_nv_index(
         session: &mut TaskState,
         device: &mut TpmDevice,
-        handle: u32,
-    ) -> Result<Vec<u8>> {
+        handle: TpmHandle,
+    ) -> Result<Zeroizing<Vec<u8>>> {
         let max_read_size = device
             .fetch_tpm_property(TpmPt::NvBufferMax)
             .map_err(device_err)?;
-        let nv_public = session.read_nv_public(device, handle.into())?;
-        let data_size = nv_public.data_size.value() as usize;
+        let nv_public = session.read_nv_public(device, handle)?;
+        let data_size = usize::from(nv_public.data_size.value());
 
         if data_size == 0 {
-            return Ok(Vec::new());
+            return Ok(Zeroizing::default());
         }
 
-        let auth_handle_val = Self::resolve_nv_auth(nv_public.attributes, handle);
-
-        let flags_to_check = TpmaNv::AUTHREAD | TpmaNv::OWNERREAD | TpmaNv::PPREAD;
-        let needs_auth = (nv_public.attributes.bits() & flags_to_check.bits()) != 0;
-
-        let auth = needs_auth.then(|| session.auth_for(TpmUint32::new(auth_handle_val)));
-
-        let mut cert_bytes = Vec::with_capacity(data_size);
-        let mut offset: usize = 0;
-
-        while offset < data_size {
-            let chunk_size = std::cmp::min(max_read_size as usize, data_size - offset);
-            let nv_read_cmd = TpmNvReadCommand {
-                size: TpmUint16::new(u16::try_from(chunk_size)?),
-                offset: TpmUint16::new(u16::try_from(offset)?),
-                handles: [auth_handle_val.into(), handle.into()],
+        let limit = MAX_NV_BUFFER_SIZE.min(max_read_size as usize);
+        anyhow::ensure!(limit != 0, "TPM reported a zero NV buffer size");
+        let auth_handle = Self::resolve_nv_auth(nv_public.attributes, handle);
+        let auth = auth_handle.map(|h| session.auth_for(h));
+        let mut bytes = Zeroizing::new(Vec::with_capacity(data_size));
+        while bytes.len() < data_size {
+            let size = limit.min(data_size - bytes.len());
+            let command = TpmNvReadCommand {
+                size: TpmUint16::new(u16::try_from(size)?),
+                offset: TpmUint16::new(u16::try_from(bytes.len())?),
+                handles: [auth_handle.unwrap_or(handle), handle],
             };
-
-            let resp = session.execute(device, &nv_read_cmd, auth.as_ref())?;
-            let read_resp = resp.unmarshal::<TpmNvReadResponse>()?;
-
-            let received_len = read_resp.data.len();
-            if received_len == 0 {
-                break;
-            }
-
-            cert_bytes.extend_from_slice(read_resp.data.as_ref());
-            offset += received_len;
+            let reply = session.execute(device, &command, auth.as_ref())?;
+            reply.validate(TpmCc::NvRead)?;
+            let (parameters, _) = reply.parameters_and_auth(TpmCc::NvRead)?;
+            let chunk = Tpm2b::<MAX_NV_BUFFER_SIZE>::cast(parameters)?.data();
+            anyhow::ensure!(
+                (1..=size).contains(&chunk.len()),
+                "invalid NV read length {} for {size} requested bytes",
+                chunk.len()
+            );
+            bytes.extend_from_slice(chunk);
         }
-        Ok(cert_bytes)
+        Ok(bytes)
     }
 
     fn inspect_nv_index(
         session: &mut TaskState,
         device: &mut TpmDevice,
         writer: &mut dyn std::io::Write,
-        handle: u32,
+        handle: TpmHandle,
     ) -> Result<()> {
-        let cert_bytes = Self::read_nv_index(session, device, handle)?;
+        let mut cert_bytes = Self::read_nv_index(session, device, handle)?;
 
         if cert_bytes.is_empty() {
             log::warn!("{handle:08x}: empty");
@@ -484,10 +477,14 @@ impl Read {
         }
 
         if X509::from_der(&cert_bytes).is_ok() {
-            let pem_cert = pem::encode(&pem::Pem::new("CERTIFICATE", cert_bytes));
+            let pem_cert = pem::encode(&pem::Pem::new(
+                "CERTIFICATE",
+                std::mem::take(&mut *cert_bytes),
+            ));
             writeln!(writer, "{pem_cert}")?;
         } else {
-            writeln!(writer, "{}", hex::encode(&cert_bytes))?;
+            write_hex(writer, &cert_bytes)?;
+            writeln!(writer)?;
         }
 
         Ok(())
@@ -497,18 +494,12 @@ impl Read {
         session: &mut TaskState,
         device: &mut TpmDevice,
         handle: TpmHandle,
-    ) -> String {
-        let handle_val = handle.value();
-
-        let Ok(cert_bytes) = Self::read_nv_index(session, device, handle_val) else {
-            return String::new();
-        };
-
-        if cert_bytes.is_empty() || u32::from(cert_bytes[0]) != 0x30 {
-            return String::new();
+    ) -> Option<String> {
+        let bytes = Self::read_nv_index(session, device, handle).ok()?;
+        if bytes.first() != Some(&0x30) {
+            return None;
         }
-
-        Self::fetch_alg_name(&cert_bytes).unwrap_or_default()
+        Self::fetch_alg_name(&bytes).ok()
     }
 
     fn fetch_hash_alg(oid_nid: Nid) -> Result<TpmHash> {
@@ -527,7 +518,6 @@ impl Read {
 
         let sig_nid = cert.signature_algorithm().object().nid();
         let sig_alg = Self::fetch_hash_alg(sig_nid)?;
-        let sig_alg_str = sig_alg.to_string();
 
         let pkey = cert
             .public_key()
@@ -536,7 +526,7 @@ impl Read {
             PKeyId::RSA => {
                 let rsa = pkey.rsa().map_err(|_| anyhow!("invalid RSA parameters"))?;
                 let key_bits = u16::try_from(rsa.size() * 8)?;
-                Ok(format!("rsa-{key_bits}:{sig_alg_str}"))
+                Ok(format!("rsa-{key_bits}:{sig_alg}"))
             }
             PKeyId::EC => {
                 let ec_key = pkey
@@ -551,7 +541,7 @@ impl Read {
                         return Err(anyhow!("unsupported key algorithm"));
                     }
                 };
-                Ok(format!("ecc-{curve}:{sig_alg_str}"))
+                Ok(format!("ecc-{curve}:{sig_alg}"))
             }
             _ => Err(anyhow!("unsupported key algorithm")),
         }

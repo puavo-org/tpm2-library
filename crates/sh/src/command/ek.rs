@@ -80,7 +80,7 @@ impl EndorsementKey {
             TpmAlgId::Ecc => ECC_EK_CERT,
             _ => bail!("unsupported EK type"),
         };
-        let der = Read::read_nv_index(state, device, index)
+        let mut der = Read::read_nv_index(state, device, index.into())
             .with_context(|| format!("reading EK certificate at {index:08x}"))?;
         let cert = Self::certificate(&der)
             .with_context(|| format!("invalid EK certificate at {index:08x}"))?;
@@ -88,7 +88,7 @@ impl EndorsementKey {
             Self::Rsa(key) => TpmuPublicId::Rsa(*key.public_key()),
             Self::Ecc(key) => TpmuPublicId::Ecc(*key.unique()),
         };
-        Ok((der, id))
+        Ok((std::mem::take(&mut *der), id))
     }
 
     pub(super) fn verify(der: &[u8], ca: &Path, offline: bool) -> Result<Self> {
