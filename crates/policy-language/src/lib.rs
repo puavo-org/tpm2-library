@@ -566,13 +566,13 @@ impl TpmPolicySession {
 
     fn policy_secret(
         &mut self,
-        auth_handle_name: &Tpm2bName,
+        auth_handle_name: &[u8],
         policy_ref: &Tpm2bNonce,
     ) -> Result<(), TpmPolicyError> {
-        let cc = (TpmCc::PolicySecret as u32).to_be_bytes();
-        let first =
-            self.hash_alg
-                .digest_tpm2b(&[self.digest.as_ref(), &cc, auth_handle_name.as_ref()])?;
+        let cc = TpmCc::PolicySecret.value().to_be_bytes();
+        let first = self
+            .hash_alg
+            .digest_tpm2b(&[self.digest.as_ref(), &cc, auth_handle_name])?;
         self.digest = self
             .hash_alg
             .digest_tpm2b(&[first.as_ref(), policy_ref.as_ref()])?;

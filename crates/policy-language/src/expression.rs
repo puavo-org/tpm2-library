@@ -5,15 +5,11 @@
 use crate::{
     MAX_OR_BRANCHES, TpmPolicyContext, TpmPolicyError, TpmPolicySession, build_and_branch,
 };
-use std::borrow::Cow;
 use std::fmt;
 use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
     basic::{TpmHandle, TpmInt32},
-    data::{
-        Tpm2bDigest, Tpm2bName, Tpm2bNonce, TpmAlgId, TpmCc, TpmHt, TpmRh, TpmlDigest,
-        TpmlPcrSelection,
-    },
+    data::{Tpm2bDigest, Tpm2bNonce, TpmAlgId, TpmCc, TpmHt, TpmRh, TpmlDigest, TpmlPcrSelection},
     frame::{
         TpmAuthCommands, TpmCommandValue as TpmCommand, TpmFrame, TpmPolicyAuthValueCommand,
         TpmPolicyCommandCodeCommand, TpmPolicyOrCommand, TpmPolicyPcrCommand,
@@ -395,35 +391,23 @@ impl PolicyCompiler<'_> {
         handle: TpmHandle,
         policy_ref: Tpm2bNonce,
     ) -> Result<TpmPolicySecretCommand, TpmPolicyError> {
-        let h_val: u32 = handle.into();
-
-        let ht_byte = (h_val >> 24) as u8;
-        let ht =
-            TpmHt::try_from(ht_byte).map_err(|_| TpmPolicyError::InvalidHandleType(ht_byte))?;
-
-        let name = match ht {
-            TpmHt::Persistent | TpmHt::Transient => Cow::Borrowed(
-                self.context
-                    .name(handle)
-                    .ok_or(TpmPolicyError::MissingName(h_val))?,
-            ),
-            TpmHt::Permanent => {
-                let rh = TpmRh::try_from(h_val)
-                    .map_err(|_| TpmPolicyError::InvalidHandleType(ht_byte))?;
-                match rh {
-                    TpmRh::Owner | TpmRh::Endorsement | TpmRh::Platform | TpmRh::Lockout => {
-                        let handle_bytes = h_val.to_be_bytes();
-                        let name = Tpm2bName::try_from(handle_bytes.as_slice())
-                            .map_err(|_| TpmPolicyError::InvalidHandleType(ht_byte))?;
-                        Cow::Owned(name)
-                    }
-                    _ => return Err(TpmPolicyError::InvalidHandleType(ht_byte)),
-                }
+        let name = match TpmHt::from_handle(handle.value()) {
+            Some(TpmHt::Persistent | TpmHt::Transient) => self
+                .context
+                .name(handle)
+                .ok_or(TpmPolicyError::MissingName(handle.value()))?
+                .as_ref(),
+            Some(TpmHt::Permanent)
+                if matches!(
+                    TpmRh::try_from(handle.value()),
+                    Ok(TpmRh::Owner | TpmRh::Endorsement | TpmRh::Platform | TpmRh::Lockout)
+                ) =>
+            {
+                handle.as_bytes().as_slice()
             }
-            _ => return Err(TpmPolicyError::InvalidHandleType(ht_byte)),
+            _ => return Err(TpmPolicyError::InvalidHandleType(handle.as_bytes()[0])),
         };
-
-        self.session.policy_secret(name.as_ref(), &policy_ref)?;
+        self.session.policy_secret(name, &policy_ref)?;
         Ok(TpmPolicySecretCommand {
             nonce_tpm: Tpm2bNonce::default(),
             cp_hash_a: Tpm2bDigest::default(),
