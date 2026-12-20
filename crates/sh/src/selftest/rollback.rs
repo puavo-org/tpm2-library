@@ -13,8 +13,8 @@ use anyhow::{Result, anyhow, bail};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tpm2_device::{TpmDevice, TpmDeviceError};
 use tpm2_protocol::{
-    basic::{TpmHandle, TpmUint32},
-    data::{TpmHt, TpmRcBase},
+    basic::TpmHandle,
+    data::{Tpm2bDigest, Tpm2bName, TpmAlgId, TpmHt, TpmRcBase},
     frame::{TpmPcrResetCommand, TpmPcrResetResponse},
 };
 
@@ -22,45 +22,42 @@ use tpm2_protocol::{
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Snapshot {
     /// Persistent handles and their names.
-    persistent: BTreeMap<u32, Vec<u8>>,
+    persistent: BTreeMap<TpmHandle, Tpm2bName>,
     /// Transient handles.
-    transient: BTreeSet<u32>,
+    transient: BTreeSet<TpmHandle>,
     /// The value of the PCR in each bank.
-    pcr: BTreeMap<u16, Vec<u8>>,
+    pcr: BTreeMap<TpmAlgId, Tpm2bDigest>,
 }
 
 impl Snapshot {
-    pub(super) fn take(device: &mut TpmDevice) -> Result<Self> {
+    fn persistent_names(device: &mut TpmDevice) -> Result<BTreeMap<TpmHandle, Tpm2bName>> {
         let mut persistent = BTreeMap::new();
         for handle in device
             .fetch_handles(TpmHt::Persistent)
             .map_err(device_err)?
         {
             let (_, name) = device.read_public(handle).map_err(device_err)?;
-            persistent.insert(handle.value(), name.as_ref().to_vec());
+            persistent.insert(handle, name);
         }
+        Ok(persistent)
+    }
+
+    pub(super) fn take(device: &mut TpmDevice) -> Result<Self> {
+        let persistent = Self::persistent_names(device)?;
         let transient = device
             .fetch_handles(TpmHt::Transient)
             .map_err(device_err)?
             .into_iter()
-            .map(TpmHandle::value)
             .collect();
         let pcr = read_all_pcrs(device)?
             .into_iter()
-            .filter_map(|(alg, bank)| {
-                bank.get(&PCR)
-                    .map(|digest| (alg.value(), digest.as_ref().to_vec()))
-            })
+            .filter_map(|(alg, bank)| bank.get(&PCR).map(|&digest| (alg, digest)))
             .collect();
         Ok(Self {
             persistent,
             transient,
             pcr,
         })
-    }
-
-    fn has_persistent(&self, handle: u32) -> bool {
-        self.persistent.contains_key(&handle)
     }
 
     /// Returns `true` if the PCR is in its reset state in every bank, so that
@@ -104,7 +101,7 @@ impl Snapshot {
 /// the snapshot is flushed.
 #[derive(Default)]
 pub(super) struct Journal {
-    persistent: Vec<(u32, Vec<u8>)>,
+    persistent: BTreeMap<TpmHandle, Tpm2bName>,
     pcr: bool,
 }
 
@@ -115,11 +112,9 @@ impl Journal {
         device: &mut TpmDevice,
         baseline: &Snapshot,
     ) -> Result<()> {
-        let now = Snapshot::take(device)?;
-        for (handle, name) in now.persistent {
-            let known = self.persistent.iter().any(|(other, _)| *other == handle);
-            if !baseline.has_persistent(handle) && !known {
-                self.persistent.push((handle, name));
+        for (handle, name) in Snapshot::persistent_names(device)? {
+            if !baseline.persistent.contains_key(&handle) {
+                self.persistent.entry(handle).or_insert(name);
             }
         }
         Ok(())
@@ -166,7 +161,7 @@ impl Journal {
             let (device, task) = context.parts()?;
             self.undo_case(device, task, baseline, &mut errors);
             self.persistent
-                .retain(|(handle, name)| match evict(device, task, *handle, name) {
+                .retain(|handle, name| match evict(device, task, *handle, name) {
                     Ok(()) => false,
                     Err(error) => {
                         errors.push(format!("persistent {handle:08x}: {error:#}"));
@@ -188,15 +183,11 @@ impl Journal {
         match device.fetch_handles(TpmHt::Transient) {
             Ok(handles) => {
                 for handle in handles {
-                    if expected.transient.contains(&handle.value()) {
+                    if expected.transient.contains(&handle) {
                         continue;
                     }
                     if let Err(error) = device.flush_context(handle) {
-                        errors.push(format!(
-                            "transient {:08x}: {:#}",
-                            handle.value(),
-                            device_err(error)
-                        ));
+                        errors.push(format!("transient {handle:08x}: {:#}", device_err(error)));
                     }
                 }
             }
@@ -228,10 +219,14 @@ impl Journal {
 }
 
 /// Evicts a persistent object, if it is still the journaled one.
-fn evict(device: &mut TpmDevice, task: &mut TaskState, handle: u32, name: &[u8]) -> Result<()> {
-    let persistent = TpmUint32::new(handle);
+fn evict(
+    device: &mut TpmDevice,
+    task: &mut TaskState,
+    persistent: TpmHandle,
+    name: &Tpm2bName,
+) -> Result<()> {
     match device.read_public(persistent) {
-        Ok((public, current)) if current.as_ref() == name => {
+        Ok((public, current)) if &current == name => {
             task.remember_object_name(persistent, &public, current)?;
         }
         Ok(_) => bail!("replaced by another object, left in place"),
@@ -242,7 +237,7 @@ fn evict(device: &mut TpmDevice, task: &mut TaskState, handle: u32, name: &[u8])
 }
 
 fn reset_pcr(device: &mut TpmDevice, task: &mut TaskState) -> Result<()> {
-    let pcr = TpmUint32::new(PCR);
+    let pcr = TpmHandle::new(PCR);
     let cmd = TpmPcrResetCommand { handles: [pcr] };
     let auth = task.auth_for(pcr);
     task.execute(device, &cmd, Some(&auth))?
