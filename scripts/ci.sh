@@ -68,6 +68,14 @@ $CARGO fmt --check
 
 for backend in aws-lc aws-lc-fips openssl; do
 	backend_flags=(--locked --no-default-features --features "$backend")
+	printf '==> %s: HTTPS provider\n' "$backend"
+	providers=$($CARGO tree "${backend_flags[@]}" -p tpm2sh --edges normal --prefix none \
+		| awk '$1 == "ring" || $1 == "aws-lc-rs" {print $1}' | sort -u)
+	case $backend in
+		openssl) expected=ring ;;
+		aws-lc|aws-lc-fips) expected=aws-lc-rs ;;
+	esac
+	[[ $providers == "$expected" ]] || die "$backend: expected only $expected, found: $providers"
 	printf '==> %s: emulator selftest\n' "$backend"
 	$CARGO run "${backend_flags[@]}" -p tpm2sh --features selftest -- selftest --seed 0x1234
 

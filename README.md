@@ -44,6 +44,11 @@ support for SM2, SM3, P-192 and Brainpool. EK verification requires RSA
 PKCS#1 or ECDSA signatures with SHA-256, SHA-384 or SHA-512, and issuer-signed
 OCSP responses or valid CRLs.
 
+For HTTPS certificate downloads, rustls uses `ring` by default and `aws-lc-rs`
+with either AWS-LC backend. Before running commands, `aws-lc-fips` checks that
+both host crypto and rustls are in FIPS mode. These checks do not certify the
+application or restrict all calls to approved services.
+
 `make ci` checks README line lengths, builds with `Cargo.lock`, runs the
 protocol wire tests and the shell selftest, checks Clippy and rustfmt, and
 builds and tests the API documentation. It exercises all three backends and
