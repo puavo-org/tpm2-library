@@ -9,6 +9,12 @@ repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
+[features]
+default = ["openssl"]
+openssl = []
+aws-lc = ["openssl/aws-lc"]
+aws-lc-fips = ["openssl/aws-lc-fips"]
+
 [dependencies]
 openssl.workspace = true
 strum.workspace = true

@@ -54,6 +54,7 @@ impl Issuer {
         let mut store = X509StoreBuilder::new()?;
         store.add_cert(cert.clone())?;
         let mut params = X509VerifyParam::new()?;
+        #[cfg(feature = "openssl")]
         params.set_auth_level(2);
         params.set_flags(
             X509VerifyFlags::X509_STRICT

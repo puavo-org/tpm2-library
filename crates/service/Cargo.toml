@@ -13,6 +13,10 @@ version.workspace = true
 features = ["dispatcher", "in-process", "qemu", "vtpm-proxy"]
 
 [features]
+default = ["openssl"]
+openssl = ["tpm2-device?/openssl"]
+aws-lc = ["tpm2-device?/aws-lc"]
+aws-lc-fips = ["tpm2-device?/aws-lc-fips"]
 dispatcher = ["zeroize/alloc"]
 in-process = ["dep:tpm2-device", "zeroize/alloc"]
 qemu = ["dep:log", "rustix/fs", "rustix/net", "dep:thiserror", "dep:tpm2-device", "zeroize/alloc"]

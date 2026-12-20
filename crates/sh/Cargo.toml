@@ -14,6 +14,21 @@ name = "tpm2sh"
 path = "src/main.rs"
 
 [features]
+default = ["openssl"]
+openssl = [
+    "tpm2-crypto/openssl", "tpm2-device/openssl", "tpm2-policy-language/openssl",
+    "tpm2-service/openssl", "tpm2-vtpm/openssl",
+]
+aws-lc = [
+    "dep:foreign-types",
+    "tpm2-crypto/aws-lc", "tpm2-device/aws-lc", "tpm2-policy-language/aws-lc",
+    "tpm2-service/aws-lc", "tpm2-vtpm/aws-lc",
+]
+aws-lc-fips = [
+    "dep:foreign-types",
+    "tpm2-crypto/aws-lc-fips", "tpm2-device/aws-lc-fips", "tpm2-policy-language/aws-lc-fips",
+    "tpm2-service/aws-lc-fips", "tpm2-vtpm/aws-lc-fips",
+]
 selftest = ["dep:rand", "tpm2-service/in-process"]
 
 [dependencies]
@@ -22,6 +37,7 @@ argh = { version = "0.1", default-features = false, features = ["help"] }
 ctrlc = "3.4"
 dirs = "6"
 env_logger = { version = "0.11", default-features = false }
+foreign-types = { version = "0.3", optional = true }
 hex.workspace = true
 indicatif = { version = "0.18", default-features = false }
 log.workspace = true

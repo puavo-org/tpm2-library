@@ -105,23 +105,34 @@ impl From<TpmEllipticCurve> for TpmEccCurve {
     }
 }
 
+impl TpmEllipticCurve {
+    const NIDS: &[(Self, Nid)] = &[
+        (Self::NistP224, Nid::SECP224R1),
+        (Self::NistP256, Nid::X9_62_PRIME256V1),
+        (Self::NistP384, Nid::SECP384R1),
+        (Self::NistP521, Nid::SECP521R1),
+        #[cfg(not(any(feature = "aws-lc", feature = "aws-lc-fips")))]
+        (Self::NistP192, Nid::X9_62_PRIME192V1),
+        #[cfg(not(any(feature = "aws-lc", feature = "aws-lc-fips")))]
+        (Self::BpP256R1, Nid::BRAINPOOL_P256R1),
+        #[cfg(not(any(feature = "aws-lc", feature = "aws-lc-fips")))]
+        (Self::BpP384R1, Nid::BRAINPOOL_P384R1),
+        #[cfg(not(any(feature = "aws-lc", feature = "aws-lc-fips")))]
+        (Self::BpP512R1, Nid::BRAINPOOL_P512R1),
+        #[cfg(not(any(feature = "aws-lc", feature = "aws-lc-fips")))]
+        (Self::Sm2P256, Nid::SM2),
+    ];
+}
+
 impl TryFrom<TpmEllipticCurve> for Nid {
     type Error = TpmCryptoError;
 
     /// Maps a TPM ECC curve ID to an OpenSSL NID.
     fn try_from(curve: TpmEllipticCurve) -> Result<Self, Self::Error> {
-        match curve {
-            TpmEllipticCurve::NistP192 => Ok(Nid::X9_62_PRIME192V1),
-            TpmEllipticCurve::NistP224 => Ok(Nid::SECP224R1),
-            TpmEllipticCurve::NistP256 => Ok(Nid::X9_62_PRIME256V1),
-            TpmEllipticCurve::NistP384 => Ok(Nid::SECP384R1),
-            TpmEllipticCurve::NistP521 => Ok(Nid::SECP521R1),
-            TpmEllipticCurve::BpP256R1 => Ok(Nid::BRAINPOOL_P256R1),
-            TpmEllipticCurve::BpP384R1 => Ok(Nid::BRAINPOOL_P384R1),
-            TpmEllipticCurve::BpP512R1 => Ok(Nid::BRAINPOOL_P512R1),
-            TpmEllipticCurve::Sm2P256 => Ok(Nid::SM2),
-            _ => Err(TpmCryptoError::InvalidEccCurve(curve.into())),
-        }
+        TpmEllipticCurve::NIDS
+            .iter()
+            .find_map(|&(id, nid)| (id == curve).then_some(nid))
+            .ok_or_else(|| TpmCryptoError::InvalidEccCurve(curve.into()))
     }
 }
 
@@ -129,18 +140,10 @@ impl TryFrom<Nid> for TpmEllipticCurve {
     type Error = TpmCryptoError;
 
     fn try_from(nid: Nid) -> Result<Self, Self::Error> {
-        match nid {
-            Nid::X9_62_PRIME192V1 => Ok(TpmEllipticCurve::NistP192),
-            Nid::SECP224R1 => Ok(TpmEllipticCurve::NistP224),
-            Nid::X9_62_PRIME256V1 => Ok(TpmEllipticCurve::NistP256),
-            Nid::SECP384R1 => Ok(TpmEllipticCurve::NistP384),
-            Nid::SECP521R1 => Ok(TpmEllipticCurve::NistP521),
-            Nid::BRAINPOOL_P256R1 => Ok(TpmEllipticCurve::BpP256R1),
-            Nid::BRAINPOOL_P384R1 => Ok(TpmEllipticCurve::BpP384R1),
-            Nid::BRAINPOOL_P512R1 => Ok(TpmEllipticCurve::BpP512R1),
-            Nid::SM2 => Ok(TpmEllipticCurve::Sm2P256),
-            _ => Err(TpmCryptoError::InvalidEccNid(nid)),
-        }
+        Self::NIDS
+            .iter()
+            .find_map(|&(curve, id)| (id == nid).then_some(curve))
+            .ok_or(TpmCryptoError::InvalidEccNid(nid))
     }
 }
 
