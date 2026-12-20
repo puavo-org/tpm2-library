@@ -6,17 +6,15 @@ mod protection;
 mod unseal;
 
 use super::{Emulator, ObjectStore, PcrBank};
-use crate::{
-    command::{default_symmetric, policy_or_digest},
-    io::write_object,
-};
+use crate::command::{default_symmetric, policy_or_digest};
 pub(super) use authorization::Authorization;
 use openssl::rand::rand_bytes;
 use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
-    TpmUnmarshal,
+    TpmMarshal, TpmUnmarshal, TpmWriter,
     data::{
-        Tpm2bDigest, Tpm2bNonce, TpmAlgId, TpmCc, TpmHt, TpmRc, TpmRcBase, TpmRcIndex, TpmRh, TpmSe,
+        Tpm2bDigest, Tpm2bNonce, TpmAlgId, TpmCc, TpmHt, TpmRc, TpmRcBase, TpmRcIndex, TpmRh,
+        TpmSe, TpmlPcrSelection,
     },
     frame::{
         TpmPolicyAuthValueCommand, TpmPolicyAuthValueResponse, TpmPolicyAuthorizeCommand,
@@ -270,13 +268,18 @@ impl SessionStore {
             }
             request.pcr_digest
         };
-        let selection = write_object(&request.pcrs).map_err(|_| Emulator::FAILURE)?;
+        let mut bytes = [0; <TpmlPcrSelection as tpm2_protocol::TpmSized>::SIZE];
+        let mut selection = TpmWriter::new(&mut bytes);
+        request
+            .pcrs
+            .marshal(&mut selection)
+            .map_err(|_| Emulator::FAILURE)?;
         session.digest = session
             .hash
             .digest_tpm2b(&[
                 &session.digest,
                 &TpmCc::PolicyPcr.value().to_be_bytes(),
-                &selection,
+                selection.as_bytes(),
                 &expected,
             ])
             .map_err(|_| Emulator::FAILURE)?;
