@@ -198,30 +198,20 @@ impl TryFrom<&TpmtPublic> for TpmEccExternalKey {
     type Error = TpmCryptoError;
 
     fn try_from(public: &TpmtPublic) -> Result<Self, Self::Error> {
+        let invalid = |field| TpmCryptoError::InvalidPublicArea {
+            object_type: public.object_type,
+            field,
+        };
         if public.object_type != TpmAlgId::Ecc {
-            return Err(TpmCryptoError::InvalidPublicArea {
-                object_type: public.object_type,
-                field: TpmPublicAreaField::ObjectType,
-            });
+            return Err(invalid(TpmPublicAreaField::ObjectType));
         }
-
-        let params = match &public.parameters {
-            TpmuPublicParms::Ecc(params) => Ok(params),
-            _ => Err(TpmCryptoError::InvalidPublicArea {
-                object_type: public.object_type,
-                field: TpmPublicAreaField::Parameters,
-            }),
-        }?;
-
-        let (x, y) = match &public.unique {
-            TpmuPublicId::Ecc(point) => Ok((point.x, point.y)),
-            _ => Err(TpmCryptoError::InvalidPublicArea {
-                object_type: public.object_type,
-                field: TpmPublicAreaField::Unique,
-            }),
-        }?;
-
-        Self::try_new(params.curve_id.try_into()?, TpmsEccPoint { x, y })
+        let TpmuPublicParms::Ecc(params) = &public.parameters else {
+            return Err(invalid(TpmPublicAreaField::Parameters));
+        };
+        let TpmuPublicId::Ecc(point) = &public.unique else {
+            return Err(invalid(TpmPublicAreaField::Unique));
+        };
+        Self::try_new(params.curve_id.try_into()?, *point)
     }
 }
 

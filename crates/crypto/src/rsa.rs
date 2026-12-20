@@ -94,37 +94,24 @@ impl TryFrom<&TpmtPublic> for TpmRsaExternalKey {
     type Error = TpmCryptoError;
 
     fn try_from(public: &TpmtPublic) -> Result<Self, Self::Error> {
-        if public.object_type != TpmAlgId::Rsa {
-            return Err(TpmCryptoError::InvalidPublicArea {
-                object_type: public.object_type,
-                field: TpmPublicAreaField::ObjectType,
-            });
-        }
-
-        let params = match &public.parameters {
-            TpmuPublicParms::Rsa(params) => Ok(params),
-            _ => Err(TpmCryptoError::InvalidPublicArea {
-                object_type: public.object_type,
-                field: TpmPublicAreaField::Parameters,
-            }),
-        }?;
-
-        let n = match &public.unique {
-            TpmuPublicId::Rsa(n) => Ok(*n),
-            _ => Err(TpmCryptoError::InvalidPublicArea {
-                object_type: public.object_type,
-                field: TpmPublicAreaField::Unique,
-            }),
-        }?;
-
-        let exponent_u32 = u32::from(params.exponent);
-        let e = if exponent_u32 == 65537 {
-            0
-        } else {
-            exponent_u32
+        let invalid = |field| TpmCryptoError::InvalidPublicArea {
+            object_type: public.object_type,
+            field,
         };
-
-        Self::try_new(n, TpmUint32::new(e), params.key_bits)
+        if public.object_type != TpmAlgId::Rsa {
+            return Err(invalid(TpmPublicAreaField::ObjectType));
+        }
+        let TpmuPublicParms::Rsa(params) = &public.parameters else {
+            return Err(invalid(TpmPublicAreaField::Parameters));
+        };
+        let TpmuPublicId::Rsa(modulus) = &public.unique else {
+            return Err(invalid(TpmPublicAreaField::Unique));
+        };
+        let exponent = match params.exponent.value() {
+            65537 => TpmUint32::new(0),
+            _ => params.exponent,
+        };
+        Self::try_new(*modulus, exponent, params.key_bits)
     }
 }
 
