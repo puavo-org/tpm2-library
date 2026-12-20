@@ -4,7 +4,8 @@
 use crate::{
     cli::Task,
     command::common::HexInput,
-    io::{parse_u32, read_file_input, write_hex},
+    io::{read_file_input, write_hex},
+    pcr::PcrIndex,
     task::TaskContext,
 };
 use anyhow::{Result, ensure};
@@ -12,27 +13,18 @@ use argh::FromArgs;
 use std::path::PathBuf;
 use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
-    basic::TpmHandle,
-    constant::{MAX_EVENT_SIZE, TPM_PCR_SELECT_MAX},
+    constant::MAX_EVENT_SIZE,
     data::{Tpm2bEvent, TpmuHa},
     frame::{TpmPcrEventCommand, TpmPcrEventResponse},
 };
-
-fn parse_pcr_index(input: &str) -> Result<TpmHandle, String> {
-    parse_u32(input)
-        .ok()
-        .filter(|index| *index < u32::from(TPM_PCR_SELECT_MAX) * 8)
-        .map(TpmHandle::new)
-        .ok_or_else(|| "expected a PCR index".to_string())
-}
 
 /// Extend a PCR and print the event digests.
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "pcr-event", help_triggers("-h", "--help", "help"))]
 pub struct PcrEvent {
     /// PCR index
-    #[argh(positional, arg_name = "index", from_str_fn(parse_pcr_index))]
-    pub pcr_index: TpmHandle,
+    #[argh(positional)]
+    index: PcrIndex,
 
     /// event file (default: standard input)
     #[argh(option, short = 'I')]
@@ -64,17 +56,18 @@ impl Task for PcrEvent {
             None => &read_file_input(self.input.as_deref(), MAX_EVENT_SIZE)?,
         };
         let event_data = Tpm2bEvent::try_from(bytes)?;
+        let index = self.index.value();
+        let handle = index.into();
         let command = TpmPcrEventCommand {
             event_data,
-            handles: [self.pcr_index],
+            handles: [handle],
         };
 
-        let auth = task_state.auth_for(self.pcr_index);
+        let auth = task_state.auth_for(handle);
 
         let resp = task_state.execute(device, &command, Some(&auth))?;
         let pcr_resp = resp.unmarshal::<TpmPcrEventResponse>()?;
 
-        let index = self.pcr_index.value();
         let mut separator = "";
         for entry in pcr_resp.digests.iter() {
             let TpmuHa::Digest(bytes) = &entry.digest else {

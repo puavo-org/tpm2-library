@@ -6,7 +6,8 @@ use crate::{
     command::common::{HexInput, check_digest_size},
     error::device_err,
     handle::NvIndex,
-    io::{parse_u32, read_binary},
+    io::read_binary,
+    pcr::PcrIndex,
     task::TaskContext,
 };
 use anyhow::{Context, Result, ensure};
@@ -14,14 +15,14 @@ use argh::FromArgs;
 use std::{io::Write, path::PathBuf, str::FromStr};
 use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
-    constant::{MAX_NV_BUFFER_SIZE, TPM_PCR_SELECT_MAX},
+    constant::MAX_NV_BUFFER_SIZE,
     data::{Tpm2bMaxNvBuffer, TpmRh, TpmaNv, TpmlDigestValues, TpmtHa, TpmuHa},
     frame::{TpmNvExtendCommand, TpmNvExtendResponse, TpmPcrExtendCommand, TpmPcrExtendResponse},
 };
 
 #[derive(Debug)]
 enum Target {
-    Pcr { bank: TpmHash, index: u32 },
+    Pcr { bank: TpmHash, index: PcrIndex },
     Nv(NvIndex),
 }
 
@@ -31,12 +32,10 @@ impl FromStr for Target {
     fn from_str(s: &str) -> Result<Self> {
         if let Some((bank, index)) = s.split_once(':') {
             let bank = bank.parse().context("invalid PCR bank")?;
-            let index = parse_u32(index).context("invalid PCR index")?;
-            ensure!(
-                index < u32::from(TPM_PCR_SELECT_MAX) * 8,
-                "PCR index out of range"
-            );
-            Ok(Self::Pcr { bank, index })
+            Ok(Self::Pcr {
+                bank,
+                index: index.parse()?,
+            })
         } else {
             s.parse().map(Self::Nv)
         }
@@ -88,6 +87,7 @@ impl Task for Extend {
         let (device, state) = context.parts()?;
         match self.target {
             Target::Pcr { bank, index } => {
+                let index = index.value();
                 let hash_alg = bank.into();
                 let digest = TpmuHa::Digest(bytes.try_into()?);
                 ensure!(
