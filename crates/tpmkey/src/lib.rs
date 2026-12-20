@@ -572,20 +572,7 @@ impl TryFrom<TpmAuthPolicyAsn1> for TpmKeyAuthPolicy {
             .map(TpmKeyPolicyCommand::try_from)
             .collect::<Result<Vec<_>, _>>()?;
 
-        Ok(TpmKeyAuthPolicy::new(val.name, cmds))
-    }
-}
-
-impl TryFrom<&[TpmKeyCommandAsn1]> for TpmKeyAuthPolicy {
-    type Error = TpmKeyError;
-
-    fn try_from(cmds: &[TpmKeyCommandAsn1]) -> Result<Self, Self::Error> {
-        let cmds = cmds
-            .iter()
-            .map(TpmKeyPolicyCommand::try_from)
-            .collect::<Result<Vec<_>, _>>()?;
-
-        Ok(TpmKeyAuthPolicy::new(None, cmds))
+        Ok(Self::new(val.name, cmds))
     }
 }
 
@@ -595,11 +582,5 @@ impl From<&TpmKeyAuthPolicy> for TpmAuthPolicyAsn1 {
             name: p.name().map(Utf8String::from),
             policy: p.policy().iter().map(TpmKeyCommandAsn1::from).collect(),
         }
-    }
-}
-
-impl From<&TpmKeyAuthPolicy> for Vec<TpmKeyCommandAsn1> {
-    fn from(p: &TpmKeyAuthPolicy) -> Self {
-        p.policy().iter().map(TpmKeyCommandAsn1::from).collect()
     }
 }
