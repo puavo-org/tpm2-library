@@ -185,31 +185,21 @@ impl TpmPolicyExpression {
                 TpmCommand::PolicyCommandCode(cmd) => {
                     current_branch.push(Self::CommandCode(cmd.code));
                 }
-                TpmCommand::PolicyPcr(cmd) => {
-                    let selections = cmd.pcrs;
-                    let digest = Some(cmd.pcr_digest);
-                    let expr = TpmPolicyExpression::Pcr { selections, digest };
-                    current_branch.push(expr);
-                }
-                TpmCommand::PolicySecret(cmd) => {
-                    let auth_handle = cmd.handles[0];
-
-                    let copy_ref = if cmd.policy_ref.as_ref().is_empty() {
-                        None
-                    } else {
-                        Some(cmd.policy_ref)
-                    };
-
-                    let expr = TpmPolicyExpression::Secret {
-                        auth_handle,
-                        copy_ref,
-                    };
-                    current_branch.push(expr);
-                }
+                TpmCommand::PolicyPcr(cmd) => current_branch.push(Self::Pcr {
+                    selections: cmd.pcrs,
+                    digest: Some(cmd.pcr_digest),
+                }),
+                TpmCommand::PolicySecret(cmd) => current_branch.push(Self::Secret {
+                    auth_handle: cmd.handles[0],
+                    copy_ref: (!cmd.policy_ref.is_empty()).then_some(cmd.policy_ref),
+                }),
                 TpmCommand::PolicyOr(cmd) => {
                     let list = digests.get_or_insert(&cmd.p_hash_list);
                     if *list != &cmd.p_hash_list || current_branch.is_empty() {
                         return Err(TpmPolicyError::UnexpectedBranches);
+                    }
+                    if branches.len() >= list.len() || branches.len() >= MAX_OR_BRANCHES {
+                        return Err(TpmPolicyError::MissingBranches);
                     }
                     branches.push(build_and_branch(std::mem::take(&mut current_branch)));
                 }
