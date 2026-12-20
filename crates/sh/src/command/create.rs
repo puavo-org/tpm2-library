@@ -30,39 +30,44 @@ use tpm2_protocol::{
 };
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
 
-/// Create a child object and write a TPMKey file.
+/// Create a child object.
 #[derive(FromArgs, Debug)]
-#[argh(subcommand, name = "create", help_triggers("-h", "--help", "help"))]
+#[argh(
+    subcommand,
+    name = "create",
+    usage = "[options] <parent> <algorithm>",
+    help_triggers("-h", "--help", "help")
+)]
 pub struct Create {
-    /// parent handle (eight hexadecimal digits)
+    /// parent handle (8 hex digits)
     #[argh(positional)]
     parent: crate::handle::ObjectHandle,
 
-    /// object algorithm, e.g., ecc-nist-p256:sha256
+    /// object template, e.g. ecc-nist-p256:sha256
     #[argh(positional)]
     pub algorithm: TpmPublicTemplate,
 
-    /// create a restricted RSA or ECC attestation key
+    /// create an attestation key
     #[argh(switch)]
     ak: bool,
 
-    /// create an attestation key and an enrollment file for it
-    #[argh(option)]
+    /// write an enrollment request (implies --ak)
+    #[argh(option, arg_name = "file")]
     enrollment: Option<PathBuf>,
 
-    /// description to store in the TPMKey file
+    /// TPMKey description
     #[argh(option)]
     pub description: Option<String>,
 
-    /// PEM output file (default: standard output)
+    /// PEM output file (default: stdout)
     #[argh(option, short = 'O')]
     pub output: Option<PathBuf>,
 
-    /// authorization value for the new object in hexadecimal
-    #[argh(option)]
+    /// new object password (hex)
+    #[argh(option, arg_name = "hex")]
     pub password: Option<Password>,
 
-    /// policy expression or hash:key.pem:expression
+    /// expression or hash:key.pem:expression (repeatable)
     #[argh(option)]
     policy: Vec<PolicyArg>,
 

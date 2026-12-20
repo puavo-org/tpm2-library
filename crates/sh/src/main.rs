@@ -160,7 +160,7 @@ fn exit_cli_parse(command_name: &str, early_exit: &EarlyExit) -> ! {
     }
 
     eprint!("{}", early_exit.output);
-    eprintln!("For more information, try '{command_name} --help'.");
+    eprintln!("Try '{command_name} --help'.");
     process::exit(2);
 }
 

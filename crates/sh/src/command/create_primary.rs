@@ -26,11 +26,12 @@ use tpm2_protocol::{
     frame::{TpmCreatePrimaryCommand, TpmCreatePrimaryResponse},
 };
 
-/// Create a primary key and print its handle.
+/// Create a primary key.
 #[derive(FromArgs, Debug)]
 #[argh(
     subcommand,
     name = "create-primary",
+    usage = "[options] <algorithm>",
     help_triggers("-h", "--help", "help")
 )]
 pub struct CreatePrimary {
@@ -38,19 +39,19 @@ pub struct CreatePrimary {
     #[argh(option, short = 'H')]
     pub hierarchy: Option<Hierarchy>,
 
-    /// create a TCG EK in the endorsement hierarchy
+    /// create a TCG endorsement key
     #[argh(switch)]
     ek: bool,
 
-    /// key algorithm, e.g., ecc-nist-p256:sha256
+    /// key template, e.g. ecc-nist-p256:sha256
     #[argh(positional)]
     pub algorithm: TpmPublicTemplate,
 
-    /// authorization value for the new object in hexadecimal
-    #[argh(option)]
+    /// new key password (hex)
+    #[argh(option, arg_name = "hex")]
     pub password: Option<Password>,
 
-    /// policy expression or hash:key.pem:expression
+    /// expression or hash:key.pem:expression (repeatable)
     #[argh(option)]
     policy: Vec<PolicyArg>,
 

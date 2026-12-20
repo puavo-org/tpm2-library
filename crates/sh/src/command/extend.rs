@@ -42,20 +42,20 @@ impl FromStr for Target {
     }
 }
 
-/// Extend a PCR with a digest or an NV index with data.
+/// Extend a PCR or NV index.
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "extend", help_triggers("-h", "--help", "help"))]
 pub struct Extend {
-    /// bank:index (e.g., sha256:11) or NV index
+    /// bank:index (e.g. sha256:11) or NV index
     #[argh(positional)]
     target: Target,
 
-    /// binary digest or data file (default: standard input)
+    /// binary digest or data file (default: stdin)
     #[argh(option, short = 'I')]
     input: Option<PathBuf>,
 
-    /// digest or data in hexadecimal instead of binary input
-    #[argh(option)]
+    /// PCR digest or NV data instead of --input
+    #[argh(option, arg_name = "hex")]
     data: Option<HexInput<MAX_NV_BUFFER_SIZE>>,
 }
 

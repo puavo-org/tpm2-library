@@ -67,21 +67,13 @@ fn parse_path(value: &str) -> Result<PathBuf, String> {
 
 /// TPM 2.0 command-line interface.
 #[derive(FromArgs, Debug)]
-#[cfg_attr(
-    unix,
-    argh(usage = "[-d <device>] [--vtpm <directory>] [-A <auth>]... [-V] <command> [<args>]")
-)]
-#[cfg_attr(
-    windows,
-    argh(usage = "[--vtpm <cache>] [-A <auth>]... [-V] <command> [<args>]")
-)]
 #[argh(
-    description = "TPM 2.0 command-line interface",
+    usage = "[options] <command> [<args>...] | -V",
     help_triggers("-h", "--help", "help")
 )]
 pub struct TopLevel {
     #[cfg(unix)]
-    /// device file (default: /dev/tpmrm0)
+    /// TPM device (default: /dev/tpmrm0)
     #[argh(
         option,
         short = 'd',
@@ -90,15 +82,15 @@ pub struct TopLevel {
     )]
     pub device: PathBuf,
 
-    /// directory for saved object contexts (default: TPM2SH_VTPM)
+    /// context directory (default: TPM2SH_VTPM)
     #[argh(option, arg_name = "directory", from_str_fn(parse_path))]
     pub vtpm: Option<PathBuf>,
 
-    /// handle:hex or handle:hmac:hex (repeat for each handle)
+    /// handle:hex or handle:hmac:hex (repeatable)
     #[argh(option, short = 'A', from_str_fn(parse_auth))]
     pub auth: Vec<(TpmHandle, Auth)>,
 
-    /// print version information
+    /// print version
     #[argh(switch, short = 'V')]
     pub version: bool,
 
@@ -125,8 +117,8 @@ pub enum Command {
     Quote(Quote),
     Random(Random),
     Read(Read),
-    ReturnCode(ReturnCode),
     ResetLock(ResetLock),
+    ReturnCode(ReturnCode),
     Seal(Seal),
     #[cfg(all(target_os = "linux", feature = "selftest"))]
     Selftest(crate::selftest::Selftest),
@@ -155,8 +147,8 @@ impl Command {
             Self::Quote(cmd) => cmd,
             Self::Random(cmd) => cmd,
             Self::Read(cmd) => cmd,
-            Self::ReturnCode(cmd) => cmd,
             Self::ResetLock(cmd) => cmd,
+            Self::ReturnCode(cmd) => cmd,
             Self::Seal(cmd) => cmd,
             #[cfg(all(target_os = "linux", feature = "selftest"))]
             Self::Selftest(_) => {

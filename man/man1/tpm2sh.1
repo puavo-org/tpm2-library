@@ -160,11 +160,11 @@ Specify a decimal number or a hexadecimal number prefixed with
 .RB [ \-\-offline ]
 .RB [ \-O " \fIfile\fR]"
 .br
-Verify the endorsement key (EK) certificate and create an activation challenge
-without opening a TPM.
+Issue an activation challenge without opening a TPM.
 .I enrollment
 is a file written by
 .BR "create \-\-enrollment" .
+The verifier checks the endorsement key (EK) certificate in the request.
 .IP
 Select the CA directory with
 .B \-\-ca
@@ -544,7 +544,7 @@ It records changes and checks the result of rollback against a snapshot.
 .BI "serve \-\-state " directory " (\-\-socket " path " [\-\-startup\-clear]" \
 " | \-\-vtpm\-proxy) " \
 "[\-\-ca\-cert " file " \-\-ca\-key " file "] " profile
-Serve a TPM 2.0 emulator on Linux.
+Run the emulator on Linux.
 Choose either a QEMU control socket or the kernel vTPM proxy.
 Pass the chip profile as a single Varlink parameters object encoded in JSON
 (maximum 16 KiB).

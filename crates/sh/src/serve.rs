@@ -14,29 +14,34 @@ use std::{
 };
 use tpm2_service::{qemu::Qemu, vtpm_proxy::VtpmProxy};
 
-/// Serve a TPM 2.0 emulator to QEMU or the Linux vTPM proxy.
+/// Run the emulator.
 #[derive(FromArgs, Debug)]
-#[argh(subcommand, name = "serve", help_triggers("-h", "--help", "help"))]
+#[argh(
+    subcommand,
+    name = "serve",
+    usage = "[options] --state <dir> (-s <path> | --vtpm-proxy) <profile>",
+    help_triggers("-h", "--help", "help")
+)]
 pub struct Serve {
-    /// chip profile as a JSON object
+    /// chip profile (JSON)
     #[argh(positional)]
     profile: String,
-    /// directory for the persistent emulator state
+    /// persistent state directory
     #[argh(option, arg_name = "directory")]
     state: PathBuf,
-    /// path for the QEMU control socket
+    /// QEMU control socket
     #[argh(option, short = 's', arg_name = "path")]
     socket: Option<PathBuf>,
-    /// create a Linux TPM device through /dev/vtpmx instead of a QEMU socket
+    /// create a Linux TPM device instead of a socket
     #[argh(switch)]
     vtpm_proxy: bool,
-    /// manufacturer CA certificate in PEM for a new state
+    /// manufacturer CA certificate (PEM, new state only)
     #[argh(option, arg_name = "file")]
     ca_cert: Option<PathBuf>,
-    /// manufacturer CA signing key in PEM for a new state
+    /// manufacturer CA key (PEM, new state only)
     #[argh(option, arg_name = "file")]
     ca_key: Option<PathBuf>,
-    /// issue Startup(CLEAR) on cold boot for QEMU
+    /// issue Startup(CLEAR) on QEMU cold boot
     #[argh(switch)]
     startup_clear: bool,
 }

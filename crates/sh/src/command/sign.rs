@@ -31,27 +31,32 @@ use tpm2_protocol::{
 };
 use zeroize::Zeroizing;
 
-/// Sign a message or digest with an unrestricted RSA or ECC key.
+/// Sign a message or a digest.
 #[derive(FromArgs, Debug)]
-#[argh(subcommand, name = "sign", help_triggers("-h", "--help", "help"))]
+#[argh(
+    subcommand,
+    name = "sign",
+    usage = "[options] [-I <file> | --digest <hex>] <key>",
+    help_triggers("-h", "--help", "help")
+)]
 pub struct Sign {
-    /// signing key handle
+    /// unrestricted RSA or ECC signing key handle
     #[argh(positional)]
     key: ObjectHandle,
 
-    /// hash:scheme for a NULL-scheme key (e.g., sha256:rsapss)
+    /// hash:scheme for keys without a fixed scheme
     #[argh(option)]
     scheme: Option<Scheme>,
 
-    /// message file (default: standard input)
+    /// message file (default: stdin)
     #[argh(option, short = 'I')]
     input: Option<PathBuf>,
 
-    /// sign a hexadecimal digest instead of hashing a message
-    #[argh(option)]
+    /// precomputed digest instead of a message
+    #[argh(option, arg_name = "hex")]
     digest: Option<HexInput<MAX_DIGEST_SIZE>>,
 
-    /// signature file (required if standard output is a terminal)
+    /// signature file (default: redirected stdout)
     #[argh(option, short = 'O')]
     output: Option<PathBuf>,
 }

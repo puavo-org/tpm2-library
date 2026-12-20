@@ -53,19 +53,24 @@ struct HandleRow {
     details: String,
 }
 
-/// List handles, inspect objects, or read NV indices or PCRs.
+/// List handles or read an object, NV index or PCRs.
 #[derive(FromArgs, Debug)]
-#[argh(subcommand, name = "read", help_triggers("-h", "--help", "help"))]
+#[argh(
+    subcommand,
+    name = "read",
+    usage = "[options] [<handle> | --pcrs <selection>]",
+    help_triggers("-h", "--help", "help")
+)]
 pub struct Read {
-    /// object handle or NV index (eight hexadecimal digits)
+    /// object handle or NV index (8 hex digits)
     #[argh(positional)]
     handle: Option<ReadHandle>,
 
-    /// list physical transient handles instead of cached handles
+    /// list physical transient handles
     #[argh(switch)]
     pub no_cache: bool,
 
-    /// export the RSA or ECC public key (default format: PEM)
+    /// export the public key (default: PEM)
     #[argh(switch)]
     public: bool,
 
@@ -73,11 +78,11 @@ pub struct Read {
     #[argh(switch)]
     der: bool,
 
-    /// read PCR values for a baseline, e.g. sha256:0,2,7
+    /// PCR selection, e.g. sha256:0,2,7
     #[argh(option, arg_name = "selection")]
     pcrs: Option<PcrSelection>,
 
-    /// output file for --public or --pcrs (default: standard output)
+    /// file for --public or --pcrs (default: stdout)
     #[argh(option, short = 'O')]
     output: Option<PathBuf>,
 }

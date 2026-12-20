@@ -30,44 +30,49 @@ use tpm2_protocol::{
 };
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
 
-/// Seal data and write a TPMKey file.
+/// Seal data in a TPMKey.
 #[derive(FromArgs, Debug)]
-#[argh(subcommand, name = "seal", help_triggers("-h", "--help", "help"))]
+#[argh(
+    subcommand,
+    name = "seal",
+    usage = "[options] <parent> <hash>",
+    help_triggers("-h", "--help", "help")
+)]
 pub struct Seal {
-    /// parent handle or hierarchy (owner, endorsement or platform)
+    /// parent handle, owner, endorsement or platform
     #[argh(positional)]
     parent: Parent,
 
-    /// hash algorithm for the object's Name, e.g., sha256
+    /// object name hash, e.g. sha256
     #[argh(positional, arg_name = "hash")]
     pub hash_algorithm: TpmHash,
 
-    /// data to seal in hexadecimal (instead of reading input)
-    #[argh(option)]
+    /// hex data instead of --input
+    #[argh(option, arg_name = "hex")]
     pub data: Option<super::common::HexInput<MAX_SENSITIVE_DATA>>,
 
-    /// data file (default: standard input)
+    /// data file (default: stdin)
     #[argh(option, short = 'I')]
     pub input: Option<PathBuf>,
 
-    /// description to store in the TPMKey file
+    /// TPMKey description
     #[argh(option)]
     pub description: Option<String>,
 
-    /// PEM output file (default: standard output)
+    /// PEM output file (default: stdout)
     #[argh(option, short = 'O')]
     pub output: Option<PathBuf>,
 
-    /// authorization value in hexadecimal or file:PATH
+    /// object password (hex or file:PATH)
     #[argh(option)]
     pub password: Option<SealedPassword>,
 
-    /// policy expression or hash:key.pem:expression
+    /// expression or hash:key.pem:expression (repeatable)
     #[argh(option)]
     policy: Vec<PolicyArg>,
 
-    /// append signed branches to an existing TPMKey offline
-    #[argh(option)]
+    /// append signed policies to a TPMKey offline
+    #[argh(option, arg_name = "file")]
     approve: Option<PathBuf>,
 
     /// enable dictionary attack protection

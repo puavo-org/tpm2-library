@@ -83,23 +83,28 @@ impl AttestationKey {
     }
 }
 
-/// Sign a nonce and selected PCRs with a TPM attestation key.
+/// Quote selected PCRs.
 #[derive(FromArgs, Debug)]
-#[argh(subcommand, name = "quote", help_triggers("-h", "--help", "help"))]
+#[argh(
+    subcommand,
+    name = "quote",
+    usage = "[options] --nonce <hex> --pcrs <selection> <attestation-key>",
+    help_triggers("-h", "--help", "help")
+)]
 pub struct Quote {
     /// attestation key handle
     #[argh(positional, arg_name = "attestation-key")]
     attestation_key: ObjectHandle,
-    /// verifier nonce in hexadecimal (16 to 64 bytes)
-    #[argh(option)]
+    /// verifier nonce (16 to 64 bytes)
+    #[argh(option, arg_name = "hex")]
     nonce: Nonce,
     /// PCR selection, e.g. sha256:0,2,7
-    #[argh(option)]
+    #[argh(option, arg_name = "selection")]
     pcrs: PcrSelection,
-    /// file for the quoted PCR values
-    #[argh(option)]
+    /// save the quoted PCR values
+    #[argh(option, arg_name = "file")]
     pcr_values: Option<PathBuf>,
-    /// quote file (required if standard output is a terminal)
+    /// quote file (default: redirected stdout)
     #[argh(option, short = 'O')]
     output: Option<PathBuf>,
 }
