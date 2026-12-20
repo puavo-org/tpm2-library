@@ -3,6 +3,7 @@
 
 mod child;
 mod context;
+mod credential;
 mod persistence;
 mod quote;
 mod salt;

@@ -172,6 +172,7 @@ impl Config {
                 C::Create | C::EvictControl => &[C::CreatePrimary],
                 C::Load => &[C::Create],
                 C::Unseal | C::Quote => &[C::Load],
+                C::ActivateCredential => &[C::Load, C::PolicySecret],
                 C::ContextLoad => &[C::ContextSave],
                 C::ContextSave => &[C::ContextLoad],
                 C::VerifySignature => &[C::LoadExternal],

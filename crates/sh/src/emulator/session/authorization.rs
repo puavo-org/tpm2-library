@@ -40,6 +40,7 @@ impl Authorization {
                 | TpmCc::Unseal
                 | TpmCc::Quote
                 | TpmCc::PolicySecret
+                | TpmCc::ActivateCredential
         );
         let mut result = Self::default();
         if cmd.tag().map_err(|_| TpmRc::Fmt0(TpmRcBase::BadTag))? != TpmSt::Sessions {
@@ -56,10 +57,14 @@ impl Authorization {
         let area = cmd.auth_area().map_err(|_| size)?;
         let (first, rest) = TpmsAuthCommand::unmarshal(area).map_err(|_| size)?;
         result.add(emulator, cmd, cc, &first)?;
+        let requires_second = cc == TpmCc::ActivateCredential;
+        if requires_second && rest.is_empty() {
+            return Err(TpmRc::Fmt0(TpmRcBase::AuthMissing));
+        }
         if !rest.is_empty() {
             let allows_auxiliary =
                 matches!(cc, TpmCc::Unseal | TpmCc::Quote) && result.protection.is_none();
-            if !allows_auxiliary {
+            if !requires_second && !allows_auxiliary {
                 return Err(Self::CONTEXT);
             }
             let (second, tail) = TpmsAuthCommand::unmarshal(rest).map_err(|_| size)?;
@@ -99,14 +104,14 @@ impl Authorization {
         };
         let session = slot.and_then(|i| emulator.sessions.loaded[i].as_ref());
         let attrs = auth.session_attributes;
-        let auxiliary = number == 2 || cc == TpmCc::GetRandom;
+        let auxiliary = (number == 2 && cc != TpmCc::ActivateCredential) || cc == TpmCc::GetRandom;
         if auxiliary && !attrs.contains(TpmaSession::ENCRYPT) {
             return Err(Self::CONTEXT);
         }
         let failure = Emulator::indexed(TpmRcBase::BadAuth, index);
         let authorizes_object = matches!(
             cc,
-            TpmCc::Unseal | TpmCc::Quote | TpmCc::Create | TpmCc::Load
+            TpmCc::Unseal | TpmCc::Quote | TpmCc::Create | TpmCc::Load | TpmCc::ActivateCredential
         );
         let proof = if authorizes_object && !auxiliary {
             let handles = cmd.handles().map_err(Emulator::parameter_error)?;
@@ -130,9 +135,11 @@ impl Authorization {
         let mut allowed = TpmaSession::CONTINUE_SESSION;
         if session.is_some_and(|s| s.aes) && matches!(proof, Proof::Mac { .. }) {
             allowed |= match cc {
-                TpmCc::Create | TpmCc::CreatePrimary | TpmCc::Load | TpmCc::Quote => {
-                    TpmaSession::DECRYPT | TpmaSession::ENCRYPT
-                }
+                TpmCc::Create
+                | TpmCc::CreatePrimary
+                | TpmCc::Load
+                | TpmCc::Quote
+                | TpmCc::ActivateCredential => TpmaSession::DECRYPT | TpmaSession::ENCRYPT,
                 TpmCc::PcrEvent => TpmaSession::DECRYPT,
                 TpmCc::GetRandom | TpmCc::Unseal => TpmaSession::ENCRYPT,
                 _ => TpmaSession::empty(),

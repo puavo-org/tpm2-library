@@ -83,7 +83,7 @@ impl<'a> WrappingKey<'a> {
         Ok(wrapped)
     }
 
-    pub(super) fn unwrap(&self, wrapped: &[u8]) -> Result<Zeroizing<Vec<u8>>, TpmRc> {
+    fn authenticated_body<'b>(&self, wrapped: &'b [u8]) -> Result<&'b [u8], TpmRc> {
         let (mac, body) = Tpm2b::<{ Emulator::MAX_DIGEST_SIZE }>::cast_prefix(wrapped)
             .map_err(|_| Self::INTEGRITY)?;
         self.hash
@@ -92,14 +92,31 @@ impl<'a> WrappingKey<'a> {
                 TpmCryptoError::MacMismatch => Self::INTEGRITY,
                 _ => Emulator::FAILURE,
             })?;
+        Ok(body)
+    }
+
+    pub(super) fn credential(&self, blob: &[u8]) -> Result<Tpm2bDigest, TpmRc> {
+        let ciphertext = self.authenticated_body(blob)?;
+        let plaintext = self.decrypt(&[0; 16], ciphertext)?;
+        let value =
+            Tpm2b::<{ Emulator::DIGEST_SIZE }>::cast(&plaintext).map_err(|_| Emulator::SIZE)?;
+        Tpm2bDigest::try_from(value.data()).map_err(|_| Emulator::SIZE)
+    }
+
+    pub(super) fn unwrap(&self, wrapped: &[u8]) -> Result<Zeroizing<Vec<u8>>, TpmRc> {
+        let body = self.authenticated_body(wrapped)?;
         let (iv, ciphertext) = Tpm2b::<16>::cast_prefix(body).map_err(|_| Self::INTEGRITY)?;
         if iv.size() != 16 {
             return Err(Self::INTEGRITY);
         }
+        self.decrypt(iv.data(), ciphertext)
+    }
+
+    fn decrypt(&self, iv: &[u8], ciphertext: &[u8]) -> Result<Zeroizing<Vec<u8>>, TpmRc> {
         decrypt(
             Cipher::aes_128_cfb128(),
             self.storage.as_ref(),
-            Some(iv.data()),
+            Some(iv),
             ciphertext,
         )
         .map(Zeroizing::new)

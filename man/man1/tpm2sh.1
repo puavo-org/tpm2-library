@@ -586,6 +586,7 @@ For example, PolicyAuthorize requires StartAuthSession and VerifySignature;
 VerifySignature requires LoadExternal.
 Quote requires Load.
 Load requires Create, which requires CreatePrimary.
+ActivateCredential requires Load and PolicySecret.
 PolicySecret requires StartAuthSession.
 .IP
 .I directory
@@ -640,7 +641,7 @@ PCR_Read, PCR_Extend, PCR_Event, PCR_Reset, CreatePrimary, ReadPublic,
 EvictControl, FlushContext, Create, Load, Quote, Unseal, StartAuthSession,
 PolicyPCR, PolicyPassword, PolicyAuthValue, PolicyRestart, PolicyOR,
 PolicyGetDigest, LoadExternal, VerifySignature, PolicyAuthorize,
-PolicyCommandCode, PolicySecret,
+PolicyCommandCode, PolicySecret, ActivateCredential,
 ContextSave and
 ContextLoad.
 Its SHA-256 bank has 24 PCRs.
@@ -652,6 +653,8 @@ With PolicySecret enabled, CreatePrimary also accepts TCG low-range
 RSA-2048 and ECC P-256 EK templates in the endorsement hierarchy.
 PolicySecret accepts the endorsement hierarchy, zero expiration and an
 empty cpHash.
+ActivateCredential requires separate authorizations for the AK and EK.
+An AK with ADMIN_WITH_POLICY requires a policy bound to ActivateCredential.
 Storage primaries and sealed objects support SHA-512, SHA-384, SHA-256 and
 SHA-1 Names.
 Create and Load bind sealed data and restricted signing keys to a storage

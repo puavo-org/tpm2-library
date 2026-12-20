@@ -332,6 +332,10 @@ impl Emulator {
                 self.profile.check_public(&request.in_public)?;
                 self.objects.load(request).map(TpmResponseValue::Load)
             }
+            TpmCc::ActivateCredential => self
+                .objects
+                .activate_credential(&cmd.unmarshal().map_err(Self::parameter_error)?)
+                .map(TpmResponseValue::ActivateCredential),
             TpmCc::Quote => self
                 .objects
                 .quote(

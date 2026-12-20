@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{Emulator, Object, ObjectStore};
+use super::{Emulator, Object, ObjectStore, Primary};
 use openssl::{
     bn::BigNum,
     derive::Deriver,
@@ -39,9 +39,19 @@ impl ObjectStore {
         encrypted: &[u8],
         output: &mut [u8],
     ) -> Result<usize, TpmRc> {
+        self.parent(handle)?.ecc_seed(encrypted, b"SECRET", output)
+    }
+}
+
+impl Primary {
+    pub(super) fn ecc_seed(
+        &self,
+        encrypted: &[u8],
+        label: &[u8],
+        output: &mut [u8],
+    ) -> Result<usize, TpmRc> {
         let invalid = Emulator::indexed(TpmRcBase::Value, TpmRcIndex::Parameter(2));
-        let primary = self.parent(handle)?;
-        let TpmuPublicId::Ecc(public) = &primary.public.out_public.unique else {
+        let TpmuPublicId::Ecc(public) = &self.public.out_public.unique else {
             return Err(Emulator::indexed(TpmRcBase::Type, TpmRcIndex::Handle(1)));
         };
         let (point, tail) = TpmsEccPoint::unmarshal(encrypted).map_err(|_| invalid)?;
@@ -49,15 +59,15 @@ impl ObjectStore {
             return Err(invalid);
         }
         let peer = PKey::from_ec_key(Object::p256_key(&point)?).map_err(|_| Emulator::FAILURE)?;
-        let mut deriver = Deriver::new(&primary.key).map_err(|_| Emulator::FAILURE)?;
+        let mut deriver = Deriver::new(&self.key).map_err(|_| Emulator::FAILURE)?;
         deriver.set_peer(&peer).map_err(|_| invalid)?;
         let mut z = Zeroizing::new([0; 32]);
         let len = deriver.derive(z.as_mut()).map_err(|_| Emulator::FAILURE)?;
-        let salt_hash = primary.id.hash;
+        let salt_hash = self.id.hash;
         salt_hash
             .kdfe_into(
                 &z[..len],
-                b"SECRET",
+                label,
                 &point.x,
                 &public.x,
                 salt_hash.size() * 8,
