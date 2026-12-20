@@ -87,7 +87,14 @@ use zeroize::Zeroizing;
 const VERSION: u32 = 0x0000_0003;
 const TRANSIENT_START: u32 = 0x8000_0000;
 const TRANSIENT_END: u32 = 0x80FF_FFFF;
-const TRANSIENT_COUNT: u32 = 0x0100_0000;
+
+fn next_transient(handle: TpmHandle) -> u32 {
+    if handle.value() >= TRANSIENT_END {
+        TRANSIENT_START
+    } else {
+        handle.value() + 1
+    }
+}
 
 /// Maximum size of a serialized cache record.
 ///
@@ -375,12 +382,7 @@ impl<'a> VtpmCache<'a> {
         cache.load()?;
 
         if let Some(max_handle) = cache.contexts.keys().max() {
-            let next = max_handle.value().wrapping_add(1);
-            cache.next_virtual_handle = if next > TRANSIENT_END {
-                TRANSIENT_START
-            } else {
-                next
-            };
+            cache.next_virtual_handle = next_transient(*max_handle);
         }
 
         Ok(cache)
@@ -628,29 +630,15 @@ impl<'a> VtpmCache<'a> {
         )?;
         let name = tpm_make_name(&key.public)?;
 
-        for i in 0..TRANSIENT_COUNT {
-            let virtual_handle = self.next_virtual_handle.wrapping_add(i);
-
-            let virtual_handle = if virtual_handle > TRANSIENT_END {
-                TRANSIENT_START + (virtual_handle - TRANSIENT_END - 1)
-            } else {
-                virtual_handle
-            };
-
-            let virtual_handle = TpmHandle::new(virtual_handle);
+        let start = self.next_virtual_handle;
+        for value in (start..=TRANSIENT_END).chain(TRANSIENT_START..start) {
+            let virtual_handle = TpmHandle::new(value);
             if let Entry::Vacant(e) = self.contexts.entry(virtual_handle) {
                 key.handle = virtual_handle;
                 e.insert(key);
                 self.publish_name(virtual_handle, name);
                 self.dirty.insert(virtual_handle);
-
-                let next = virtual_handle.value().wrapping_add(1);
-                self.next_virtual_handle = if next > TRANSIENT_END {
-                    TRANSIENT_START
-                } else {
-                    next
-                };
-
+                self.next_virtual_handle = next_transient(virtual_handle);
                 return Ok(virtual_handle);
             }
         }
