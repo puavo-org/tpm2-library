@@ -115,15 +115,9 @@ impl CreatePrimary {
             auth_handle: TpmRh::Endorsement.value().into(),
             copy_ref: None,
         };
-        let (commands, digest) = expression
-            .compile(TpmAlgId::Sha256, &TpmPolicyContext::builder().build()?)?
-            .into_parts();
-        let (common, paths) = task_state.save_key_policy(device, commands)?;
-        Ok(ObjectPolicy {
-            digest,
-            common,
-            paths,
-        })
+        let compiled =
+            expression.compile(TpmAlgId::Sha256, &TpmPolicyContext::builder().build()?)?;
+        ObjectPolicy::from_compiled(&compiled, task_state, device)
     }
 
     /// Builds the TPM2_CreatePrimary command.

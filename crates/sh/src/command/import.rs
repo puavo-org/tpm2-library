@@ -4,10 +4,8 @@
 
 use crate::{
     cli::Task,
-    command::common::{
-        Password, build_policy_command_list, default_symmetric, parse_import_attributes,
-    },
-    command::policy::PlainPolicy,
+    command::common::{Password, default_symmetric, parse_import_attributes},
+    command::policy::{ObjectPolicy, PlainPolicy},
     command::wrap::OuterWrap,
     error::device_err,
     io::{read_key_input, write_key_data, write_object},
@@ -96,9 +94,17 @@ impl Task for Import {
 
         let user_auth = Tpm2bAuth::try_from(self.password.as_deref().unwrap_or_default())?;
         let (mut public, sensitive) = self.parse_external_key(name_alg)?;
-        let (auth_policy, commands) =
-            build_policy_command_list(&self.policy, task_state, device, public.name_alg)?;
-        public.auth_policy = auth_policy;
+        let policy = ObjectPolicy::plain(
+            self.policy.iter().map(Ok),
+            task_state,
+            device,
+            public.name_alg,
+        )?;
+        ensure!(
+            policy.auth_value().is_none(),
+            "authvalue() is supported only by seal"
+        );
+        public.auth_policy = policy.digest;
         let object_name = tpm_make_name(&public)?;
         let sensitive = Tpm2bSensitive::from(TpmtSensitive {
             sensitive_type: public.object_type,
@@ -110,7 +116,6 @@ impl Task for Import {
         let (duplicate, in_sym_seed) =
             Self::build_import_blob(&parent_public, &sensitive, &object_name)?;
         let public = Tpm2bPublic { inner: public };
-        let (policy, paths) = task_state.save_key_policy(device, commands)?;
         let file = if self.loadable {
             let private = task_state.import_key(
                 device,
@@ -131,8 +136,8 @@ impl Task for Import {
             )?
         }
         .with_empty_auth(user_auth.is_empty())
-        .with_policy(policy)
-        .with_auth_policy(paths)
+        .with_policy(policy.common)
+        .with_auth_policy(policy.paths)
         .with_description(self.description.clone());
         write_key_data(writer, &file, self.output.as_deref())
     }
