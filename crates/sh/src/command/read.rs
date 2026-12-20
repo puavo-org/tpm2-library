@@ -6,20 +6,28 @@ use crate::{
     cli::Task,
     command::print_table,
     error::device_err,
-    io::write_object,
+    io::KeyOutput,
     task::{TaskContext, TaskState},
 };
 use anyhow::{Result, anyhow};
 use argh::FromArgs;
-use openssl::{nid::Nid, pkey::Id as PKeyId, x509::X509};
+use openssl::{
+    nid::Nid,
+    pkey::{Id as PKeyId, PKey, Public},
+    x509::X509,
+};
+use std::path::PathBuf;
 use strum::Display;
 use tabled::Tabled;
-use tpm2_crypto::{TpmEllipticCurve, TpmHash, TpmPublicTemplate, tpm_make_name};
+use tpm2_crypto::{
+    TpmEccExternalKey, TpmEllipticCurve, TpmHash, TpmPublicTemplate, TpmRsaExternalKey,
+    tpm_make_name,
+};
 use tpm2_device::{TpmDevice, TpmDeviceError};
 use tpm2_policy_language::TpmPolicyExpression;
 use tpm2_protocol::{
     basic::{TpmHandle, TpmUint16, TpmUint32},
-    data::{Tpm2bPublic, TpmAlgId, TpmHt, TpmPt, TpmRcBase, TpmRh, TpmaNv, TpmtPublic},
+    data::{TpmAlgId, TpmHt, TpmPt, TpmRcBase, TpmRh, TpmaNv, TpmtPublic},
     frame::{TpmCommandValue as TpmCommand, TpmNvReadCommand, TpmNvReadResponse},
 };
 use tpm2_vtpm::{VtpmCache, VtpmKey, VtpmPolicyCommand};
@@ -55,9 +63,17 @@ pub struct Read {
     #[argh(switch)]
     pub no_cache: bool,
 
-    /// write the object's binary TPM2B_PUBLIC to standard output
+    /// export the RSA or ECC public key (default format: PEM)
     #[argh(switch)]
     public: bool,
+
+    /// with --public, write DER instead of PEM
+    #[argh(switch)]
+    der: bool,
+
+    /// output file for --public (default: standard output)
+    #[argh(option, short = 'O')]
+    output: Option<PathBuf>,
 }
 
 impl Task for Read {
@@ -72,6 +88,9 @@ impl Task for Read {
                     ),
                 "--public requires a transient or persistent object handle without --no-cache"
             );
+        } else {
+            anyhow::ensure!(!self.der, "--der requires --public");
+            anyhow::ensure!(self.output.is_none(), "-O requires --public");
         }
         Ok(())
     }
@@ -176,11 +195,17 @@ impl Read {
             }
         };
         if self.public {
-            writer.write_all(&write_object(&Tpm2bPublic {
-                inner: public.clone(),
-            })?)?;
-            writer.flush()?;
-            return Ok(());
+            let key: PKey<Public> = match public.object_type {
+                TpmAlgId::Rsa => PKey::try_from(&TpmRsaExternalKey::try_from(public)?)?,
+                TpmAlgId::Ecc => PKey::try_from(&TpmEccExternalKey::try_from(public)?)?,
+                _ => anyhow::bail!("expected an RSA or ECC key: {handle_val:08x}"),
+            };
+            let bytes = if self.der {
+                key.public_key_to_der()?
+            } else {
+                key.public_key_to_pem()?
+            };
+            return KeyOutput::new(writer, self.output.as_deref()).write(&bytes);
         }
 
         let alg_str = Self::format_algorithm(public);

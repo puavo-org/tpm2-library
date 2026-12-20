@@ -230,23 +230,44 @@ pub fn write_key_data(
         pem.len() <= MAX_KEY_INPUT,
         "TPMKey exceeds {MAX_KEY_INPUT} bytes"
     );
-    if let Some(path) = output {
+    KeyOutput::new(writer, output).write(pem.as_bytes())
+}
+
+pub(crate) enum KeyOutput<'a> {
+    Stream(&'a mut dyn Write),
+    File(&'a Path),
+}
+
+impl<'a> KeyOutput<'a> {
+    pub(crate) fn new(writer: &'a mut dyn Write, output: Option<&'a Path>) -> Self {
+        match output {
+            Some(path) => Self::File(path),
+            None => Self::Stream(writer),
+        }
+    }
+
+    pub(crate) fn write(self, data: &[u8]) -> Result<()> {
+        let path = match self {
+            Self::Stream(writer) => return write_binary(writer, None, data),
+            Self::File(path) => path,
+        };
         match path.symlink_metadata() {
             Ok(meta) => ensure!(meta.is_file(), "key output must be a regular file"),
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => return Err(err.into()),
         }
-        let dir = path.parent().unwrap_or_else(|| Path::new("."));
+        let dir = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
         let mut file = tempfile::Builder::new().make_in(dir, create_private)?;
-        file.write_all(pem.as_bytes())?;
+        file.write_all(data)?;
         file.as_file().sync_all()?;
         file.into_temp_path()
             .persist(path)
             .map_err(|err| err.error)?;
-    } else {
-        writer.write_all(pem.as_bytes())?;
+        Ok(())
     }
-    Ok(())
 }
 
 /// Marshals a TPM value into a new byte vector.

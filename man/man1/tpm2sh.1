@@ -130,12 +130,15 @@ When listing transient objects,
 .B \-\-no\-cache
 selects physical handles.
 .TP
-.B read \-\-public \fIhandle
-Write a transient or persistent object's public area to standard output in
-binary TPM2B_PUBLIC format, including its two-byte size prefix.
-The output includes the attributes, policy digest and public key parameters
-needed to compute an attestation key's Name.
-It contains no private key material.
+.B read \-\-public \fR[\fB\-\-der\fR] [\fB\-O\fI file\fR] \fIhandle
+Export a transient or persistent RSA or ECC public key as SubjectPublicKeyInfo.
+The default encoding is PEM.
+Use
+.B \-\-der
+for DER.
+Write to standard output by default.
+.B \-O
+replaces an existing regular file atomically and rejects symbolic links.
 .TP
 .BI "return\-code " code
 Decode a TPM return code locally.
@@ -623,6 +626,7 @@ Write output from
 .BR import ,
 .BR quote ,
 .BR random ,
+.BR "read \-\-public" ,
 .BR seal ,
 .BR sign ,
 or
@@ -995,11 +999,10 @@ key=$(tpm2sh create\-primary ecc\-nist\-p256:sha256:ecdsa \e
 tpm2sh sign "$key" \-I message.bin \-O message.sig
 .EE
 .P
-Export the public key and convert it to PEM with tpm2-tools:
+Export the public key and verify the signature:
 .P
 .EX
-tpm2sh read \-\-public "$key" > public.bin
-tpm2_print \-t TPM2B_PUBLIC \-f pem public.bin > public.pem
+tpm2sh read \-\-public "$key" \-O public.pem
 openssl dgst \-sha256 \-verify public.pem \-signature message.sig message.bin
 .EE
 .SS Seal three bytes under the owner hierarchy
