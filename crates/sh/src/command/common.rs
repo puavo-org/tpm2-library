@@ -5,7 +5,7 @@
 use crate::{
     command::load::{KERNEL_BLOBAUTH_HEX_SIZE, KERNEL_BLOBAUTH_MAX_SIZE},
     error::device_err,
-    handle::Handle,
+    handle::parse_handle,
     io::read_bounded,
     pcr::read_all_pcrs,
     task::{Auth, TaskState},
@@ -114,18 +114,19 @@ impl FromStr for SealedPassword {
 }
 
 fn parse_handle_target(s: &str) -> Result<TpmHandle, String> {
-    match s {
-        "owner" => Ok(TpmUint32::new(TpmRh::Owner as u32)),
-        "platform" => Ok(TpmUint32::new(TpmRh::Platform as u32)),
-        "endorsement" => Ok(TpmUint32::new(TpmRh::Endorsement as u32)),
-        "null" => Ok(TpmUint32::new(TpmRh::Null as u32)),
-        "lockout" => Ok(TpmUint32::new(TpmRh::Lockout as u32)),
+    let hierarchy = match s {
+        "owner" => TpmRh::Owner,
+        "platform" => TpmRh::Platform,
+        "endorsement" => TpmRh::Endorsement,
+        "null" => TpmRh::Null,
+        "lockout" => TpmRh::Lockout,
         _ => {
-            let handle = Handle::from_str(s).map_err(|e| e.to_string())?;
-            let value = handle.value().ok_or("handle pattern not allowed here")?;
-            Ok(TpmUint32::new(value))
+            return parse_handle(s)
+                .map(TpmHandle::new)
+                .map_err(|e| e.to_string());
         }
-    }
+    };
+    Ok(hierarchy.value().into())
 }
 
 /// Parses `<handle>:<hex>` or `<handle>:hmac:<hex>`.

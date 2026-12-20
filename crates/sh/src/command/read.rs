@@ -6,6 +6,7 @@ use crate::{
     cli::Task,
     command::print_table,
     error::device_err,
+    handle::ReadHandle,
     io::{KeyOutput, write_binary},
     pcr::PcrSelection,
     task::{TaskContext, TaskState},
@@ -58,7 +59,7 @@ struct HandleRow {
 pub struct Read {
     /// object handle or NV index (eight hexadecimal digits)
     #[argh(positional)]
-    pub handle: Option<crate::handle::Handle>,
+    handle: Option<ReadHandle>,
 
     /// list physical transient handles instead of cached handles
     #[argh(switch)]
@@ -93,14 +94,9 @@ impl Task for Read {
                 "--pcrs cannot be combined with a handle, --no-cache, --public or --der"
             );
         } else if self.public {
-            let handle = self.handle.and_then(|h| h.require_value().ok());
             anyhow::ensure!(
-                !self.no_cache
-                    && matches!(
-                        handle.and_then(TpmHt::from_handle),
-                        Some(TpmHt::Transient | TpmHt::Persistent)
-                    ),
-                "--public requires a transient or persistent object handle without --no-cache"
+                matches!(self.handle, Some(ReadHandle::Object(_))),
+                "--public requires an object handle"
             );
         } else {
             anyhow::ensure!(!self.der, "--der requires --public");
@@ -122,18 +118,16 @@ impl Task for Read {
         let (device, session) = context.parts()?;
         if let Some(selection) = &self.pcrs {
             let values = selection.values(device)?;
-            write_binary(writer, self.output.as_deref(), values.encode().as_bytes())
-        } else if let Some(handle) = self.handle {
-            let handle_val = handle
-                .require_value()
-                .map_err(|_| anyhow!("handle pattern not allowed: {handle}"))?;
-            if TpmHt::from_handle(handle_val) == Some(TpmHt::NvIndex) {
-                Self::inspect_nv_index(session, device, writer, handle_val)
-            } else {
-                self.inspect_object(session, device, writer, handle_val)
+            return write_binary(writer, self.output.as_deref(), values.encode().as_bytes());
+        }
+        match self.handle {
+            Some(ReadHandle::Object(handle)) => {
+                self.inspect_object(session, device, writer, handle.into())
             }
-        } else {
-            Self::list_handles(session, device, writer, is_tty, self.no_cache)
+            Some(ReadHandle::Nv(index)) => {
+                Self::inspect_nv_index(session, device, writer, TpmHandle::from(index).value())
+            }
+            None => Self::list_handles(session, device, writer, is_tty, self.no_cache),
         }
     }
 }
@@ -185,9 +179,9 @@ impl Read {
         session: &mut TaskState,
         device: &mut TpmDevice,
         writer: &mut dyn std::io::Write,
-        handle_val: u32,
+        handle: TpmHandle,
     ) -> Result<()> {
-        let handle = TpmHandle::new(handle_val);
+        let handle_val = handle.value();
         let device_public;
         let cached = session
             .cache

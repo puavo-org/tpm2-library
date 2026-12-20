@@ -2,52 +2,24 @@
 // Copyright (c) 2025 Opinsys Oy
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
-use std::{convert::TryFrom, fmt, str::FromStr};
+use anyhow::{Context, Result, bail, ensure};
+use hex::FromHex;
+use std::{fmt, str::FromStr};
 use tpm2_protocol::{
     basic::TpmHandle,
     data::{TpmHt, TpmRh},
 };
 
-#[derive(Debug)]
-pub enum HandleError {
-    /// Handle has more than one asterisk (`*`).
-    HandleHasTooManyAsterisks,
-
-    /// Handle contains a pattern (e.g., `*` or `?`).
-    HandlePatternNotAllowed,
-
-    /// Handle is less than eight characters.
-    HandleTooShort,
-
-    /// Handle is more than eight characters.
-    HandleTooLong,
-
-    /// Handle contains an invalid character.
-    InvalidHandleCharacter(char),
-
-    /// Handle type byte is not valid.
-    InvalidHandleType(u8),
+/// Parse a single handle, never a deletion pattern.
+pub(crate) fn parse_handle(input: &str) -> Result<u32> {
+    let bytes = <[u8; 4]>::from_hex(input).context("expected 8 hex digits")?;
+    Ok(u32::from_be_bytes(bytes))
 }
-
-impl fmt::Display for HandleError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::HandleHasTooManyAsterisks => write!(f, "handle has more than one asterisk"),
-            Self::HandlePatternNotAllowed => write!(f, "handle pattern is not allowed"),
-            Self::HandleTooShort => write!(f, "handle is less than eight characters"),
-            Self::HandleTooLong => write!(f, "handle has more than eight characters"),
-            Self::InvalidHandleCharacter(c) => write!(f, "invalid handle character: {c}"),
-            Self::InvalidHandleType(b) => write!(f, "invalid handle type: 0x{b:02x}"),
-        }
-    }
-}
-
-impl std::error::Error for HandleError {}
 
 /// Parses a concrete handle whose type is one of `types`.
-fn parse_typed(input: &str, types: &[TpmHt], expected: &str) -> anyhow::Result<TpmHandle> {
-    let handle = input.parse::<Handle>()?.require_value()?;
-    anyhow::ensure!(
+fn parse_typed(input: &str, types: &[TpmHt], expected: &str) -> Result<TpmHandle> {
+    let handle = parse_handle(input)?;
+    ensure!(
         TpmHt::from_handle(handle).is_some_and(|ht| types.contains(&ht)),
         "expected {expected}"
     );
@@ -103,6 +75,29 @@ typed_handle!(
     "a persistent handle"
 );
 
+typed_handle!(NvIndex, [NvIndex], "an NV index");
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ReadHandle {
+    Object(ObjectHandle),
+    Nv(NvIndex),
+}
+
+impl FromStr for ReadHandle {
+    type Err = anyhow::Error;
+
+    fn from_str(input: &str) -> Result<Self> {
+        let value = parse_handle(input)?;
+        match TpmHt::from_handle(value) {
+            Some(TpmHt::Transient | TpmHt::Persistent) => {
+                Ok(Self::Object(ObjectHandle(value.into())))
+            }
+            Some(TpmHt::NvIndex) => Ok(Self::Nv(NvIndex(value.into()))),
+            _ => bail!("expected an object handle or NV index"),
+        }
+    }
+}
+
 /// The parent of an object stored in a `TPMKey` file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Parent {
@@ -128,18 +123,20 @@ impl FromStr for Parent {
     type Err = anyhow::Error;
 
     fn from_str(input: &str) -> anyhow::Result<Self> {
-        if let Ok(handle) = input.parse() {
-            return Ok(Self::Object(handle));
-        }
         let rh = match input {
             "owner" => Some(TpmRh::Owner),
             "endorsement" => Some(TpmRh::Endorsement),
             "platform" => Some(TpmRh::Platform),
-            _ => input
-                .parse::<Handle>()
-                .ok()
-                .and_then(|handle| handle.require_value().ok())
-                .and_then(|value| TpmRh::try_from(value).ok()),
+            _ => {
+                let value = parse_handle(input)?;
+                if matches!(
+                    TpmHt::from_handle(value),
+                    Some(TpmHt::Transient | TpmHt::Persistent)
+                ) {
+                    return Ok(Self::Object(ObjectHandle(value.into())));
+                }
+                TpmRh::try_from(value).ok()
+            }
         };
         match rh {
             Some(rh @ (TpmRh::Owner | TpmRh::Endorsement | TpmRh::Platform)) => {
@@ -152,127 +149,45 @@ impl FromStr for Parent {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Handle {
+/// A deletion pattern. Each `?` matches one digit and `*` fills the gap.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HandlePattern {
     mask: u32,
     value: u32,
 }
 
-impl Handle {
-    /// Creates a new handle that represents a single, specific handle value.
-    #[must_use]
-    pub fn new(value: u32) -> Self {
-        Self {
-            mask: 0xFFFF_FFFF,
-            value,
-        }
+impl HandlePattern {
+    pub(crate) fn matches(self, handle: u32) -> bool {
+        handle & self.mask == self.value
     }
+}
 
-    /// Returns the value of the handle if it represents a single handle.
-    #[must_use]
-    pub fn value(&self) -> Option<u32> {
-        if self.mask == 0xFFFF_FFFF {
-            Some(self.value)
+impl FromStr for HandlePattern {
+    type Err = anyhow::Error;
+
+    fn from_str(input: &str) -> Result<Self> {
+        let mut pattern = Self { mask: 0, value: 0 };
+        let (prefix, suffix) = if let Some((prefix, suffix)) = input.split_once('*') {
+            ensure!(!suffix.contains('*'), "only one * is allowed");
+            ensure!(prefix.len() + suffix.len() <= 8, "handle pattern too long");
+            (prefix, suffix)
         } else {
-            None
-        }
-    }
-
-    /// Returns the concrete handle value, or an error if this is a pattern.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`HandleError::HandlePatternNotAllowed`] when the handle
-    /// represents a wildcard pattern.
-    pub fn require_value(&self) -> Result<u32, HandleError> {
-        self.value().ok_or(HandleError::HandlePatternNotAllowed)
-    }
-
-    /// Checks if a given handle value matches the handle's pattern.
-    #[must_use]
-    pub fn matches(&self, handle: u32) -> bool {
-        (handle & self.mask) == self.value
-    }
-}
-
-impl std::fmt::Display for Handle {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        if self.mask == 0 {
-            write!(f, "*")
-        } else {
-            for i in (0..8).rev() {
-                let shift = i * 4;
-                let nibble_mask = (self.mask >> shift) & 0xF;
-                if nibble_mask == 0xF {
-                    let val = (self.value >> shift) & 0xF;
-                    write!(f, "{val:x}")?;
-                } else {
-                    write!(f, "?")?;
+            ensure!(input.len() == 8, "expected 8 hex digits or a pattern");
+            (input, "")
+        };
+        for (start, part) in [(0, prefix), (8 - suffix.len(), suffix)] {
+            for (i, c) in part.char_indices() {
+                if c == '?' {
+                    continue;
                 }
-            }
-            Ok(())
-        }
-    }
-}
-
-impl FromStr for Handle {
-    type Err = HandleError;
-
-    fn from_str(value_str: &str) -> Result<Self, Self::Err> {
-        if value_str == "*" {
-            return Ok(Self { mask: 0, value: 0 });
-        }
-
-        let asterisk_count = value_str.chars().filter(|&c| c == '*').count();
-        if asterisk_count > 1 {
-            return Err(HandleError::HandleHasTooManyAsterisks);
-        }
-
-        let explicit_len = value_str.len() - asterisk_count;
-
-        if asterisk_count == 0 && explicit_len < 8 {
-            return Err(HandleError::HandleTooShort);
-        }
-        if explicit_len > 8 {
-            return Err(HandleError::HandleTooLong);
-        }
-
-        let padding = 8 - explicit_len;
-        let mut mask: u32 = 0;
-        let mut value: u32 = 0;
-        let mut remaining = 8;
-
-        for c in value_str.chars() {
-            if c == '*' {
-                remaining -= padding;
-                continue;
-            }
-
-            remaining -= 1;
-            let shift = remaining * 4;
-
-            match c.to_digit(16) {
-                Some(v) => {
-                    mask |= 0xF << shift;
-                    value |= v << shift;
-                }
-                None if c == '?' => {}
-                None => {
-                    return Err(HandleError::InvalidHandleCharacter(c));
-                }
+                let Some(digit) = c.to_digit(16) else {
+                    bail!("invalid handle character: {c}");
+                };
+                let shift = (7 - start - i) * 4;
+                pattern.mask |= 0xf << shift;
+                pattern.value |= digit << shift;
             }
         }
-
-        Ok(Self { mask, value })
-    }
-}
-
-impl TryFrom<Handle> for TpmHt {
-    type Error = HandleError;
-
-    fn try_from(handle: Handle) -> Result<Self, Self::Error> {
-        let raw_handle = handle.value().ok_or(HandleError::HandlePatternNotAllowed)?;
-        let ht_byte = (raw_handle >> 24) as u8;
-        TpmHt::from_handle(raw_handle).ok_or(HandleError::InvalidHandleType(ht_byte))
+        Ok(pattern)
     }
 }
