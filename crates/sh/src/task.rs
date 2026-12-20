@@ -5,6 +5,7 @@
 mod authorize;
 use std::{
     collections::{HashMap, HashSet},
+    fmt,
     path::Path,
 };
 
@@ -42,11 +43,21 @@ pub trait TaskStateProgress {
     fn stop(&self);
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Auth {
     Password(Tpm2bAuth),
     Hmac(Tpm2bAuth),
     Policy(TpmHandle),
+}
+
+impl fmt::Debug for Auth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Password(_) => f.write_str("Password(<redacted>)"),
+            Self::Hmac(_) => f.write_str("Hmac(<redacted>)"),
+            Self::Policy(handle) => f.debug_tuple("Policy").field(handle).finish(),
+        }
+    }
 }
 
 impl Default for Auth {
