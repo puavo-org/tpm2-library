@@ -13,19 +13,20 @@ use crate::{
     io::{read_key_input, write_key_data, write_object},
     task::TaskContext,
 };
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use argh::FromArgs;
 use openssl::{
     pkey::{Id, PKey},
     symm::Cipher,
 };
-use std::{path::PathBuf, str::FromStr};
+use std::path::PathBuf;
 use tpm2_crypto::{
     TpmEccExternalKey, TpmExternalKey, TpmHash, TpmPublicTemplate, TpmRsaExternalKey, tpm_make_name,
 };
 use tpm2_protocol::data::{
     Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bPrivate, Tpm2bPublic,
-    Tpm2bSensitive, TpmAlgId, TpmCc, TpmEccCurve, TpmtPublic, TpmtSensitive, TpmtSymDefObject,
+    Tpm2bPublicKeyRsa, Tpm2bSensitive, TpmAlgId, TpmCc, TpmEccCurve, TpmaObject, TpmsEccParms,
+    TpmsEccPoint, TpmsRsaParms, TpmtPublic, TpmtSensitive, TpmtSymDefObject, TpmuPublicId,
     TpmuPublicParms, TpmuSensitiveComposite, TpmuSymKeyBits,
 };
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
@@ -79,7 +80,7 @@ pub struct Import {
 
 enum ImportKeyShape {
     Rsa(tpm2_protocol::basic::TpmUint16),
-    Ecc(tpm2_crypto::TpmEllipticCurve),
+    Ecc(TpmEccCurve),
 }
 
 impl Task for Import {
@@ -206,7 +207,7 @@ impl Import {
             Id::RSA | Id::RSA_PSS => {
                 let (key, private) = TpmRsaExternalKey::from_private_key(key.rsa()?.as_ref())?;
                 let template =
-                    self.resolve_import_template(&ImportKeyShape::Rsa(key.key_bits()), name_alg)?;
+                    self.resolve_import_template(ImportKeyShape::Rsa(key.key_bits()), name_alg)?;
                 Ok((
                     key.to_public(&template),
                     TpmuSensitiveComposite::Rsa(private),
@@ -214,8 +215,8 @@ impl Import {
             }
             Id::EC | Id::SM2 => {
                 let (key, private) = TpmEccExternalKey::from_private_key(key.ec_key()?.as_ref())?;
-                let template =
-                    self.resolve_import_template(&ImportKeyShape::Ecc(key.curve()), name_alg)?;
+                let template = self
+                    .resolve_import_template(ImportKeyShape::Ecc(key.curve().into()), name_alg)?;
                 Ok((
                     key.to_public(&template),
                     TpmuSensitiveComposite::Ecc(private),
@@ -227,12 +228,43 @@ impl Import {
 
     fn resolve_import_template(
         &self,
-        shape: &ImportKeyShape,
+        shape: ImportKeyShape,
         name_alg: TpmAlgId,
     ) -> Result<TpmPublicTemplate> {
-        let template = match &self.algorithm {
-            Some(template) => Self::validate_import_template(shape, template)?,
-            None => Self::default_unrestricted_template(shape, name_alg)?,
+        let template = if let Some(template) = &self.algorithm {
+            match (shape, template.public_parms()) {
+                (ImportKeyShape::Rsa(bits), TpmuPublicParms::Rsa(parms)) => ensure!(
+                    parms.key_bits == bits,
+                    "algorithm size does not match imported key"
+                ),
+                (ImportKeyShape::Ecc(curve), TpmuPublicParms::Ecc(parms)) => ensure!(
+                    parms.curve_id == curve,
+                    "algorithm curve does not match imported key"
+                ),
+                _ => bail!("algorithm type does not match imported key"),
+            }
+            template.clone()
+        } else {
+            let (id, parms) = match shape {
+                ImportKeyShape::Rsa(key_bits) => (
+                    TpmuPublicId::Rsa(Tpm2bPublicKeyRsa::default()),
+                    TpmuPublicParms::Rsa(TpmsRsaParms {
+                        key_bits,
+                        ..Default::default()
+                    }),
+                ),
+                ImportKeyShape::Ecc(curve_id) => (
+                    TpmuPublicId::Ecc(TpmsEccPoint::default()),
+                    TpmuPublicParms::Ecc(TpmsEccParms {
+                        curve_id,
+                        ..Default::default()
+                    }),
+                ),
+            };
+            TpmPublicTemplate::new()
+                .with_public(id, parms)?
+                .with_name_alg(name_alg.try_into()?)
+                .with_object_attributes(TpmaObject::SIGN_ENCRYPT | TpmaObject::DECRYPT)
         };
         let attributes = parse_import_attributes(
             self.password.is_some(),
@@ -248,42 +280,5 @@ impl Import {
         Ok(template
             .with_object_attributes(attributes)
             .with_symmetric(symmetric))
-    }
-
-    fn validate_import_template(
-        shape: &ImportKeyShape,
-        template: &TpmPublicTemplate,
-    ) -> Result<TpmPublicTemplate> {
-        match shape {
-            ImportKeyShape::Rsa(key_bits) => {
-                let TpmuPublicParms::Rsa(parms) = template.public_parms() else {
-                    return Err(anyhow!("algorithm type does not match imported key"));
-                };
-                if parms.key_bits != *key_bits {
-                    return Err(anyhow!("algorithm size does not match imported key"));
-                }
-            }
-            ImportKeyShape::Ecc(curve) => {
-                let TpmuPublicParms::Ecc(parms) = template.public_parms() else {
-                    return Err(anyhow!("algorithm type does not match imported key"));
-                };
-                if parms.curve_id != TpmEccCurve::from(*curve) {
-                    return Err(anyhow!("algorithm curve does not match imported key"));
-                }
-            }
-        }
-        Ok(template.clone())
-    }
-
-    fn default_unrestricted_template(
-        shape: &ImportKeyShape,
-        name_alg: TpmAlgId,
-    ) -> Result<TpmPublicTemplate> {
-        let hash = TpmHash::try_from(name_alg)?;
-        let s = match shape {
-            ImportKeyShape::Rsa(key_bits) => format!("rsa-{key_bits}:{hash}:null"),
-            ImportKeyShape::Ecc(curve) => format!("ecc-{curve}:{hash}:null"),
-        };
-        TpmPublicTemplate::from_str(&s).map_err(Into::into)
     }
 }
