@@ -191,13 +191,6 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
         return selftest.run();
     }
 
-    let vtpm_dir = cli.vtpm.or_else(|| {
-        std::env::var_os("TPM2SH_VTPM")
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from)
-    });
-    let auth = cli.auth;
-
     command.dispatch(|command| {
         let mut stdout = std::io::stdout();
         let is_tty = stdout.is_terminal();
@@ -205,24 +198,29 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
             !is_tty || !command.requires_redirected_stdout(),
             "refusing to write binary data to a terminal; use -O or redirect stdout"
         );
-        let mut device = if command.is_local() {
-            None
-        } else {
-            #[cfg(unix)]
-            let transport = tpm2_device::TpmPosixDevice::builder()
-                .with_path(&cli.device)
-                .with_interrupted(|| TEARDOWN.load(Ordering::Relaxed))
-                .build()
-                .map_err(device_err)?;
-            #[cfg(windows)]
-            let transport = tpm2_device::TpmTbsDevice::open().map_err(device_err)?;
-            Some(TpmDevice::new(Box::new(transport)))
-        };
+        if command.is_local() {
+            return run_task(command, None, None, HashMap::new(), &mut stdout, is_tty);
+        }
+        let auth = build_auth_map(cli.auth)?;
+        let vtpm_dir = cli.vtpm.or_else(|| {
+            std::env::var_os("TPM2SH_VTPM")
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from)
+        });
+        #[cfg(unix)]
+        let transport = tpm2_device::TpmPosixDevice::builder()
+            .with_path(&cli.device)
+            .with_interrupted(|| TEARDOWN.load(Ordering::Relaxed))
+            .build()
+            .map_err(device_err)?;
+        #[cfg(windows)]
+        let transport = tpm2_device::TpmTbsDevice::open().map_err(device_err)?;
+        let mut device = TpmDevice::new(Box::new(transport));
         run_task(
             command,
-            device.as_mut(),
+            Some(&mut device),
             vtpm_dir.as_deref(),
-            build_auth_map(auth)?,
+            auth,
             &mut stdout,
             is_tty,
         )
@@ -237,7 +235,7 @@ fn run_task(
     writer: &mut dyn std::io::Write,
     is_tty: bool,
 ) -> Result<()> {
-    let progress: Option<Box<dyn TaskStateProgress>> = if is_tty {
+    let progress: Option<Box<dyn TaskStateProgress>> = if is_tty && device.is_some() {
         Some(Box::new(CliProgress(ProgressBar::new_spinner())))
     } else {
         None
