@@ -10,7 +10,7 @@ use tpm2_protocol::{
     basic::{TpmBuffer, TpmUint16, TpmUint32},
     data::{
         Tpm2bDigest, TpmAlgId, TpmEccCurve, TpmaObject, TpmsEccParms, TpmsKeyedhashParms,
-        TpmsRsaParms, TpmsSchemeHash, TpmsSchemeXor, TpmtEccScheme, TpmtKdfScheme,
+        TpmsRsaParms, TpmsSchemeEcdaa, TpmsSchemeHash, TpmsSchemeXor, TpmtEccScheme, TpmtKdfScheme,
         TpmtKeyedhashScheme, TpmtPublic, TpmtRsaScheme, TpmtSymDefObject, TpmuAsymScheme,
         TpmuKdfScheme, TpmuKeyedhashScheme, TpmuPublicId, TpmuPublicParms, TpmuSymKeyBits,
         TpmuSymMode,
@@ -542,12 +542,18 @@ fn asym_scheme(
 ) -> Result<(TpmAlgId, TpmuAsymScheme), TpmCryptoError> {
     match scheme {
         TpmAlgId::Null | TpmAlgId::Rsaes => Ok((scheme, TpmuAsymScheme::Null)),
+        TpmAlgId::Ecdaa => Ok((
+            scheme,
+            TpmuAsymScheme::Ecdaa(TpmsSchemeEcdaa {
+                hash_alg: name_alg,
+                count: TpmUint16::new(0),
+            }),
+        )),
         TpmAlgId::Rsassa
         | TpmAlgId::Rsapss
         | TpmAlgId::Oaep
         | TpmAlgId::Ecdsa
         | TpmAlgId::Ecdh
-        | TpmAlgId::Ecdaa
         | TpmAlgId::Ecschnorr
         | TpmAlgId::Sm2
         | TpmAlgId::Ecmqv => Ok((
@@ -560,14 +566,16 @@ fn asym_scheme(
 
 fn fill_scheme_hash(
     scheme: TpmAlgId,
-    details: TpmuAsymScheme,
+    mut details: TpmuAsymScheme,
     name_alg: TpmAlgId,
 ) -> (TpmAlgId, TpmuAsymScheme) {
-    match details {
-        TpmuAsymScheme::Hash(mut hash) if hash.hash_alg == TpmAlgId::Null => {
-            hash.hash_alg = name_alg;
-            (scheme, TpmuAsymScheme::Hash(hash))
-        }
-        details => (scheme, details),
+    let hash_alg = match &mut details {
+        TpmuAsymScheme::Hash(hash) => &mut hash.hash_alg,
+        TpmuAsymScheme::Ecdaa(ecdaa) => &mut ecdaa.hash_alg,
+        TpmuAsymScheme::Null => return (scheme, details),
+    };
+    if *hash_alg == TpmAlgId::Null {
+        *hash_alg = name_alg;
     }
+    (scheme, details)
 }

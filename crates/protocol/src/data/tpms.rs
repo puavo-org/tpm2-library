@@ -774,6 +774,18 @@ tpm_struct! {
     }
 }
 
+tpm_struct! {
+    /// ECDAA signing parameters (`TPMS_SCHEME_ECDAA`).
+    #[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
+    wire: TpmsSchemeEcdaaWire,
+    pub struct TpmsSchemeEcdaa {
+        /// The message hash algorithm.
+        pub hash_alg: TpmiAlgHash,
+        /// The counter returned by `TPM2_Commit` for the signing operation.
+        pub count: TpmUint16,
+    }
+}
+
 /// The parameters of an HMAC scheme (`TPMS_SCHEME_HMAC`).
 pub type TpmsSchemeHmac = TpmsSchemeHash;
 

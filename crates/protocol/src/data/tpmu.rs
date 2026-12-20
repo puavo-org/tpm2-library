@@ -12,8 +12,8 @@ use crate::{
         TpmlEccCurve, TpmlHandle, TpmlPcrSelection, TpmlTaggedPolicy, TpmlTaggedTpmProperty,
         TpmsCertifyInfo, TpmsCommandAuditInfo, TpmsCreationInfo, TpmsEccParms, TpmsEccPoint,
         TpmsKeyedhashParms, TpmsNvCertifyInfo, TpmsNvDigestCertifyInfo, TpmsNvPublic,
-        TpmsNvPublicExpAttr, TpmsQuoteInfo, TpmsRsaParms, TpmsSchemeHash, TpmsSchemeHmac,
-        TpmsSchemeXor, TpmsSessionAuditInfo, TpmsSignatureEcc, TpmsSignatureRsa,
+        TpmsNvPublicExpAttr, TpmsQuoteInfo, TpmsRsaParms, TpmsSchemeEcdaa, TpmsSchemeHash,
+        TpmsSchemeHmac, TpmsSchemeXor, TpmsSessionAuditInfo, TpmsSignatureEcc, TpmsSignatureRsa,
         TpmsSymcipherParms, TpmsTimeAttestInfo, TpmtHa,
     },
 };
@@ -133,16 +133,19 @@ macro_rules! tpmu_view {
 pub enum TpmuAsymScheme {
     /// A scheme parameterized by a hash algorithm.
     Hash(TpmsSchemeHash),
+    /// The hash algorithm and commit counter for ECDAA.
+    Ecdaa(TpmsSchemeEcdaa),
     /// No parameters, for `TPM_ALG_RSAES` and `TPM_ALG_NULL`.
     #[default]
     Null,
 }
 
 impl TpmSized for TpmuAsymScheme {
-    const SIZE: usize = TPM_MAX_COMMAND_SIZE;
+    const SIZE: usize = TpmsSchemeEcdaa::SIZE;
     fn len(&self) -> usize {
         match self {
             Self::Hash(s) => s.len(),
+            Self::Ecdaa(s) => s.len(),
             Self::Null => 0,
         }
     }
@@ -152,13 +155,16 @@ impl TpmMarshal for TpmuAsymScheme {
     fn marshal(&self, writer: &mut TpmWriter) -> TpmResult<()> {
         match self {
             Self::Hash(s) => s.marshal(writer),
+            Self::Ecdaa(s) => s.marshal(writer),
             Self::Null => Ok(()),
         }
     }
 }
 
 tpmu_view!(TpmuAsymSchemeView, TpmuAsymScheme, TpmAlgId {
-    Hash(TpmsSchemeHash): TpmAlgId::Rsassa|TpmAlgId::Rsapss|TpmAlgId::Ecdsa|TpmAlgId::Ecdaa|TpmAlgId::Sm2|TpmAlgId::Ecschnorr|TpmAlgId::Oaep|TpmAlgId::Ecdh|TpmAlgId::Ecmqv;
+    Hash(TpmsSchemeHash): TpmAlgId::Rsassa | TpmAlgId::Rsapss | TpmAlgId::Ecdsa
+        | TpmAlgId::Sm2 | TpmAlgId::Ecschnorr | TpmAlgId::Oaep | TpmAlgId::Ecdh | TpmAlgId::Ecmqv;
+    Ecdaa(TpmsSchemeEcdaa): TpmAlgId::Ecdaa;
     @null Null: TpmAlgId::Rsaes|TpmAlgId::Null;
 });
 
@@ -762,6 +768,8 @@ tpmu_view!(TpmuKeyedhashSchemeView, TpmuKeyedhashScheme, TpmAlgId {
 pub enum TpmuSigScheme {
     /// The hash algorithm of an asymmetric signing scheme.
     Hash(TpmsSchemeHash),
+    /// The hash algorithm and commit counter for ECDAA.
+    Ecdaa(TpmsSchemeEcdaa),
     /// The hash algorithm of HMAC.
     Hmac(TpmsSchemeHmac),
     /// No payload, selected by `TPM_ALG_NULL`.
@@ -770,10 +778,11 @@ pub enum TpmuSigScheme {
 }
 
 impl TpmSized for TpmuSigScheme {
-    const SIZE: usize = TPM_MAX_COMMAND_SIZE;
+    const SIZE: usize = TpmsSchemeEcdaa::SIZE;
     fn len(&self) -> usize {
         match self {
             Self::Hash(s) | Self::Hmac(s) => s.len(),
+            Self::Ecdaa(s) => s.len(),
             Self::Null => 0,
         }
     }
@@ -783,6 +792,7 @@ impl TpmMarshal for TpmuSigScheme {
     fn marshal(&self, writer: &mut TpmWriter) -> TpmResult<()> {
         match self {
             Self::Hash(s) | Self::Hmac(s) => s.marshal(writer),
+            Self::Ecdaa(s) => s.marshal(writer),
             Self::Null => Ok(()),
         }
     }
@@ -790,7 +800,9 @@ impl TpmMarshal for TpmuSigScheme {
 
 tpmu_view!(TpmuSigSchemeView, TpmuSigScheme, TpmAlgId {
     Hmac(TpmsSchemeHmac): TpmAlgId::Hmac;
-    Hash(TpmsSchemeHash): TpmAlgId::Rsassa|TpmAlgId::Rsapss|TpmAlgId::Ecdsa|TpmAlgId::Ecdaa|TpmAlgId::Sm2|TpmAlgId::Ecschnorr;
+    Hash(TpmsSchemeHash): TpmAlgId::Rsassa | TpmAlgId::Rsapss | TpmAlgId::Ecdsa
+        | TpmAlgId::Sm2 | TpmAlgId::Ecschnorr;
+    Ecdaa(TpmsSchemeEcdaa): TpmAlgId::Ecdaa;
     @null Null: TpmAlgId::Null;
 });
 
