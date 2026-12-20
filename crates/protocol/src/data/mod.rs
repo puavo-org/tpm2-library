@@ -13,11 +13,11 @@ pub use self::{r#enum::*, tpma::*, tpmi::*, tpms::*, tpmt::*, tpmu::*};
 
 use crate::{
     TpmMarshal, TpmResult, TpmSized, TpmUnmarshal, TpmWriter,
-    basic::TpmUint16,
+    basic::{TpmBuffer, TpmUint16},
     constant::{
         MAX_BUFFER_SIZE, MAX_DATA_SIZE, MAX_DIGEST_SIZE, MAX_ECC_KEY_BYTES, MAX_EVENT_SIZE,
-        MAX_NV_BUFFER_SIZE, MAX_PRIVATE_SIZE, MAX_RSA_KEY_BYTES, MAX_SENSITIVE_DATA,
-        MAX_SYM_KEY_BYTES, TPM_MAX_COMMAND_SIZE,
+        MAX_KEM_CIPHERTEXT_SIZE, MAX_NV_BUFFER_SIZE, MAX_PRIVATE_SIZE, MAX_RSA_KEY_BYTES,
+        MAX_SENSITIVE_DATA, MAX_SHARED_SECRET_SIZE, MAX_SYM_KEY_BYTES, TPM_MAX_COMMAND_SIZE,
     },
     tpm2b, tpm2b_struct, tpml,
 };
@@ -52,6 +52,11 @@ tpm2b!(
     /// Event data for `TPM2_PCR_Event` (`TPM2B_EVENT`).
     Tpm2bEvent,
     MAX_EVENT_SIZE
+);
+tpm2b!(
+    /// A scheme-specific KEM ciphertext (`TPM2B_KEM_CIPHERTEXT`).
+    Tpm2bKemCiphertext,
+    MAX_KEM_CIPHERTEXT_SIZE
 );
 tpm2b!(
     /// Data for a command that takes a large buffer (`TPM2B_MAX_BUFFER`).
@@ -125,6 +130,59 @@ tpm2b!(
     Tpm2bIdObject,
     { 2 * (MAX_DIGEST_SIZE + 2) }
 );
+
+/// A KEM shared secret (`TPM2B_SHARED_SECRET`). Debug output omits its bytes.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct Tpm2bSharedSecret(TpmBuffer<MAX_SHARED_SECRET_SIZE>);
+
+impl Debug for Tpm2bSharedSecret {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Tpm2bSharedSecret([redacted])")
+    }
+}
+
+impl AsRef<[u8]> for Tpm2bSharedSecret {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl TryFrom<&[u8]> for Tpm2bSharedSecret {
+    type Error = crate::TpmError;
+
+    fn try_from(bytes: &[u8]) -> TpmResult<Self> {
+        TpmBuffer::try_from(bytes).map(Self)
+    }
+}
+
+impl TpmSized for Tpm2bSharedSecret {
+    const SIZE: usize = TpmBuffer::<MAX_SHARED_SECRET_SIZE>::SIZE;
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl TpmMarshal for Tpm2bSharedSecret {
+    fn marshal(&self, writer: &mut TpmWriter) -> TpmResult<()> {
+        self.0.marshal(writer)
+    }
+}
+
+impl<'a> crate::TpmField<'a> for Tpm2bSharedSecret {
+    type View = &'a crate::basic::Tpm2b<MAX_SHARED_SECRET_SIZE>;
+
+    fn cast_prefix_field(buf: &'a [u8]) -> TpmResult<(Self::View, &'a [u8])> {
+        crate::basic::Tpm2b::cast_prefix(buf)
+    }
+}
+
+impl TpmUnmarshal for Tpm2bSharedSecret {
+    fn unmarshal(buffer: &[u8]) -> TpmResult<(Self, &[u8])> {
+        let (secret, rest) = TpmBuffer::unmarshal(buffer)?;
+        Ok((Self(secret), rest))
+    }
+}
 
 tpm2b_struct! {
     /// A size-prefixed public area (`TPM2B_PUBLIC`).

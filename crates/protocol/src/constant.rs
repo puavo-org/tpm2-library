@@ -15,6 +15,8 @@ pub const MAX_ECC_KEY_BYTES: usize = 66;
 pub const MAX_EVENT_SIZE: usize = 1024;
 /// Upper bound on the number of handles in a command or response.
 pub const MAX_HANDLES: usize = 8;
+/// Largest KEM ciphertext (ML-KEM-1024, TCG Part 2, Table 205).
+pub const MAX_KEM_CIPHERTEXT_SIZE: usize = 1568;
 /// Capacity of `TPM2B_MAX_NV_BUFFER`.
 pub const MAX_NV_BUFFER_SIZE: usize = 1024;
 /// Capacity of `TPM2B_PRIVATE`.
@@ -26,6 +28,8 @@ pub const MAX_SENSITIVE_DATA: usize = 256;
 /// Upper bound on the number of authorization sessions in a command or
 /// response.
 pub const MAX_SESSIONS: usize = 8;
+/// Largest shared secret for DHKEM (RFC 9180, Table 2) or ML-KEM.
+pub const MAX_SHARED_SECRET_SIZE: usize = 64;
 /// Size of the largest supported symmetric key (AES-256).
 pub const MAX_SYM_KEY_BYTES: usize = 32;
 /// `TPM_GENERATED_VALUE`, the magic number that starts every structure the

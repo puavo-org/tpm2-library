@@ -131,5 +131,7 @@ tpm_dispatch! {
     (SetCapability, 0x0000_019F, "TPM_CC_SetCapability", TpmSetCapabilityCommand, TpmSetCapabilityResponse),
     (ReadOnlyControl, 0x0000_01A0, "TPM_CC_ReadOnlyControl", TpmReadOnlyControlCommand, TpmReadOnlyControlResponse),
     (PolicyTransportSpdm, 0x0000_01A1, "TPM_CC_PolicyTransportSPDM", TpmPolicyTransportSpdmCommand, TpmPolicyTransportSpdmResponse),
+    (Encapsulate, 0x0000_01A7, "TPM_CC_Encapsulate", TpmEncapsulateCommand, TpmEncapsulateResponse),
+    (Decapsulate, 0x0000_01A8, "TPM_CC_Decapsulate", TpmDecapsulateCommand, TpmDecapsulateResponse),
     (VendorTcgTest, 0x2000_0000, "TPM_CC_Vendor_TCG_Test", TpmVendorTcgTestCommand, TpmVendorTcgTestResponse),
 }

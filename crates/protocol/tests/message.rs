@@ -149,6 +149,7 @@ fn random_error_rc(rng: &mut Rng) -> TpmRc {
 /// Never infer these sizes by probing the production frame parser.
 fn command_model() -> Vec<Command> {
     (0x11f..=0x1a1)
+        .chain(0x1a7..=0x1a8)
         .chain([0x2000_0000])
         .filter_map(|raw| {
             let handles = match raw {

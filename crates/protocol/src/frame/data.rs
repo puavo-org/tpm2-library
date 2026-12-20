@@ -7,16 +7,16 @@ use crate::{
     basic::{TpmBuffer, TpmHandle, TpmInt32, TpmUint16, TpmUint32, TpmUint64},
     data::{
         Tpm2bAttest, Tpm2bAuth, Tpm2bCreationData, Tpm2bData, Tpm2bDigest, Tpm2bEccParameter,
-        Tpm2bEccPoint, Tpm2bEncryptedSecret, Tpm2bEvent, Tpm2bIdObject, Tpm2bIv, Tpm2bMaxBuffer,
-        Tpm2bMaxNvBuffer, Tpm2bName, Tpm2bNonce, Tpm2bNvPublic, Tpm2bPrivate, Tpm2bPublic,
-        Tpm2bPublicKeyRsa, Tpm2bSensitive, Tpm2bSensitiveCreate, Tpm2bSensitiveData, Tpm2bTemplate,
-        Tpm2bTimeout, TpmAlgId, TpmAt, TpmCap, TpmCc, TpmClockAdjust, TpmEccCurve, TpmEo, TpmRh,
-        TpmSe, TpmSu, TpmaLocality, TpmiAlgCipherMode, TpmiAlgHash, TpmiDhPcr, TpmiEccKeyExchange,
-        TpmiYesNo, TpmlAcCapabilities, TpmlAlg, TpmlCc, TpmlDigest, TpmlDigestValues,
-        TpmlPcrSelection, TpmsAcOutput, TpmsAlgorithmDetailEcc, TpmsCapabilityData, TpmsContext,
-        TpmsTimeInfo, TpmtHa, TpmtKdfScheme, TpmtPublicParms, TpmtRsaDecrypt, TpmtSigScheme,
-        TpmtSignature, TpmtSymDef, TpmtSymDefObject, TpmtTkAuth, TpmtTkCreation, TpmtTkHashcheck,
-        TpmtTkVerified,
+        Tpm2bEccPoint, Tpm2bEncryptedSecret, Tpm2bEvent, Tpm2bIdObject, Tpm2bIv,
+        Tpm2bKemCiphertext, Tpm2bMaxBuffer, Tpm2bMaxNvBuffer, Tpm2bName, Tpm2bNonce, Tpm2bNvPublic,
+        Tpm2bPrivate, Tpm2bPublic, Tpm2bPublicKeyRsa, Tpm2bSensitive, Tpm2bSensitiveCreate,
+        Tpm2bSensitiveData, Tpm2bSharedSecret, Tpm2bTemplate, Tpm2bTimeout, TpmAlgId, TpmAt,
+        TpmCap, TpmCc, TpmClockAdjust, TpmEccCurve, TpmEo, TpmRh, TpmSe, TpmSu, TpmaLocality,
+        TpmiAlgCipherMode, TpmiAlgHash, TpmiDhPcr, TpmiEccKeyExchange, TpmiYesNo,
+        TpmlAcCapabilities, TpmlAlg, TpmlCc, TpmlDigest, TpmlDigestValues, TpmlPcrSelection,
+        TpmsAcOutput, TpmsAlgorithmDetailEcc, TpmsCapabilityData, TpmsContext, TpmsTimeInfo,
+        TpmtHa, TpmtKdfScheme, TpmtPublicParms, TpmtRsaDecrypt, TpmtSigScheme, TpmtSignature,
+        TpmtSymDef, TpmtSymDefObject, TpmtTkAuth, TpmtTkCreation, TpmtTkHashcheck, TpmtTkVerified,
     },
     frame::TpmHeader,
 };
@@ -456,6 +456,28 @@ tpm_struct! {
 }
 
 tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone)]
+    kind: Command,
+    name: TpmDecapsulateCommand,
+    cc: TpmCc::Decapsulate,
+    handles: 1,
+    parameters: {
+        pub ciphertext: Tpm2bKemCiphertext,
+    }
+}
+
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone)]
+    kind: Response,
+    name: TpmDecapsulateResponse,
+    cc: TpmCc::Decapsulate,
+    handles: 0,
+    parameters: {
+        pub shared_secret: Tpm2bSharedSecret,
+    }
+}
+
+tpm_struct! {
     #[derive(Debug, PartialEq, Eq, Copy, Clone)]
     kind: Command,
     name: TpmDictionaryAttackLockResetCommand,
@@ -655,6 +677,27 @@ tpm_struct! {
     handles: 0,
     parameters: {
         pub out_point: Tpm2bEccPoint,
+    }
+}
+
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+    kind: Command,
+    name: TpmEncapsulateCommand,
+    cc: TpmCc::Encapsulate,
+    handles: 1,
+    parameters: {}
+}
+
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone)]
+    kind: Response,
+    name: TpmEncapsulateResponse,
+    cc: TpmCc::Encapsulate,
+    handles: 0,
+    parameters: {
+        pub shared_secret: Tpm2bSharedSecret,
+        pub ciphertext: Tpm2bKemCiphertext,
     }
 }
 
