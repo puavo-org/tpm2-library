@@ -100,6 +100,7 @@ impl SignedBranch {
     fn load(&self) -> Result<Authority> {
         Authority::new(&self.path, self.hash).context("invalid --policy")
     }
+
     fn authority(&self) -> Result<&Authority> {
         if let Some(authority) = self.authority.get() {
             return Ok(authority);
@@ -356,6 +357,13 @@ pub(super) fn approve(
     Ok(key.with_auth_policy(paths))
 }
 
+#[derive(Debug)]
+struct Authority {
+    key: PKey<Private>,
+    hash: TpmHash,
+    prefix: VtpmPolicyAuthorizeCommand,
+}
+
 impl Authority {
     fn new(path: &str, hash: TpmHash) -> Result<Self> {
         let pem = read_key_input(Some(Path::new(path)))
@@ -382,18 +390,9 @@ impl Authority {
                 signature: TpmuSignature::Null,
             },
         };
-        Ok(Authority { key, hash, prefix })
+        Ok(Self { key, hash, prefix })
     }
-}
 
-#[derive(Debug)]
-struct Authority {
-    key: PKey<Private>,
-    hash: TpmHash,
-    prefix: VtpmPolicyAuthorizeCommand,
-}
-
-impl Authority {
     fn sign_paths(
         &self,
         branches: &[PolicyArg],
@@ -418,8 +417,8 @@ impl Authority {
             policies.push((compiled.digest(), steps));
         }
         paths.reserve(policies.len());
+        let mut approval = self.prefix.clone();
         for (digest, mut steps) in policies {
-            let mut approval = self.prefix.clone();
             approval.policy_signature = self.sign(digest)?;
             steps.push(Self::command(&approval)?);
             paths.push(TpmKeyAuthPolicy::new(None, steps));
