@@ -31,7 +31,7 @@ use tpm2_protocol::{
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
 
 /// Seal data and write a TPMKey file.
-#[derive(FromArgs, Debug, Clone)]
+#[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "seal", help_triggers("-h", "--help", "help"))]
 pub struct Seal {
     /// parent handle or hierarchy (owner, endorsement or platform)
