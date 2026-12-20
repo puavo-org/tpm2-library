@@ -1028,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "tpm2-crypto"
-version = "1.7.3"
+version = "1.7.4"
 dependencies = [
  "openssl",
  "strum",
@@ -1039,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "tpm2-device"
-version = "1.7.3"
+version = "1.7.4"
 dependencies = [
  "hex",
  "log",
@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "tpm2-policy-language"
-version = "1.7.3"
+version = "1.7.4"
 dependencies = [
  "hex",
  "thiserror",
@@ -1064,11 +1064,11 @@ dependencies = [
 
 [[package]]
 name = "tpm2-protocol"
-version = "1.7.3"
+version = "1.7.4"
 
 [[package]]
 name = "tpm2-service"
-version = "1.7.3"
+version = "1.7.4"
 dependencies = [
  "log",
  "rustix",
@@ -1080,7 +1080,7 @@ dependencies = [
 
 [[package]]
 name = "tpm2-tpmkey"
-version = "1.7.3"
+version = "1.7.4"
 dependencies = [
  "pem",
  "rasn",
@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "tpm2-vtpm"
-version = "1.7.3"
+version = "1.7.4"
 dependencies = [
  "log",
  "tempfile",
@@ -1103,7 +1103,7 @@ dependencies = [
 
 [[package]]
 name = "tpm2sh"
-version = "1.7.3"
+version = "1.7.4"
 dependencies = [
  "anyhow",
  "argh",
