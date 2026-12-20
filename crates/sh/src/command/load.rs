@@ -3,9 +3,11 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
 pub(super) mod policy;
+#[cfg(target_os = "linux")]
+use crate::command::common::SealedPassword;
 use crate::{
     cli::Task,
-    command::common::{SealedPassword, create_storage_primary},
+    command::common::create_storage_primary,
     handle::Parent,
     io::read_key_input,
     task::{Auth, TaskContext},
