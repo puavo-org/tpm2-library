@@ -119,13 +119,29 @@ fn remote_crl(cert: &X509Ref, issuer: &X509Ref, discovery: &mut Discovery) -> Re
 }
 
 pub(super) fn check(chain: &[X509], paths: &[PathBuf], discovery: &mut Discovery) -> Result<()> {
-    let mut local = Vec::new();
+    let pairs = chain.array_windows::<2>();
+    let mut covered = vec![false; pairs.len()];
+    let mut check_local = |bytes: &[u8]| -> Result<()> {
+        let crl = decode_crl(bytes)?;
+        let crl_issuer = crl.issuer_name();
+        for (depth, [cert, issuer]) in pairs.clone().enumerate() {
+            if !crl_issuer.try_cmp(issuer.subject_name())?.is_eq() {
+                continue;
+            }
+            match check_crl(cert, issuer, &crl) {
+                Ok(Status::Revoked) => bail!("certificate revoked at depth {depth}"),
+                Ok(Status::Good) => covered[depth] = true,
+                Err(err) => log::debug!("unusable local CRL: {err:#}"),
+            }
+        }
+        Ok(())
+    };
     for path in paths {
-        let bytes = read_public_file(path, 16 * 1024 * 1024)?;
+        let bytes = read_public_file(path, Resource::Crl.limit())?;
         if bytes.starts_with(&[0x30]) {
-            local.push(decode_crl(&bytes)?);
+            check_local(&bytes)?;
         } else {
-            let blocks = pem::parse_many(&bytes)?;
+            let blocks = pem::parse_many(bytes)?;
             ensure!(!blocks.is_empty(), "empty CRL bundle: {}", path.display());
             for block in blocks {
                 ensure!(
@@ -133,22 +149,11 @@ pub(super) fn check(chain: &[X509], paths: &[PathBuf], discovery: &mut Discovery
                     "expected X509 CRL in {}",
                     path.display()
                 );
-                local.push(decode_crl(&block.into_contents())?);
+                check_local(block.contents())?;
             }
         }
     }
-    for (depth, pair) in chain.windows(2).enumerate() {
-        let (cert, issuer) = (&pair[0], &pair[1]);
-        let mut good = false;
-        for crl in &local {
-            if crl.issuer_name().try_cmp(issuer.subject_name())?.is_eq() {
-                match check_crl(cert, issuer, crl) {
-                    Ok(Status::Revoked) => bail!("certificate revoked at depth {depth}"),
-                    Ok(Status::Good) => good = true,
-                    Err(err) => log::debug!("unusable local CRL: {err:#}"),
-                }
-            }
-        }
+    for (depth, ([cert, issuer], good)) in pairs.zip(covered).enumerate() {
         if !good {
             let status = ocsp(cert, issuer, discovery)
                 .or_else(|ocsp_error| {
