@@ -35,6 +35,7 @@ opens a TPM 2.0 context through TPM Base Services (TBS).
 Windows policy can restrict which commands TBS submits.
 .P
 .BR challenge ,
+.BR enroll ,
 .BR return\-code ,
 .BR verify ,
 and
@@ -160,11 +161,10 @@ Specify a decimal number or a hexadecimal number prefixed with
 .RB [ \-\-offline ]
 .RB [ \-O " \fIfile\fR]"
 .br
-Issue an activation challenge without opening a TPM.
-.I enrollment
-is a file written by
-.BR "create \-\-enrollment" .
-The verifier checks the endorsement key (EK) certificate in the request.
+On the verifier, check the endorsement key (EK) certificate in the request
+from
+.B create \-\-enrollment
+and issue an activation challenge.
 .IP
 Select the CA directory with
 .B \-\-ca
@@ -282,17 +282,13 @@ A change in the PCR update counter between reads aborts the command.
 .RB [ \-\-event\-log " \fIfile\fR]"
 .RB [ \-I " \fIfile\fR]"
 .br
-Read a quote from standard input or
-.BR \-I .
-Verify the signature with a trusted AK record produced by
+Check the quote signature with the trusted AK record from
 .BR enroll ,
-then check the quote type, nonce and PCR digest without opening a TPM.
-.I file
-contains trusted reference values in the
+then check the quote type, nonce and PCR digest.
+.B \-\-baseline
+must list exactly the quoted PCRs in
 .B read \-\-pcrs
 format, in any order.
-The quote must select exactly the PCRs in
-.IR file .
 Do not use the client's current readings as the baseline.
 Success produces no output.
 .IP
@@ -359,10 +355,8 @@ The key is fixed to this TPM and parent and cannot be used with
 .B \-\-enrollment
 implies
 .B \-\-ak
-and writes a new file for
-.B challenge
-and
-.BR verify :
+and writes a new request file for
+.BR challenge :
 a TSS2 PUBLIC KEY PEM block containing the AK TPM2B_PUBLIC, followed by
 a CERTIFICATE block containing the EK certificate.
 .I parent
