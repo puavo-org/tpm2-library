@@ -3,6 +3,7 @@
 
 use crate::{
     cli::Task,
+    command::common::{HexInput, check_digest_size},
     error::device_err,
     handle::NvIndex,
     io::{parse_u32, read_binary},
@@ -56,15 +57,22 @@ pub struct Extend {
 
     /// digest or data in hexadecimal instead of binary input
     #[argh(option)]
-    data: Option<super::common::HexInput<MAX_NV_BUFFER_SIZE>>,
+    data: Option<HexInput<MAX_NV_BUFFER_SIZE>>,
 }
 
 impl Task for Extend {
     fn validate(&self) -> Result<()> {
         ensure!(
             self.data.is_none() || self.input.is_none(),
-            "invalid input: --data and --input are mutually exclusive"
+            "--data and --input are mutually exclusive"
         );
+        let Some(data) = self.data.as_deref() else {
+            return Ok(());
+        };
+        ensure!(!data.is_empty(), "empty --data");
+        if let Target::Pcr { bank, .. } = self.target {
+            check_digest_size(data, bank)?;
+        }
         Ok(())
     }
 
@@ -77,8 +85,6 @@ impl Task for Extend {
             Some(data) => data,
             None => &read_binary(self.input.as_deref(), limit)?,
         };
-        ensure!(bytes.len() <= limit, "input exceeds {limit} bytes");
-        ensure!(!bytes.is_empty(), "missing input data");
         let (device, state) = context.parts()?;
         match self.target {
             Target::Pcr { bank, index } => {

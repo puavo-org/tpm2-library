@@ -31,6 +31,16 @@ use tpm2_protocol::{
 };
 use zeroize::Zeroizing;
 
+pub(super) fn check_digest_size(digest: &[u8], hash: TpmHash) -> Result<()> {
+    let size = hash.size();
+    ensure!(
+        digest.len() == size,
+        "expected a {size}-byte {hash} digest, got {} bytes",
+        digest.len()
+    );
+    Ok(())
+}
+
 pub struct HexInput<const LIMIT: usize>(Zeroizing<Vec<u8>>);
 
 pub type Password = HexInput<MAX_DIGEST_SIZE>;

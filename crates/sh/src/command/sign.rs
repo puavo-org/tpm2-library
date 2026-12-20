@@ -2,7 +2,11 @@
 // Copyright (c) 2026 Jarkko Sakkinen
 
 use crate::{
-    cli::Task, command::common::HexInput, handle::ObjectHandle, io::write_binary, task::TaskContext,
+    cli::Task,
+    command::common::{HexInput, check_digest_size},
+    handle::ObjectHandle,
+    io::write_binary,
+    task::TaskContext,
 };
 use anyhow::{Context, Result, bail, ensure};
 use argh::FromArgs;
@@ -110,12 +114,7 @@ impl Sign {
 
     fn digest(&self, hash: TpmHash) -> Result<Tpm2bDigest> {
         if let Some(digest) = self.digest.as_deref() {
-            let size = hash.size();
-            ensure!(
-                digest.len() == size,
-                "expected {size} bytes for a {hash} digest, got {}",
-                digest.len()
-            );
+            check_digest_size(digest, hash)?;
             return Ok(Tpm2bDigest::try_from(digest)?);
         }
         let reader: &mut dyn Read = match &self.input {
@@ -142,8 +141,15 @@ impl Task for Sign {
     fn validate(&self) -> Result<()> {
         ensure!(
             self.digest.is_none() || self.input.is_none(),
-            "invalid input: --digest and --input are mutually exclusive"
+            "--digest and --input are mutually exclusive"
         );
+        let Some(digest) = self.digest.as_deref() else {
+            return Ok(());
+        };
+        ensure!(!digest.is_empty(), "empty --digest");
+        if let Some(scheme) = self.scheme {
+            check_digest_size(digest, scheme.hash())?;
+        }
         Ok(())
     }
 
