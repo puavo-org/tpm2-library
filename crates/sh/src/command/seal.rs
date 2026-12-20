@@ -92,6 +92,14 @@ impl Task for Seal {
                     && !self.lock,
                 "--approve cannot change sealed data or object attributes"
             );
+            let all_signed = self
+                .policy
+                .iter()
+                .all(|arg| matches!(arg, PolicyArg::Signed(_)));
+            ensure!(
+                !self.policy.is_empty() && all_signed,
+                "--approve requires signed --policy arguments"
+            );
         }
         policy::validate(&self.policy)
     }
