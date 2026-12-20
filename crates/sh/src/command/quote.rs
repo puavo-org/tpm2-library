@@ -37,7 +37,7 @@ impl FromStr for Nonce {
         let mut bytes = [0; 64];
         let nonce = &mut bytes[..value.len() / 2];
         hex::decode_to_slice(value, nonce)?;
-        Ok(Self(nonce.as_ref().try_into()?))
+        Ok(Self(Tpm2bData::try_from(&*nonce)?))
     }
 }
 
