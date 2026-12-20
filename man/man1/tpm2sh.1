@@ -46,18 +46,6 @@ On Linux,
 .B serve
 emulates a TPM for QEMU or the kernel vTPM proxy without opening the host TPM.
 It runs in the foreground.
-The optional
-.B selftest
-command runs the same emulator in process without QEMU.
-.P
-The
-.BR create ,
-.BR import ,
-and
-.B seal
-commands write ASN.1 TPMKey files.
-.B load
-reads a TPMKey file and prints the object handle.
 .P
 The resource manager releases transient objects when the device closes.
 To use a transient handle across invocations, give each command the same
@@ -134,11 +122,9 @@ selects physical handles.
 .TP
 .B read \-\-public \fR[\fB\-\-der\fR] [\fB\-O\fI file\fR] \fIhandle
 Export a transient or persistent RSA or ECC public key as SubjectPublicKeyInfo.
-The default encoding is PEM.
-Use
+Use PEM by default or
 .B \-\-der
-for DER.
-Write to standard output by default, but refuse to write DER to a terminal.
+for binary DER.
 .B \-O
 replaces an existing regular file atomically and rejects symbolic links.
 .TP
@@ -203,15 +189,10 @@ and firmware version in one directory name.
 If present, extended key usage must include the TCG EK certificate purpose
 (2.23.133.8.1), and subject directory attributes must specify TPM family 2.0.
 .IP
-Save the expected 32-byte response and the AK public area in a new private
-state file on the verifier. Use a separate state file per challenge.
-Write only the encrypted challenge, bound to the AK Name, to standard output
-or a new file specified by
-.BR \-O .
-If standard output is a terminal,
-.B \-O
-is required.
-The binary format is compatible with tpm2-tools version 1 credential files.
+Save the expected 32-byte response and attestation key (AK) public area in
+a new private state file for each challenge. Keep this file on the verifier.
+Send only the encrypted challenge to the client. It is bound to the AK Name
+and uses the tpm2-tools version 1 credential format.
 .TP
 .B activate \fIattestation\-key
 .RB [ \-I " \fIfile\fR]"
@@ -225,12 +206,9 @@ For the EK, the command runs PolicySecret with the endorsement hierarchy.
 Supply any hierarchy authorization with
 .B \-A
 for handle 4000000b.
-Write the recovered secret as raw bytes to standard output or to a new
-private file with
-.BR \-O .
-If standard output is a terminal,
-.B \-O
-is required.
+Write the recovered secret as raw bytes. With
+.BR \-O ,
+create a private file.
 .TP
 .B enroll \fIstate\fB \-O \fIfile
 .RB [ \-I " \fIresponse\fR]"
@@ -258,12 +236,7 @@ Select PCRs 0 through 23 from SHA-256, SHA-384 or SHA-512 banks, for example
 .BR sha256:0,7+sha384:2 .
 Each bank and each index within a bank may appear only once.
 .IP
-Write the quote to standard output or
-.BR \-O :
-the TPM2B_ATTEST and TPMT_SIGNATURE response parameters of TPM2_Quote.
-If standard output is a terminal,
-.B \-O
-is required.
+Write the TPM2B_ATTEST and TPMT_SIGNATURE response parameters of TPM2_Quote.
 .B \-\-pcr\-values
 writes the quoted PCRs to a new text file in selection order.
 Each line holds one PCR as
@@ -365,8 +338,7 @@ NV index 01c00002 (RSA) or 01c0000a (ECC).
 The command checks this before it creates the key.
 .TP
 .B import \fR[\fB\-\-loadable\fR] \fIparent\fR [\fIalgorithm\fR]
-Read an RSA or EC private key in PEM format and write an importable TPMKey
-file in PEM format.
+Convert a PEM RSA or EC private key to an importable PEM TPMKey file.
 By default the template uses the input key's type and size, the parent's
 Name algorithm, and the unrestricted scheme
 .BR :null .
@@ -430,19 +402,12 @@ With
 sign the hexadecimal digest directly.
 Its length must match the signing hash.
 Write raw bytes for RSA or a DER sequence of two integers for ECDSA.
-Without
-.BR \-O ,
-write to standard output and reject a terminal.
-With
-.BR \-O ,
-write to a new file without overwriting an existing file.
 .TP
 .BI "unseal " handle
 Print the unsealed data as hexadecimal digits followed by a newline.
 With
 .BR \-O ,
 write the original bytes to a new file.
-The command refuses to overwrite an existing file.
 On Unix, the creation mode is 0600.
 On Windows, the file has an owner-only access control list (ACL).
 .SS Object management
@@ -491,13 +456,11 @@ Specify an index from 0 to 31 in decimal or in hexadecimal prefixed with
 .TP
 .B random \fR[\fB\-\-bind\fI hierarchy\fR] \fIcount
 Read 1 to 65535 bytes from the TPM and print them in hexadecimal.
-Repeat short reads until the requested byte count is available.
 With
 .BR \-O ,
 write binary data to a new file.
 On Linux the mode is 0600, subject to the umask.
 On Windows the file has an owner-only ACL.
-An existing output file causes the command to fail.
 .IP
 By default, the TPM returns the bytes in cleartext.
 .B \-\-bind
@@ -759,24 +722,27 @@ Choose one input source:
 or standard input.
 .TP
 .BI "\-O, \-\-output " file
-Write output from
+Write to a file instead of standard output.
+.B enroll
+requires this option.
+.BR create ,
+.BR import ,
+.BR seal ,
+and
+.B read \-\-public
+can replace regular files atomically but reject symbolic links.
+All other commands require a new file when given
+.BR \-O .
+.IP
+Binary output cannot go to a terminal. Use
+.B \-O
+or redirect standard output for
 .BR activate ,
 .BR challenge ,
-.BR create ,
-.BR enroll ,
-.BR import ,
 .BR quote ,
-.BR random ,
-.BR "read \-\-pcrs" ,
-.BR "read \-\-public" ,
-.BR seal ,
-.BR sign ,
-or
-.B unseal
-to
-.IR file .
-.B enroll
-requires this option. Other commands default to standard output.
+.BR "read \-\-public \-\-der" ,
+and
+.BR sign .
 .TP
 .BI "\-\-description " text
 Store a description in the TPMKey file written by
@@ -846,14 +812,9 @@ for consecutive requirements and
 for two to eight alternative PCR branches.
 Put shared requirements after the parenthesized alternatives.
 .P
-When loading an object into the context cache,
-.B tpm2sh
-counts the commands needed to replay the policy.
-Each PCR alternative includes a copy of PolicyOR.
-Two single-PCR branches followed by a common PolicyCommandCode therefore
-occupy five commands in the cache.
-Each record can hold up to 24 replay commands and must fit in 16 KiB,
-including the saved context and public areas.
+A cached policy can contain up to 24 replay commands, counting one PolicyOR
+per PCR alternative. The entire record, including the saved context and
+public areas, must fit in 16 KiB.
 .TP
 .B pcr(sha256:7,11)
 Require PCRs 7 and 11 in the SHA-256 bank to match their values at creation.
