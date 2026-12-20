@@ -3,6 +3,7 @@
 
 use crate::{
     TEARDOWN,
+    cli::UsageError,
     emulator::{PersistentEmulator, Profile},
 };
 use anyhow::{Context, Result};
@@ -41,7 +42,7 @@ pub struct Serve {
 }
 
 impl Serve {
-    pub(crate) fn run(&self) -> Result<()> {
+    fn validate(&self) -> Result<Profile> {
         anyhow::ensure!(
             self.socket.is_some() != self.vtpm_proxy,
             "supply exactly one of --socket and --vtpm-proxy"
@@ -50,17 +51,21 @@ impl Serve {
             !self.startup_clear || self.socket.is_some(),
             "--startup-clear requires --socket"
         );
-        let directory = &self.state;
         anyhow::ensure!(
-            !directory.as_os_str().is_empty(),
-            "invalid input: empty --state directory"
+            !self.state.as_os_str().is_empty(),
+            "empty --state directory"
         );
-        let profile = self.profile.parse::<Profile>()?;
-        let issuer = match (self.ca_cert.as_deref(), self.ca_key.as_deref()) {
-            (Some(cert), Some(key)) => Some((cert, key)),
-            (None, None) => None,
-            _ => anyhow::bail!("--ca-cert and --ca-key must be supplied together"),
-        };
+        anyhow::ensure!(
+            self.ca_cert.is_some() == self.ca_key.is_some(),
+            "supply --ca-cert and --ca-key together"
+        );
+        self.profile.parse()
+    }
+
+    pub(crate) fn run(&self) -> Result<()> {
+        let profile = self.validate().context(UsageError("invalid arguments"))?;
+        let directory = &self.state;
+        let issuer = self.ca_cert.as_deref().zip(self.ca_key.as_deref());
         let mut emulator = PersistentEmulator::open(directory, self.startup_clear, profile, issuer)
             .with_context(|| format!("cannot open emulator state in {}", directory.display()))?;
         if let Some(socket) = &self.socket {
