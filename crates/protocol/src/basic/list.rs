@@ -345,16 +345,7 @@ impl<T: Copy, const CAPACITY: usize> TpmList<T, CAPACITY> {
     /// Returns [`TooManyItems`](crate::TpmError::TooManyItems) if the list is at
     /// full capacity.
     pub fn try_push(&mut self, item: T) -> Result<(), TpmError> {
-        if self.len >= CAPACITY {
-            return Err(TpmError::TooManyItems {
-                offset: 0,
-                limit: CAPACITY,
-                actual: self.len + 1,
-            });
-        }
-        self.items[self.len].write(item);
-        self.len += 1;
-        Ok(())
+        self.try_extend_from_slice(core::slice::from_ref(&item))
     }
 
     /// Appends a slice of elements to the back of the list.
