@@ -152,7 +152,7 @@ fn command_model() -> Vec<Command> {
         .chain([0x2000_0000])
         .filter_map(|raw| {
             let handles = match raw {
-                0x123 | 0x15a | 0x15f | 0x166 | 0x175 | 0x197 => return None,
+                0x123 | 0x15a | 0x15f | 0x166 | 0x175 => return None,
                 0x141..=0x146
                 | 0x161
                 | 0x165
@@ -174,7 +174,8 @@ fn command_model() -> Vec<Command> {
                 | 0x14e..=0x152
                 | 0x160
                 | 0x176
-                | 0x185 => 2,
+                | 0x185
+                | 0x197 => 2,
                 0x149 | 0x14d | 0x184 | 0x192 | 0x195 => 3,
                 _ => 1,
             };

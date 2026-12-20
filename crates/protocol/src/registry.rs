@@ -120,6 +120,7 @@ tpm_dispatch! {
     (AcGetCapability, 0x0000_0194, "TPM_CC_AC_GetCapability", TpmAcGetCapabilityCommand, TpmAcGetCapabilityResponse),
     (AcSend, 0x0000_0195, "TPM_CC_AC_Send", TpmAcSendCommand, TpmAcSendResponse),
     (PolicyAcSendSelect, 0x0000_0196, "TPM_CC_Policy_AC_SendSelect", TpmPolicyAcSendSelectCommand, TpmPolicyAcSendSelectResponse),
+    (CertifyX509, 0x0000_0197, "TPM_CC_CertifyX509", TpmCertifyX509Command, TpmCertifyX509Response),
     (ActSetTimeout, 0x0000_0198, "TPM_CC_ACT_SetTimeout", TpmActSetTimeoutCommand, TpmActSetTimeoutResponse),
     (EccEncrypt, 0x0000_0199, "TPM_CC_ECC_Encrypt", TpmEccEncryptCommand, TpmEccEncryptResponse),
     (EccDecrypt, 0x0000_019A, "TPM_CC_ECC_Decrypt", TpmEccDecryptCommand, TpmEccDecryptResponse),

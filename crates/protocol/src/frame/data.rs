@@ -4,7 +4,7 @@
 
 use crate::tpm_struct;
 use crate::{
-    basic::{TpmHandle, TpmInt32, TpmUint16, TpmUint32, TpmUint64},
+    basic::{TpmBuffer, TpmHandle, TpmInt32, TpmUint16, TpmUint32, TpmUint64},
     data::{
         Tpm2bAttest, Tpm2bAuth, Tpm2bCreationData, Tpm2bData, Tpm2bDigest, Tpm2bEccParameter,
         Tpm2bEccPoint, Tpm2bEncryptedSecret, Tpm2bEvent, Tpm2bIdObject, Tpm2bIv, Tpm2bMaxBuffer,
@@ -193,6 +193,36 @@ tpm_struct! {
     handles: 0,
     parameters: {
         pub certify_info: Tpm2bAttest,
+        pub signature: TpmtSignature,
+    }
+}
+
+tpm_struct! {
+    ///
+    /// TCG Library 1.85 deprecates this command. `reserved` must be empty.
+    #[derive(Debug, PartialEq, Eq, Clone)]
+    kind: Command,
+    name: TpmCertifyX509Command,
+    cc: TpmCc::CertifyX509,
+    handles: 2,
+    parameters: {
+        pub reserved: TpmBuffer<0>,
+        pub in_scheme: TpmtSigScheme,
+        pub partial_certificate: Tpm2bMaxBuffer,
+    }
+}
+
+tpm_struct! {
+    ///
+    /// TCG Library 1.85 deprecates this command.
+    #[derive(Debug, PartialEq, Eq, Clone)]
+    kind: Response,
+    name: TpmCertifyX509Response,
+    cc: TpmCc::CertifyX509,
+    handles: 0,
+    parameters: {
+        pub added_to_certificate: Tpm2bMaxBuffer,
+        pub tbs_digest: Tpm2bDigest,
         pub signature: TpmtSignature,
     }
 }
