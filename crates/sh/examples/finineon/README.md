@@ -4,7 +4,7 @@
 certificates under this root. Keep it out of production trust stores.
 The root and its signed, empty CRL expire on 1 January 2041.
 
-`profile.json` models a subset of the Infineon OPTIGA TPM SLB 9672 with
+`profile.kdl` models a subset of the Infineon OPTIGA TPM SLB 9672 with
 24 SHA-256 PCRs. The emulator provisions RSA-2048 and P-256 EK certificates
 at NV indices `0x01C00002` and `0x01C0000A`, respectively.
 
@@ -15,7 +15,7 @@ Run from this directory on the Linux host with a new state directory:
 ```sh
 tpm2sh serve --state "$HOME/.local/state/goatip" \
     -s "${XDG_RUNTIME_DIR:?}/goatip.sock" \
-    --ca-cert ca/roots/finineon.pem --ca-key test-ca.key "$(cat profile.json)"
+    --ca-cert ca/roots/finineon.pem --ca-key test-ca.key profile.kdl
 ```
 
 On subsequent boots, omit `--ca-cert` and `--ca-key`. Start QEMU in another

@@ -18,9 +18,9 @@ use std::path::PathBuf;
     help_triggers("-h", "--help", "help")
 )]
 pub struct Serve {
-    /// chip profile (JSON)
+    /// chip profile (KDL file)
     #[argh(positional)]
-    profile: String,
+    profile: PathBuf,
     /// persistent state directory
     #[argh(option, arg_name = "directory")]
     state: PathBuf,
@@ -59,7 +59,7 @@ impl Serve {
             self.ca_cert.is_some() == self.ca_key.is_some(),
             "supply --ca-cert and --ca-key together"
         );
-        self.profile.parse()
+        Profile::read(&self.profile)
     }
 
     pub(crate) fn run(&self) -> Result<()> {

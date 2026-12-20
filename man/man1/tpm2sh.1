@@ -496,44 +496,47 @@ and
 " | \-\-vtpm\-proxy) " \
 "[\-\-ca\-cert " file " \-\-ca\-key " file "] " profile
 Run the emulator on Linux with either a QEMU socket or the kernel vTPM proxy.
-Pass the profile as one JSON object (up to 16 KiB). Start with
-.I crates/sh/examples/serve.json
-for the full command set. All fields are required. Unknown fields,
-duplicate entries and unsupported features are rejected.
+Read a KDL profile of up to 16 KiB. For the full command set, use
+.IR crates/sh/examples/serve.kdl .
+The profile requires three blocks named after TPM2_GetCapability categories:
+.B properties
+(TPM_CAP_TPM_PROPERTIES),
+.B algorithms
+(TPM_CAP_ALGS) and
+.B commands
+(TPM_CAP_COMMANDS).
+The parser rejects unknown or duplicate nodes, named arguments, type
+annotations and unsupported features. It reports the line and column
+when it can locate the error.
 .IP
-Use printable ASCII for
+The
+.B properties
+block holds
 .B manufacturer
-(four bytes) and
-.B vendor
-(1 to 16 bytes).
-.B firmware
-holds the two unsigned 32-bit firmware version words in order.
+(TPM_PT_MANUFACTURER, four printable ASCII bytes),
+.B vendor\-string
+(TPM_PT_VENDOR_STRING_1 to 4, 1 to 16 printable ASCII bytes) and
+.B firmware\-version
+(TPM_PT_FIRMWARE_VERSION_1 and 2, two unsigned 32-bit words).
 .IP
 Use case-sensitive TCG names.
-Omit TPM_ALG_ in
+Omit the TPM_ALG_ prefix in the
 .B algorithms
-and
-.BR pcrBanks ,
-TPM_ECC_ in
-.B curves
-and TPM_CC_ in
-.BR commands .
-List key sizes in bits in
-.B aesBits
-and
-.BR rsaBits .
+block and the TPM_CC_ prefix in the
+.B commands
+block. Entries in both blocks take no arguments.
 .IP
-Include HMAC, KEYEDHASH and CFB.
-The emulator requires AES with aesBits [128] and SHA256 with
-pcrBanks [\(dqSHA256\(dq].
+The emulator always enables HMAC, KEYEDHASH, AES with 128-bit keys, CFB
+and SHA256, with one SHA256 PCR bank.
+It also enables Startup, Shutdown, SelfTest, GetCapability, GetRandom,
+PCR_Read and PCR_Extend.
+Listing any of these algorithms or commands is an error.
+.IP
 Optional hashes are SHA1, SHA384 and SHA512.
-Select one or both families: RSA with RSASSA, RSAPSS and rsaBits [2048],
-or ECC with ECDSA, ECDH and curves [\(dqNIST_P256\(dq].
-Use an empty array for each disabled family's sizes or curves.
+Enable RSA with RSASSA and RSAPSS, ECC with ECDSA and ECDH, or both.
+RSA uses 2048-bit keys and ECC uses the NIST P-256 curve.
 .IP
-Include Startup, Shutdown, SelfTest, GetCapability, GetRandom, PCR_Read
-and PCR_Extend.
-List dependencies explicitly. For example, Quote requires Load, Load
+List command dependencies explicitly. For example, Quote requires Load, Load
 requires Create, and Create requires CreatePrimary. Enable NV_Read and
 NV_ReadPublic together.
 .IP
@@ -566,7 +569,7 @@ The server updates
 atomically and rejects corrupt state at startup.
 Protect the file and backups: they contain unencrypted hierarchy keys.
 Use a new directory when changing the profile or state format. Whitespace,
-field order and feature list order do not affect profile identity.
+comments and node order do not affect profile identity.
 .IP
 For
 .BR \-s " or " \-\-socket ,
@@ -1024,8 +1027,8 @@ In PowerShell, run these commands from the extracted directory:
 .EE
 .SS Create a Linux vTPM proxy device
 .EX
-profile=$(cat crates/sh/examples/serve.json)
-tpm2sh serve \-\-state ./proxy\-state \-\-vtpm\-proxy "$profile"
+tpm2sh serve \-\-state ./proxy\-state \-\-vtpm\-proxy \e
+    crates/sh/examples/serve.kdl
 .EE
 .P
 If the server prints /dev/tpm1, wait for /dev/tpmrm1 to appear, then run
@@ -1036,8 +1039,8 @@ From the source tree on the Linux host:
 .P
 .EX
 socket="${XDG_RUNTIME_DIR:?}/guest\-tpm.sock"
-profile=$(cat crates/sh/examples/serve.json)
-tpm2sh serve \-\-state ./guest\-state \-s "$socket" "$profile"
+tpm2sh serve \-\-state ./guest\-state \-s "$socket" \e
+    crates/sh/examples/serve.kdl
 .EE
 .P
 In another terminal, wait for the listener and start the guest:

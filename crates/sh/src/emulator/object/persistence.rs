@@ -62,7 +62,7 @@ impl ObjectStore {
         let mut bytes = Zeroizing::new(vec![0; Self::MAX_STATE]);
         let mut writer = TpmWriter::new(&mut bytes);
         writer.write_bytes(Self::HEADER)?;
-        writer.write_bytes(&profile.fingerprint)?;
+        writer.write_bytes(&profile.fingerprint())?;
         let millis = self
             .clock
             .millis()
@@ -136,7 +136,7 @@ impl ObjectStore {
         let records = body
             .strip_prefix(Self::HEADER)
             .context("unsupported state format")?
-            .strip_prefix(profile.fingerprint.as_slice())
+            .strip_prefix(&profile.fingerprint())
             .context("chip profile mismatch")?;
         let (millis, records) = records.split_first_chunk().context("missing clock")?;
         let (resets, records) = records.split_first_chunk().context("missing reset count")?;

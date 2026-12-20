@@ -1,0 +1,20 @@
+properties {
+    manufacturer FNOY
+    vendor-string "GOATIP LSB 9672"
+    firmware-version 1048601 5062146
+}
+algorithms {
+    SHA1; SHA384
+    RSA; RSASSA; RSAPSS
+    ECC; ECDSA; ECDH
+}
+commands {
+    PCR_Event; PCR_Reset
+    CreatePrimary; ReadPublic; EvictControl; FlushContext
+    Create; Load; Unseal; LoadExternal; VerifySignature
+    ContextSave; ContextLoad; Quote; ActivateCredential
+    StartAuthSession; PolicyPCR; PolicyPassword; PolicyAuthValue
+    PolicyRestart; PolicyOR; PolicyGetDigest; PolicyAuthorize
+    PolicyCommandCode; PolicySecret
+    NV_Read; NV_ReadPublic
+}

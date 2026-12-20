@@ -13,43 +13,67 @@ use tpm2_protocol::{
 };
 
 impl Emulator {
-    const PCR_WRITE: u32 = TpmaCc::NV.bits() | (1 << 25);
-    pub(super) const COMMANDS: &[(TpmCc, u32)] = &[
-        (TpmCc::EvictControl, TpmaCc::NV.bits() | (2 << 25)),
-        (TpmCc::CreatePrimary, TpmaCc::R_HANDLE.bits() | (1 << 25)),
-        (TpmCc::PcrEvent, Self::PCR_WRITE),
-        (TpmCc::PcrReset, Self::PCR_WRITE),
-        (TpmCc::SelfTest, TpmaCc::NV.bits()),
-        (TpmCc::Startup, TpmaCc::NV.bits()),
-        (TpmCc::Shutdown, TpmaCc::NV.bits()),
-        (TpmCc::ActivateCredential, 2 << 25),
-        (TpmCc::NvRead, 2 << 25),
-        (TpmCc::PolicySecret, 2 << 25),
-        (TpmCc::Create, 1 << 25),
-        (TpmCc::Load, TpmaCc::R_HANDLE.bits() | (1 << 25)),
-        (TpmCc::Quote, 1 << 25),
-        (TpmCc::Unseal, 1 << 25),
-        (TpmCc::ContextLoad, TpmaCc::R_HANDLE.bits()),
-        (TpmCc::ContextSave, 1 << 25),
-        (TpmCc::FlushContext, 0),
-        (TpmCc::LoadExternal, TpmaCc::R_HANDLE.bits()),
-        (TpmCc::PolicyAuthorize, 1 << 25),
-        (TpmCc::PolicyAuthValue, 1 << 25),
-        (TpmCc::PolicyCommandCode, 1 << 25),
-        (TpmCc::PolicyOr, 1 << 25),
-        (TpmCc::NvReadPublic, 1 << 25),
-        (TpmCc::ReadPublic, 1 << 25),
-        (TpmCc::StartAuthSession, TpmaCc::R_HANDLE.bits() | (2 << 25)),
-        (TpmCc::VerifySignature, 1 << 25),
-        (TpmCc::GetCapability, 0),
-        (TpmCc::GetRandom, 0),
-        (TpmCc::PcrRead, 0),
-        (TpmCc::PolicyPcr, 1 << 25),
-        (TpmCc::PolicyRestart, 1 << 25),
-        (TpmCc::PcrExtend, Self::PCR_WRITE),
-        (TpmCc::PolicyGetDigest, 1 << 25),
-        (TpmCc::PolicyPassword, 1 << 25),
-    ];
+    pub(super) const COMMANDS: &[(TpmCc, TpmaCc, &[TpmCc])] = {
+        use TpmCc as C;
+        use TpmaCc as A;
+        const PCR_WRITE: TpmaCc = A::NV.with_c_handles(1);
+        const ONE_HANDLE: TpmaCc = A::empty().with_c_handles(1);
+        const TWO_HANDLES: TpmaCc = A::empty().with_c_handles(2);
+        const OBJECT_DEPS: &[TpmCc] = &[C::FlushContext, C::ReadPublic];
+        const POLICY_DEPS: &[TpmCc] = &[C::StartAuthSession];
+        &[
+            (
+                C::EvictControl,
+                A::NV.with_c_handles(2),
+                &[C::CreatePrimary],
+            ),
+            (C::CreatePrimary, A::R_HANDLE.with_c_handles(1), OBJECT_DEPS),
+            (C::PcrEvent, PCR_WRITE, &[]),
+            (C::PcrReset, PCR_WRITE, &[]),
+            (C::SelfTest, A::NV, &[]),
+            (C::Startup, A::NV, &[]),
+            (C::Shutdown, A::NV, &[]),
+            (
+                C::ActivateCredential,
+                TWO_HANDLES,
+                &[C::Load, C::PolicySecret],
+            ),
+            (C::NvRead, TWO_HANDLES, &[C::NvReadPublic]),
+            (C::PolicySecret, TWO_HANDLES, POLICY_DEPS),
+            (C::Create, ONE_HANDLE, &[C::CreatePrimary]),
+            (C::Load, A::R_HANDLE.with_c_handles(1), &[C::Create]),
+            (C::Quote, ONE_HANDLE, &[C::Load]),
+            (C::Unseal, ONE_HANDLE, &[C::Load]),
+            (C::ContextLoad, A::R_HANDLE, &[C::ContextSave]),
+            (C::ContextSave, ONE_HANDLE, &[C::ContextLoad]),
+            (C::FlushContext, A::empty(), &[]),
+            (C::LoadExternal, A::R_HANDLE, OBJECT_DEPS),
+            (
+                C::PolicyAuthorize,
+                ONE_HANDLE,
+                &[C::StartAuthSession, C::VerifySignature],
+            ),
+            (C::PolicyAuthValue, ONE_HANDLE, POLICY_DEPS),
+            (C::PolicyCommandCode, ONE_HANDLE, POLICY_DEPS),
+            (C::PolicyOr, ONE_HANDLE, POLICY_DEPS),
+            (C::NvReadPublic, ONE_HANDLE, &[C::NvRead]),
+            (C::ReadPublic, ONE_HANDLE, &[]),
+            (
+                C::StartAuthSession,
+                A::R_HANDLE.with_c_handles(2),
+                &[C::FlushContext],
+            ),
+            (C::VerifySignature, ONE_HANDLE, &[C::LoadExternal]),
+            (C::GetCapability, A::empty(), &[]),
+            (C::GetRandom, A::empty(), &[]),
+            (C::PcrRead, A::empty(), &[]),
+            (C::PolicyPcr, ONE_HANDLE, POLICY_DEPS),
+            (C::PolicyRestart, ONE_HANDLE, POLICY_DEPS),
+            (C::PcrExtend, PCR_WRITE, &[]),
+            (C::PolicyGetDigest, ONE_HANDLE, POLICY_DEPS),
+            (C::PolicyPassword, ONE_HANDLE, POLICY_DEPS),
+        ]
+    };
 
     fn page<T: Copy, const N: usize>(
         request: &TpmGetCapabilityCommand,
@@ -148,8 +172,9 @@ impl Emulator {
     ) -> Result<TpmGetCapabilityResponse, TpmRc> {
         let (data, more) = match request.cap {
             TpmCap::Commands => {
-                let entries = self.profile.commands.iter().map(|(&cc, &flags)| {
-                    (cc.value(), TpmaCc::from_bits_truncate(cc.value() | flags))
+                let entries = self.profile.commands.iter().map(|(&cc, &attributes)| {
+                    let code = cc.value();
+                    (code, TpmaCc::from_bits_truncate(code) | attributes)
                 });
                 let (list, more) = Self::page(request, entries)?;
                 (TpmuCapabilities::Commands(list), more)
@@ -202,7 +227,7 @@ impl Emulator {
             TpmCap::EccCurves => {
                 let entries = self
                     .profile
-                    .curve
+                    .curve()
                     .into_iter()
                     .map(|curve| (u32::from(curve.value()), curve));
                 let (list, more) = Self::page(request, entries)?;
