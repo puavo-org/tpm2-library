@@ -1,8 +1,7 @@
 # tpm2sh
 
-[tpm2sh(1)] manages TPM 2.0 keys, signs messages, seals data and verifies
-attestations. On Linux, `serve` exposes a software TPM through a QEMU socket
-or a kernel TPM character device.
+[tpm2sh(1)] manages TPM 2.0 keys, seals data and verifies attestations.
+On Linux it can also serve a software TPM to QEMU or the kernel.
 
 ## Installation
 
@@ -15,8 +14,7 @@ require Rust 1.95 or later, `pkg-config` and the OpenSSL development files.
 make install PREFIX="$HOME/.local"
 ```
 
-`make install` writes `bin/tpm2sh` and `share/man/man1/tpm2sh.1` under
-`PREFIX`. `cargo install tpm2sh` installs only the executable.
+`make install` includes the man page. `cargo install tpm2sh` does not.
 
 ### Windows
 
@@ -29,47 +27,23 @@ $zip = 'tpm2sh-win32-x64.zip'
 $expected = (Get-Content "$zip.sha256").Split(' ')[0]
 if ((Get-FileHash $zip).Hash -ne $expected) { throw 'Checksum mismatch' }
 Expand-Archive $zip -DestinationPath .
-Set-Location tpm2sh
-.\tpm2sh.exe return-code 0x101
-.\tpm2sh.exe algorithm
-.\tpm2sh.exe random 32 -O seed.bin
+.\tpm2sh\tpm2sh.exe algorithm
 ```
 
-TPM Base Services (TBS) must be running, and Windows policy may restrict
-individual commands. Write binary output to a volume with persistent access
-control lists, such as NTFS.
+TPM commands require TPM Base Services and may be restricted by Windows
+policy. Save secrets on a volume with persistent ACLs, such as NTFS.
 
 ## Usage
 
 ```console
 $ tpm2sh return-code 0x101
 TPM_RC_FAILURE
-$ tpm2sh -d /dev/tpmrm0 algorithm
+$ tpm2sh algorithm
 ```
 
-Seal three bytes under the owner hierarchy, load them through a context
-cache and unseal them:
-
-```sh
-(
-    set -eu
-    dir=$(mktemp -d)
-    trap 'rm -rf -- "$dir"' EXIT
-    export TPM2SH_VTPM="$dir/cache"
-    auth=$(openssl rand -hex 32)
-    tpm2sh seal owner sha256 --data aabbcc --password "$auth" -O "$dir/key"
-    handle=$(tpm2sh load owner -I "$dir/key")
-    tpm2sh -A "$handle:hmac:$auth" unseal "$handle"
-)
-```
-
-[tpm2sh(1)] describes every command, the policy language, remote
-attestation, kernel trusted keys and the TPM emulator.
-[`examples/attestation`](examples/attestation) runs enrollment, credential
-activation and quote verification between a client and a verifier over
-TCP.
-[`examples/finineon`](examples/finineon) provisions a GOATIP LSB 9672
-emulator and verifies a guest quote offline using a test CA.
+See [tpm2sh(1)] for signing, sealing and trusted key examples.
+For attestation, try the [client and verifier](examples/attestation) over TCP
+or [verify a guest quote offline](examples/finineon) with a test CA.
 
 ## License
 
