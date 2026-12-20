@@ -377,16 +377,16 @@ impl Authority {
                 TpmPolicyExpression::parse(&branch.expression, context)?.compile(alg, context)?;
             count += compiled.commands().len() + 1;
             check_limits(alg, count)?;
-            policies.push(compiled);
-        }
-        paths.reserve(policies.len());
-        for compiled in policies {
             let mut steps = Vec::with_capacity(compiled.commands().len() + 1);
             for (cmd, auths) in compiled.commands() {
                 steps.push(policy_step(cmd, auths, &Tpm2bName::default())?);
             }
+            policies.push((compiled.digest(), steps));
+        }
+        paths.reserve(policies.len());
+        for (digest, mut steps) in policies {
             let mut approval = self.prefix.clone();
-            approval.policy_signature = self.sign(compiled.digest())?;
+            approval.policy_signature = self.sign(digest)?;
             steps.push(Self::command(&approval)?);
             paths.push(TpmKeyAuthPolicy::new(None, steps));
         }
