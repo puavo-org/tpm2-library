@@ -19,8 +19,9 @@ guest on Linux.
 | [tpm2-tpmkey]          | PEM and DER encodings of ASN.1 TPMKey files         |
 | [tpm2-vtpm]            | Virtual handles for saved object contexts           |
 
-`tpm2-protocol` requires only `core`. The `tpm2-service` core requires
-`alloc`, its host adapters require `std`, and `tpm2-crypto` requires OpenSSL.
+`tpm2-protocol` and the synchronous `tpm2-service` API need only `core`.
+The `dispatcher` feature requires `alloc` and the host adapters require `std`.
+`tpm2-crypto` requires OpenSSL.
 
 ## Build and test
 

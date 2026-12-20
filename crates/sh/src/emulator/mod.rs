@@ -27,7 +27,7 @@ use tpm2_protocol::{
         tpm_marshal_response,
     },
 };
-use tpm2_service::{TpmBackend, TpmLocality, TpmOutcome};
+use tpm2_service::{TpmEngine, TpmLocality, TpmOutcome};
 use zeroize::Zeroize;
 
 #[derive(Default)]
@@ -46,7 +46,7 @@ pub(crate) struct Emulator {
     sessions: SessionStore,
 }
 
-impl TpmBackend for Emulator {
+impl TpmEngine for Emulator {
     type Error = std::convert::Infallible;
 
     fn execute(

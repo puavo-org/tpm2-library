@@ -15,7 +15,7 @@ use std::{
     path::Path,
 };
 use tpm2_protocol::{data::TpmRc, frame::TpmCommand};
-use tpm2_service::{TpmBackend, TpmLocality, TpmOutcome, TpmReset};
+use tpm2_service::{TpmEngine, TpmLocality, TpmOutcome, TpmReset};
 use zeroize::Zeroizing;
 
 pub(crate) struct PersistentEmulator {
@@ -108,7 +108,7 @@ impl TpmReset for PersistentEmulator {
     }
 }
 
-impl TpmBackend for PersistentEmulator {
+impl TpmEngine for PersistentEmulator {
     type Error = anyhow::Error;
 
     fn execute(

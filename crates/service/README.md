@@ -1,8 +1,8 @@
 # tpm2-service
 
-`tpm2-service` validates TPM 2.0 command frames and tracks locality, reset
-state and one pending operation for a host that supplies the transport,
-the command backend and the scheduler.
+`tpm2-service` validates TPM 2.0 commands and replies in caller-provided
+buffers. The `dispatcher` feature adds buffered polling for hosts that
+schedule execution and reply delivery separately.
 
 [API documentation](https://docs.rs/tpm2-service)
 

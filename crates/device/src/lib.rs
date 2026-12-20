@@ -56,7 +56,7 @@
 //! [`TpmStreamTransport`] frames a blocking byte stream in either direction. On
 //! the server side, [`TpmResponder::recv_command`] borrows a command from the
 //! responder's buffer and [`TpmResponder::send_response`] returns the reply.
-//! The `tpm2-service` crate validates commands and drives the backend.
+//! The `tpm2-service` crate validates commands and drives the TPM engine.
 
 #![deny(clippy::all)]
 #![deny(clippy::pedantic)]

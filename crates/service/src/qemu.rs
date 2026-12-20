@@ -12,15 +12,15 @@
 //! use tpm2_service::qemu::{Qemu, QemuError};
 //! use tpm2_service::TpmReset;
 //!
-//! fn serve_guest<B: TpmReset>(
+//! fn serve_guest<E: TpmReset>(
 //!     path: &Path,
-//!     backend: &mut B,
+//!     engine: &mut E,
 //!     stop: &AtomicBool,
 //! ) -> Result<(), QemuError>
 //! where
-//!     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+//!     E::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 //! {
-//!     Qemu::serve(path, backend, stop)
+//!     Qemu::serve(path, engine, stop)
 //! }
 //! ```
 //!
@@ -32,14 +32,15 @@
 //!
 //! Set `stop` to stop waiting for a guest or the next request. A command in
 //! progress runs to completion. A control disconnect or shutdown ends the
-//! connection. [`QemuError::Backend`] reports an execution failure and
+//! connection. [`QemuError::Engine`] reports an execution failure and
 //! [`QemuError::Service`] a service error, including malformed output.
 
 extern crate std;
 
-use crate::{Action, DispatchError, TpmLocality, TpmReset, TpmService, TpmServiceError};
+use crate::{TpmLocality, TpmOutcome, TpmReset, TpmService, TpmServiceError};
+use core::error::Error;
 use rustix::{
-    event::{PollFd, PollFlags, Timespec, poll},
+    event::{PollFd, PollFlags},
     fs::{Mode, fchmod},
     net::{
         AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags,
@@ -60,12 +61,16 @@ use std::{
         },
     },
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::AtomicBool,
     time::Duration,
     vec::Vec,
 };
 use tpm2_device::{TpmDeviceError, read_frame, write_frame};
-use tpm2_protocol::{constant::TPM_MAX_COMMAND_SIZE, data::TpmRcBase};
+use tpm2_protocol::{
+    TpmError,
+    constant::TPM_MAX_COMMAND_SIZE,
+    data::{TpmRc, TpmRcBase},
+};
 use zeroize::{Zeroize, Zeroizing};
 
 /// A failure serving a QEMU connection. TPM errors are sent on the wire instead.
@@ -86,15 +91,24 @@ pub enum QemuError {
     Frame(#[from] TpmDeviceError),
     /// The service could not complete a request.
     #[error(transparent)]
-    Service(#[from] TpmServiceError),
+    Service(#[from] TpmError),
     /// The software TPM could not complete a command.
-    #[error("TPM backend failed: {0}")]
-    Backend(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("TPM engine failed: {0}")]
+    Engine(#[source] Box<dyn Error + Send + Sync>),
 }
 
 impl From<rustix::io::Errno> for QemuError {
     fn from(error: rustix::io::Errno) -> Self {
         Self::Io(error.into())
+    }
+}
+
+impl<E: Into<Box<dyn Error + Send + Sync>>> From<TpmServiceError<E>> for QemuError {
+    fn from(error: TpmServiceError<E>) -> Self {
+        match error {
+            TpmServiceError::Engine(err) => Self::Engine(err.into()),
+            TpmServiceError::Protocol(err) => Self::Service(err),
+        }
     }
 }
 
@@ -112,15 +126,15 @@ impl Qemu {
     /// Use a private directory. The listener is removed after accepting the
     /// guest or when `shutdown` is set while waiting for a connection.
     /// The peer passes the command socket over the control connection. The
-    /// adapter drives a fresh [`TpmService`] for the caller's backend.
+    /// adapter drives a fresh [`TpmService`] for the caller's engine.
     ///
     /// # Errors
     ///
     /// Returns [`QemuError::Io`] on listener or cleanup failure, or an error
     /// from [`Self::run`]. An existing socket is never overwritten.
-    pub fn serve<B: TpmReset>(path: &Path, backend: &mut B, shutdown: &AtomicBool) -> Result<()>
+    pub fn serve<E: TpmReset>(path: &Path, engine: &mut E, shutdown: &AtomicBool) -> Result<()>
     where
-        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+        E::Error: Into<Box<dyn Error + Send + Sync>>,
     {
         let listener = socket_with(
             AddressFamily::UNIX,
@@ -142,7 +156,7 @@ impl Qemu {
         fs::remove_file(path)?;
         drop(listener);
         if let Some(control) = connection? {
-            Self::from_stream(control)?.run(backend, shutdown)?;
+            Self::from_stream(control)?.run(engine, shutdown)?;
         }
         Ok(())
     }
@@ -155,25 +169,10 @@ impl Qemu {
         listen(listener, 1)?;
         log::info!("listening on {}", path.display());
         let mut fds = [PollFd::new(listener, PollFlags::IN)];
-        if Self::wait(&mut fds, shutdown)? {
+        if crate::linux::wait(&mut fds, shutdown)? {
             return Ok(Some(listener.accept()?.0));
         }
         Ok(None)
-    }
-
-    fn wait(fds: &mut [PollFd<'_>], shutdown: &AtomicBool) -> Result<bool> {
-        let timeout = Timespec {
-            tv_sec: 0,
-            tv_nsec: 250_000_000,
-        };
-        while !shutdown.load(Ordering::Relaxed) {
-            match poll(fds, Some(&timeout)) {
-                Ok(0) | Err(rustix::io::Errno::INTR) => (),
-                Ok(_) => return Ok(true),
-                Err(err) => return Err(err.into()),
-            }
-        }
-        Ok(false)
     }
 }
 
@@ -279,13 +278,14 @@ impl Qemu {
     /// Returns [`QemuError::InvalidControl`] or [`QemuError::UnknownCommand`]
     /// for protocol violations, [`QemuError::Io`] or [`QemuError::Frame`] for
     /// transport failures, [`QemuError::Service`] for malformed output,
-    /// or [`QemuError::Backend`] if execution fails.
-    pub fn run<B: TpmReset>(mut self, backend: &mut B, shutdown: &AtomicBool) -> Result<()>
+    /// or [`QemuError::Engine`] if execution fails.
+    pub fn run<E: TpmReset>(mut self, engine: &mut E, shutdown: &AtomicBool) -> Result<()>
     where
-        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+        E::Error: Into<Box<dyn Error + Send + Sync>>,
     {
         let mut service = TpmService::new();
-        service.stop()?;
+        service.stop();
+        let mut response = Zeroizing::new(std::vec![0; TPM_MAX_COMMAND_SIZE]);
         let mut frame = Zeroizing::new(Vec::with_capacity(TPM_MAX_COMMAND_SIZE));
         loop {
             let control = PollFd::new(&self.control, PollFlags::IN);
@@ -293,7 +293,7 @@ impl Qemu {
                 Some(data) => &mut [control, PollFd::new(data, PollFlags::IN)],
                 None => &mut [control],
             };
-            if !Self::wait(fds, shutdown)? {
+            if !crate::linux::wait(fds, shutdown)? {
                 return Ok(());
             }
             if !fds[0].revents().is_empty() {
@@ -302,42 +302,29 @@ impl Qemu {
                 };
                 log::debug!("control: {command:?}");
                 let done = matches!(command, Control::Shutdown);
-                self.handle(command, &mut service, backend)?;
+                self.handle(command, &mut service, engine)?;
                 if done {
                     return Ok(());
                 }
             } else if let Some(data) = &mut self.data {
-                let disconnect = match read_frame(data, &mut frame) {
+                match read_frame(data, &mut frame) {
                     Ok(()) => {
-                        service
-                            .dispatch(backend, &frame)
-                            .map_err(|error| match error {
-                                DispatchError::Backend(err) => QemuError::Backend(err.into()),
-                                DispatchError::Service(err) => QemuError::Service(err),
-                            })?;
-                        false
+                        let reply = service.dispatch(engine, &frame, &mut response)?;
+                        frame.zeroize();
+                        write_frame(data, reply)?;
+                        response.as_mut_slice().zeroize();
                     }
                     Err(TpmDeviceError::InvalidFrameSize(_)) => {
-                        service.reject_frame()?;
-                        true
+                        let reply = TpmOutcome::status_frame(TpmRc::Fmt0(TpmRcBase::CommandSize));
+                        write_frame(data, &reply)?;
+                        self.data = None;
                     }
                     Err(TpmDeviceError::Io(err))
                         if err.kind() == std::io::ErrorKind::UnexpectedEof =>
                     {
                         self.data = None;
-                        continue;
                     }
                     Err(err) => return Err(err.into()),
-                };
-                frame.zeroize();
-                let Action::WriteReply { id, bytes: reply } = service.poll() else {
-                    return Err(TpmServiceError::UnexpectedAction.into());
-                };
-                write_frame(data, reply)?;
-                let len = reply.len();
-                service.reply_written(id, len)?;
-                if disconnect {
-                    self.data = None;
                 }
             }
         }
@@ -347,7 +334,7 @@ impl Qemu {
         &mut self,
         command: Control,
         service: &mut TpmService,
-        backend: &mut impl TpmReset,
+        engine: &mut impl TpmReset,
     ) -> Result<()> {
         let mut reply = [0; 16];
         let mut size = 4;
@@ -380,13 +367,8 @@ impl Qemu {
             Control::Init(flags) => {
                 if flags & !1 != 0 {
                     rc = TpmRcBase::Value;
-                } else {
-                    let id = service.request_reset()?;
-                    let result = backend.reset();
-                    service.reset_complete(id, result)?;
-                    if let Err(error) = result {
-                        rc = error.base();
-                    }
+                } else if let Err(error) = service.reset(engine) {
+                    rc = error.base();
                 }
             }
             Control::GetEstablished => size = 8,
@@ -396,10 +378,10 @@ impl Qemu {
                 }
             }
             Control::SetLocality(locality) => match TpmLocality::try_from(locality) {
-                Ok(locality) => service.set_locality(locality)?,
+                Ok(locality) => service.set_locality(locality),
                 Err(error) => rc = error.base(),
             },
-            Control::Stop | Control::Shutdown => service.stop()?,
+            Control::Stop | Control::Shutdown => service.stop(),
         }
         reply[..4].copy_from_slice(&rc.value().to_be_bytes());
         self.control.write_all(&reply[..size])?;
