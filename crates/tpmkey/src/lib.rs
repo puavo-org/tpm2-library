@@ -86,25 +86,8 @@ pub use policy::*;
 
 use crate::asn1::{TpmAuthPolicyAsn1, TpmKeyAsn1, TpmKeyCommandAsn1};
 use pem::{EncodeConfig, LineEnding, Pem};
-use rasn::types::{OctetString, Utf8String};
-
-/// `id-loadablekey` OID `2.23.133.10.1.3`: a key to be loaded with `TPM2_Load`.
-pub const OID_LOADABLE_KEY: rasn::prelude::ObjectIdentifier =
-    rasn::prelude::ObjectIdentifier::new_unchecked(std::borrow::Cow::Borrowed(&[
-        2, 23, 133, 10, 1, 3,
-    ]));
-/// `id-importablekey` OID `2.23.133.10.1.4`: a key to be loaded with `TPM2_Import`.
-pub const OID_IMPORTABLE_KEY: rasn::prelude::ObjectIdentifier =
-    rasn::prelude::ObjectIdentifier::new_unchecked(std::borrow::Cow::Borrowed(&[
-        2, 23, 133, 10, 1, 4,
-    ]));
-/// `id-sealedkey` OID `2.23.133.10.1.5`: data to be extracted with `TPM2_Unseal`.
-pub const OID_SEALED_DATA: rasn::prelude::ObjectIdentifier =
-    rasn::prelude::ObjectIdentifier::new_unchecked(std::borrow::Cow::Borrowed(&[
-        2, 23, 133, 10, 1, 5,
-    ]));
-
-use std::fmt;
+use rasn::types::{ObjectIdentifier, OctetString, Utf8String};
+use std::{borrow::Cow, fmt};
 use tpm2_protocol::{
     TpmMarshal, TpmSized, TpmWriter,
     basic::{Tpm2b, TpmHandle},
@@ -112,6 +95,16 @@ use tpm2_protocol::{
     data::{Tpm2bEncryptedSecret, Tpm2bPrivate, Tpm2bPublic, Tpm2bPublicWire, TpmAlgId, TpmHt},
 };
 use zeroize::{Zeroize, Zeroizing};
+
+/// `id-loadablekey` OID `2.23.133.10.1.3`: a key to be loaded with `TPM2_Load`.
+pub const OID_LOADABLE_KEY: ObjectIdentifier =
+    ObjectIdentifier::new_unchecked(Cow::Borrowed(&[2, 23, 133, 10, 1, 3]));
+/// `id-importablekey` OID `2.23.133.10.1.4`: a key to be loaded with `TPM2_Import`.
+pub const OID_IMPORTABLE_KEY: ObjectIdentifier =
+    ObjectIdentifier::new_unchecked(Cow::Borrowed(&[2, 23, 133, 10, 1, 4]));
+/// `id-sealedkey` OID `2.23.133.10.1.5`: data to be extracted with `TPM2_Unseal`.
+pub const OID_SEALED_DATA: ObjectIdentifier =
+    ObjectIdentifier::new_unchecked(Cow::Borrowed(&[2, 23, 133, 10, 1, 5]));
 
 /// The type of the TPM key as defined by the OID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,11 +119,40 @@ pub enum TpmKeyType {
 }
 
 impl TpmKeyType {
+    fn oid(self) -> ObjectIdentifier {
+        match self {
+            Self::Loadable => OID_LOADABLE_KEY,
+            Self::Importable => OID_IMPORTABLE_KEY,
+            Self::SealedData => OID_SEALED_DATA,
+        }
+    }
+
+    fn from_oid(oid: ObjectIdentifier) -> Result<Self, TpmKeyError> {
+        [Self::Loadable, Self::Importable, Self::SealedData]
+            .into_iter()
+            .find(|kind| kind.oid() == oid)
+            .ok_or(TpmKeyError::InvalidOid(oid))
+    }
+
     fn validate_algorithm(self, alg: TpmAlgId) -> Result<(), TpmKeyError> {
         match alg {
             TpmAlgId::KeyedHash => Ok(()),
             TpmAlgId::Rsa | TpmAlgId::Ecc if self != Self::SealedData => Ok(()),
             _ => Err(TpmKeyError::InvalidKeyAlgorithm(self, alg)),
+        }
+    }
+
+    /// TPMKEY §3.1.4 permits an optional import seed for sealed data.
+    /// A present seed must encode a nonempty `TPM2B_ENCRYPTED_SECRET`.
+    fn validate_secret(self, secret: Option<&[u8]>) -> Result<(), TpmKeyError> {
+        match (self, secret) {
+            (Self::Loadable, Some(_)) => Err(TpmKeyError::UnexpectedSecret),
+            (Self::Importable, None) => Err(TpmKeyError::MissingSecret),
+            (_, None) => Ok(()),
+            (_, Some(bytes)) => match Tpm2b::<MAX_RSA_KEY_BYTES>::cast(bytes) {
+                Ok(seed) if !seed.is_empty() => Ok(()),
+                _ => Err(TpmKeyError::InvalidSecret),
+            },
         }
     }
 }
@@ -191,26 +213,6 @@ fn tpm_private(buf: &[u8]) -> tpm2_protocol::TpmResult<()> {
     Tpm2b::<MAX_PRIVATE_SIZE>::validate(buf)
 }
 
-/// Validates the `secret` field against the key type.
-///
-/// Section 3.1.4 of the TPMKEY draft requires `secret` for `id-importablekey`,
-/// forbids it for `id-loadablekey`, and permits it for `id-sealedkey`, where its
-/// presence marks the object as importable.
-///
-/// `secret` stores a fully marshaled `TPM2B_ENCRYPTED_SECRET`: a two-byte
-/// big-endian size prefix followed by a nonempty payload.
-fn tpm_validate_secret(kind: TpmKeyType, secret: Option<&[u8]>) -> Result<(), TpmKeyError> {
-    match (kind, secret) {
-        (TpmKeyType::Loadable, Some(_)) => Err(TpmKeyError::UnexpectedSecret),
-        (TpmKeyType::Importable, None) => Err(TpmKeyError::MissingSecret),
-        (_, None) => Ok(()),
-        (_, Some(bytes)) => match Tpm2b::<MAX_RSA_KEY_BYTES>::cast(bytes) {
-            Ok(seed) if !seed.is_empty() => Ok(()),
-            _ => Err(TpmKeyError::InvalidSecret),
-        },
-    }
-}
-
 impl TpmKeyFile {
     /// Constructs a key from its TPM areas and optional encrypted import seed.
     ///
@@ -244,7 +246,7 @@ impl TpmKeyFile {
 
     fn validate_fields(&self) -> Result<(), TpmKeyError> {
         self.kind.validate_algorithm(self.public_alg)?;
-        tpm_validate_secret(self.kind, self.secret.as_ref().map(EncodedField::bytes))
+        self.kind.validate_secret(self.secret())
     }
 
     /// Records whether the object has an empty authorization value.
@@ -494,27 +496,14 @@ impl TpmKeyFile {
             .as_ref()
             .map(|list| list.iter().map(TpmAuthPolicyAsn1::from).collect::<Vec<_>>());
 
-        let oid = match self.kind {
-            TpmKeyType::Loadable => OID_LOADABLE_KEY,
-            TpmKeyType::Importable => OID_IMPORTABLE_KEY,
-            TpmKeyType::SealedData => OID_SEALED_DATA,
-        };
-
-        let empty_auth = self.empty_auth.then_some(true);
-        let rsa_parent = self.rsa_parent.then_some(true);
-        let secret = self
-            .secret
-            .as_ref()
-            .map(|field| OctetString::from_slice(field.bytes()));
-
         TpmKeyAsn1 {
-            key_type: oid,
-            empty_auth,
+            key_type: self.kind.oid(),
+            empty_auth: self.empty_auth.then_some(true),
             policy,
-            secret,
+            secret: self.secret().map(OctetString::from_slice),
             auth_policy: auth_policy_asn1,
             description: self.description.as_deref().map(Utf8String::from),
-            rsa_parent,
+            rsa_parent: self.rsa_parent.then_some(true),
             parent: self.parent.into(),
             pubkey: OctetString::from_slice(self.public()),
             privkey: OctetString::from_slice(self.private()),
@@ -525,15 +514,7 @@ impl TpmKeyFile {
         let public_alg = tpm_public_alg(&asn1.pubkey).map_err(TpmKeyError::Unmarshal)?;
         tpm_private(&asn1.privkey).map_err(TpmKeyError::Unmarshal)?;
 
-        let kind = if asn1.key_type == OID_LOADABLE_KEY {
-            TpmKeyType::Loadable
-        } else if asn1.key_type == OID_IMPORTABLE_KEY {
-            TpmKeyType::Importable
-        } else if asn1.key_type == OID_SEALED_DATA {
-            TpmKeyType::SealedData
-        } else {
-            return Err(TpmKeyError::InvalidOid(asn1.key_type));
-        };
+        let kind = TpmKeyType::from_oid(asn1.key_type)?;
         kind.validate_algorithm(public_alg)?;
 
         if asn1.rsa_parent == Some(true)
@@ -542,7 +523,7 @@ impl TpmKeyFile {
             return Err(TpmKeyError::InvalidParent(asn1.parent));
         }
 
-        tpm_validate_secret(kind, asn1.secret.as_deref())?;
+        kind.validate_secret(asn1.secret.as_deref())?;
         let secret = asn1.secret.as_deref().map(EncodedField::copy);
 
         let policy = asn1
