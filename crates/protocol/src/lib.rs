@@ -60,7 +60,6 @@
 #![deny(clippy::undocumented_unsafe_blocks)]
 #![deny(clippy::pedantic)]
 #![deny(missing_docs)]
-#![recursion_limit = "256"]
 
 /// Wire integers, sized buffers and counted lists.
 pub mod basic;
@@ -74,6 +73,7 @@ mod error;
 pub mod r#macro;
 /// Command and response frames and their typed bodies.
 pub mod frame;
+mod registry;
 
 pub use self::error::{TpmError, TpmResult, tpm_offset, tpm_value};
 

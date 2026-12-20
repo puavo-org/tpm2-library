@@ -310,30 +310,56 @@ macro_rules! tpm_bool {
     };
 }
 
-#[doc(hidden)]
-#[macro_export]
 macro_rules! tpm_dispatch {
-    (@const_check_sorted) => {};
-    (@const_check_sorted $prev_cmd:ident, $( $rest_cmd:ident, )*) => {
-        $crate::tpm_dispatch!(@const_check_sorted_impl $prev_cmd, $( $rest_cmd, )*);
-    };
-    (@const_check_sorted_impl $prev_cmd:ident,) => {};
-    (@const_check_sorted_impl $prev_cmd:ident, $current_cmd:ident, $( $rest_cmd:ident, )* ) => {
-        const _: () = assert!(
-            <$crate::frame::data::$prev_cmd as $crate::frame::TpmHeader>::CC as u32 <= <$crate::frame::data::$current_cmd as $crate::frame::TpmHeader>::CC as u32,
-            "TPM_DISPATCH_TABLE must be sorted by TpmCc."
-        );
-        $crate::tpm_dispatch!(@const_check_sorted_impl $current_cmd, $( $rest_cmd, )*);
-    };
+    ($(($variant:ident, $code:literal, $name:literal, $cmd:ident, $resp:ident)),+ $(,)?) => {
+        use $crate::frame::{TpmHeader, $($cmd, $resp,)+};
 
-    ( $( ($cmd:ident, $resp:ident, $variant:ident) ),* $(,)? ) => {
+        tpm_enum! {
+            /// Command codes (`TPM_CC`).
+            #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Copy, Clone, Hash)]
+            pub enum TpmCc(TpmUint32) {
+                $(($variant, $code, $name),)+
+            }
+        }
+
+        const _: () = {
+            let codes = TpmCc::ALL;
+            let mut i = 1;
+            while i < codes.len() {
+                assert!(codes[i - 1].value() < codes[i].value(), "TPM_CC values must increase");
+                i += 1;
+            }
+            $(
+                assert!(matches!($cmd::CC, TpmCc::$variant), stringify!($cmd));
+                assert!(matches!($resp::CC, TpmCc::$variant), stringify!($resp));
+                let _: fn(&[u8]) -> $crate::TpmResult<&$crate::frame::TpmCommand> =
+                    $cmd::cast_frame;
+                let _: fn(&[u8]) -> $crate::TpmResult<&$crate::frame::TpmResponse> =
+                    $resp::cast_frame;
+            )+
+        };
+
+        impl TpmCc {
+            pub(crate) const fn command_handles(self) -> usize {
+                match self {
+                    $(Self::$variant => $cmd::HANDLES,)+
+                }
+            }
+
+            pub(crate) const fn response_handles(self) -> usize {
+                match self {
+                    $(Self::$variant => $resp::HANDLES,)+
+                }
+            }
+        }
+
         /// An owned TPM command body value.
         #[allow(clippy::large_enum_variant)]
         #[derive(Debug, PartialEq, Eq, Clone)]
         pub enum TpmCommandValue {
             $(
                 #[doc = concat!("A [`", stringify!($cmd), "`].")]
-                $variant($crate::frame::data::$cmd),
+                $variant($cmd),
             )*
         }
 
@@ -368,9 +394,9 @@ macro_rules! tpm_dispatch {
         }
 
         impl $crate::frame::TpmFrame for TpmCommandValue {
-            fn cc(&self) -> $crate::data::TpmCc {
+            fn cc(&self) -> TpmCc {
                 match self {
-                    $( Self::$variant(c) => $crate::frame::TpmFrame::cc(c), )*
+                    $(Self::$variant(_) => TpmCc::$variant,)*
                 }
             }
             fn handles(&self) -> usize {
@@ -411,8 +437,7 @@ macro_rules! tpm_dispatch {
             ///
             /// # Errors
             ///
-            /// Returns `Err(TpmError)` when the command frame is malformed or its
-            /// command code has no dispatch entry.
+            /// Returns `Err(TpmError)` for a malformed frame or unknown command code.
             pub fn cast_frame(buf: &'a [u8]) -> $crate::TpmResult<Self> {
                 let command = <$crate::frame::TpmCommand>::cast(buf)?;
 
@@ -423,17 +448,13 @@ macro_rules! tpm_dispatch {
             ///
             /// # Errors
             ///
-            /// Returns `Err(TpmError)` when the command frame is malformed or its
-            /// command code has no dispatch entry.
+            /// Returns `Err(TpmError)` for a malformed frame or unknown command code.
             pub fn cast(command: &'a $crate::frame::TpmCommand) -> $crate::TpmResult<Self> {
                 command.validate()?;
 
-                let cc = command.cc()?;
-                match cc {
-                    $( <$crate::frame::data::$cmd as $crate::frame::TpmHeader>::CC => Ok(Self::$variant(command)), )*
-                    #[allow(unreachable_patterns)]
-                    _ => Err($crate::TpmError::InvalidCc { offset: 6, value: u64::from(cc.value()) }),
-                }
+                Ok(match command.cc()? {
+                    $(TpmCc::$variant => Self::$variant(command),)*
+                })
             }
 
             /// Returns the selected command frame.
@@ -446,9 +467,9 @@ macro_rules! tpm_dispatch {
 
             /// Returns the selected command code.
             #[must_use]
-            pub fn cc(&self) -> $crate::data::TpmCc {
+            pub fn cc(&self) -> TpmCc {
                 match self {
-                    $( Self::$variant(_) => <$crate::frame::data::$cmd as $crate::frame::TpmHeader>::CC, )*
+                    $(Self::$variant(_) => TpmCc::$variant,)*
                 }
             }
         }
@@ -459,7 +480,7 @@ macro_rules! tpm_dispatch {
         pub enum TpmResponseValue {
             $(
                 #[doc = concat!("A [`", stringify!($resp), "`].")]
-                $variant($crate::frame::data::$resp),
+                $variant($resp),
             )*
         }
 
@@ -494,9 +515,9 @@ macro_rules! tpm_dispatch {
         }
 
         impl $crate::frame::TpmFrame for TpmResponseValue {
-            fn cc(&self) -> $crate::data::TpmCc {
+            fn cc(&self) -> TpmCc {
                 match self {
-                    $( Self::$variant(r) => $crate::frame::TpmFrame::cc(r), )*
+                    $(Self::$variant(_) => TpmCc::$variant,)*
                 }
             }
             fn handles(&self) -> usize {
@@ -525,7 +546,7 @@ macro_rules! tpm_dispatch {
         }
 
         $(
-            impl TryFrom<TpmResponseValue> for $crate::frame::data::$resp {
+            impl TryFrom<TpmResponseValue> for $resp {
                 type Error = TpmResponseValue;
 
                 #[allow(clippy::result_large_err)]
@@ -560,10 +581,9 @@ macro_rules! tpm_dispatch {
             ///
             /// # Errors
             ///
-            /// Returns `Err(TpmError)` when the response frame is malformed or `cc`
-            /// has no dispatch entry.
+            /// Returns `Err(TpmError)` when the response frame is malformed for `cc`.
             pub fn cast_frame(
-                cc: $crate::data::TpmCc,
+                cc: TpmCc,
                 buf: &'a [u8],
             ) -> $crate::TpmResult<TpmResponseOutcome<'a>> {
                 let response = <$crate::frame::TpmResponse>::cast(buf)?;
@@ -575,10 +595,9 @@ macro_rules! tpm_dispatch {
             ///
             /// # Errors
             ///
-            /// Returns `Err(TpmError)` when the response frame is malformed or `cc`
-            /// has no dispatch entry.
+            /// Returns `Err(TpmError)` when the response frame is malformed for `cc`.
             pub fn cast(
-                cc: $crate::data::TpmCc,
+                cc: TpmCc,
                 response: &'a $crate::frame::TpmResponse,
             ) -> $crate::TpmResult<TpmResponseOutcome<'a>> {
                 let rc = response.rc()?;
@@ -588,11 +607,9 @@ macro_rules! tpm_dispatch {
 
                 response.validate(cc)?;
 
-                match cc {
-                    $( <$crate::frame::data::$cmd as $crate::frame::TpmHeader>::CC => Ok(TpmResponseOutcome::Dispatched(Self::$variant(response))), )*
-                    #[allow(unreachable_patterns)]
-                    _ => Err($crate::TpmError::InvalidCc { offset: 0, value: u64::from(cc.value()) }),
-                }
+                Ok(TpmResponseOutcome::Dispatched(match cc {
+                    $(TpmCc::$variant => Self::$variant(response),)*
+                }))
             }
 
             /// Returns the selected response frame.
@@ -605,23 +622,11 @@ macro_rules! tpm_dispatch {
 
             /// Returns the command code used for response dispatch.
             #[must_use]
-            pub fn cc(&self) -> $crate::data::TpmCc {
+            pub fn cc(&self) -> TpmCc {
                 match self {
-                    $( Self::$variant(_) => <$crate::frame::data::$cmd as $crate::frame::TpmHeader>::CC, )*
+                    $(Self::$variant(_) => TpmCc::$variant,)*
                 }
             }
         }
-
-        pub(crate) static TPM_DISPATCH_TABLE: &[$crate::frame::TpmDispatch] = &[
-            $(
-                $crate::frame::TpmDispatch {
-                    cc: <$crate::frame::data::$cmd as $crate::frame::TpmHeader>::CC,
-                    handles: <$crate::frame::data::$cmd as $crate::frame::TpmHeader>::HANDLES,
-                    response_handles: <$crate::frame::data::$resp as $crate::frame::TpmHeader>::HANDLES,
-                },
-            )*
-        ];
-
-        $crate::tpm_dispatch!(@const_check_sorted $( $cmd, )*);
     };
 }

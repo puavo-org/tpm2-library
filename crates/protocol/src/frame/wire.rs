@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Opinsys Oy
 // Copyright (c) 2024-2026 Jarkko Sakkinen
 
-use super::{TPM_DISPATCH_TABLE, TPM_HEADER_SIZE};
+use super::TPM_HEADER_SIZE;
 use crate::{
     TpmCast, TpmCastMut, TpmError, TpmResult, TpmUnmarshal,
     basic::TpmUint32,
@@ -117,8 +117,7 @@ impl TpmCommand {
     ///
     /// # Errors
     ///
-    /// Returns [`InvalidCc`](crate::TpmError::InvalidCc) when the
-    /// command code has no dispatch entry.
+    /// Returns [`InvalidCc`](crate::TpmError::InvalidCc) for an unknown wire value.
     pub fn cc(&self) -> TpmResult<TpmCc> {
         command_code(&self.0)
     }
@@ -129,16 +128,8 @@ impl TpmCommand {
     }
 
     /// Sets the command code without changing the frame shape.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InvalidCc`](crate::TpmError::InvalidCc) when the
-    /// command code has no dispatch entry.
-    pub fn set_cc(&mut self, cc: TpmCc) -> TpmResult<()> {
-        let _ = dispatch_for(cc)?;
-
+    pub fn set_cc(&mut self, cc: TpmCc) {
         write_u32(&mut self.0, CODE_OFFSET, cc.value());
-        Ok(())
     }
 
     /// Returns the command handle area bytes.
@@ -252,8 +243,7 @@ impl TpmCommand {
     }
 
     fn handle_area_range(&self) -> TpmResult<Range<usize>> {
-        let dispatch = dispatch_for(self.cc()?)?;
-        let handle_area_size = handle_area_size(dispatch.handles, HEADER_SIZE)?;
+        let handle_area_size = handle_area_size(self.cc()?.command_handles(), HEADER_SIZE)?;
         let handle_area_end =
             HEADER_SIZE
                 .checked_add(handle_area_size)
@@ -333,9 +323,8 @@ impl TpmCommand {
             });
         }
 
-        let dispatch = dispatch_for(command_code(buf)?)?;
+        let handle_area_size = handle_area_size(command_code(buf)?.command_handles(), HEADER_SIZE)?;
         let body = &buf[HEADER_SIZE..];
-        let handle_area_size = handle_area_size(dispatch.handles, HEADER_SIZE)?;
 
         if body.len() < handle_area_size {
             return Err(TpmError::UnexpectedEnd {
@@ -547,8 +536,7 @@ impl TpmResponse {
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when the response frame is malformed or
-    /// `cc` has no dispatch entry.
+    /// Returns `Err(TpmError)` when the response frame is malformed for `cc`.
     pub fn validate(&self, cc: TpmCc) -> TpmResult<()> {
         validate_auth_responses(&self.0, self.auth_area(cc)?)
     }
@@ -556,7 +544,7 @@ impl TpmResponse {
     /// Returns the response authorization bytes, or an empty slice without sessions.
     ///
     /// # Errors
-    /// Returns an error if the frame boundaries or command code are invalid.
+    /// Returns an error if the frame boundaries are invalid for `cc`.
     pub fn auth_area(&self, cc: TpmCc) -> TpmResult<&[u8]> {
         self.parameters_and_auth(cc).map(|(_, auth)| auth)
     }
@@ -564,10 +552,9 @@ impl TpmResponse {
     /// Borrows the parameter and authorization areas, excluding response handles.
     ///
     /// # Errors
-    /// Returns an error if the frame boundaries or command code are invalid.
+    /// Returns an error if the frame boundaries are invalid for `cc`.
     pub fn parameters_and_auth(&self, cc: TpmCc) -> TpmResult<(&[u8], &[u8])> {
         Self::validate_envelope(&self.0)?;
-        let dispatch = dispatch_for(cc)?;
         let tag = self.tag()?;
 
         if !matches!(self.rc()?, TpmRc::Fmt0(TpmRcBase::Success)) {
@@ -588,7 +575,7 @@ impl TpmResponse {
             return Ok((&[], &[]));
         }
 
-        let handle_area_size = handle_area_size(dispatch.response_handles, HEADER_SIZE)?;
+        let handle_area_size = handle_area_size(cc.response_handles(), HEADER_SIZE)?;
         let body = self.body();
         if body.len() < handle_area_size {
             return Err(TpmError::UnexpectedEnd {
@@ -749,16 +736,6 @@ fn command_code(buf: &[u8]) -> TpmResult<TpmCc> {
         offset: CODE_OFFSET,
         value: u64::from(raw),
     })
-}
-
-fn dispatch_for(cc: TpmCc) -> TpmResult<&'static super::TpmDispatch> {
-    TPM_DISPATCH_TABLE
-        .binary_search_by_key(&cc, |d| d.cc)
-        .map(|index| &TPM_DISPATCH_TABLE[index])
-        .map_err(|_| TpmError::InvalidCc {
-            offset: 0,
-            value: u64::from(cc.value()),
-        })
 }
 
 fn validate_frame_size(buf: &[u8]) -> TpmResult<()> {
