@@ -975,6 +975,10 @@ Missing command or invalid command arguments.
 .B 130
 Interrupted by SIGINT.
 .SH ENVIRONMENT
+Commands that run without a TPM ignore
+.B TPM2SH_AUTH
+and
+.BR TPM2SH_VTPM .
 .TP
 .B TPM2SH_AUTH
 One authorization entry in the format accepted by
@@ -990,10 +994,6 @@ unless overridden by
 .B TPM2SH_VTPM
 Context directory to use when the command line omits
 .BR \-\-vtpm .
-Ignored by
-.B serve
-and
-.BR selftest .
 .SH FILES
 .TP
 .I /dev/tpmrm0
