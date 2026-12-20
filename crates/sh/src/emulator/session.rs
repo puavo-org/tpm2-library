@@ -5,7 +5,7 @@ mod auth_value;
 mod authorization;
 mod protection;
 
-use super::{Emulator, ObjectStore, PcrBank};
+use super::{Emulator, ObjectStore, PcrBank, Profile};
 use crate::command::{default_symmetric, policy_or_digest};
 pub(super) use auth_value::AuthValue;
 pub(super) use authorization::Authorization;
@@ -219,11 +219,12 @@ impl SessionStore {
         &mut self,
         request: &TpmStartAuthSessionCommand,
         objects: &ObjectStore,
+        profile: &Profile,
     ) -> Result<TpmStartAuthSessionResponse, TpmRc> {
         if request.handles[1].value() != TpmRh::Null.value() {
             return Err(Emulator::indexed(TpmRcBase::Handle, TpmRcIndex::Handle(2)));
         }
-        let hash = Emulator::hash(request.auth_hash, 5)?;
+        let hash = profile.hash(request.auth_hash, 5)?;
         let nonce_len = request.nonce_caller.len();
         if !(16..=hash.size()).contains(&nonce_len) {
             return Err(Emulator::SIZE);
@@ -405,11 +406,12 @@ impl SessionStore {
         &mut self,
         request: &TpmPolicyAuthorizeCommand,
         objects: &ObjectStore,
+        profile: &Profile,
     ) -> Result<TpmPolicyAuthorizeResponse, TpmRc> {
         let session = self.session_mut(request.handles[0].value())?;
         let (alg, name) = TpmAlgId::unmarshal(&request.key_sign)
             .map_err(|_| Emulator::indexed(TpmRcBase::Value, TpmRcIndex::Parameter(3)))?;
-        let signer_hash = Emulator::hash(alg, 3)?;
+        let signer_hash = profile.hash(alg, 3)?;
         if name.len() != signer_hash.size() {
             return Err(Emulator::indexed(TpmRcBase::Size, TpmRcIndex::Parameter(3)));
         }

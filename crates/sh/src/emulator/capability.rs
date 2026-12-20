@@ -6,15 +6,15 @@ use tpm2_protocol::{
     basic::TpmList,
     constant::{MAX_BUFFER_SIZE, TPM_MAX_COMMAND_SIZE},
     data::{
-        TpmAlgId, TpmCap, TpmCc, TpmEccCurve, TpmHt, TpmPt, TpmRc, TpmaAlgorithm, TpmaCc,
-        TpmsAlgProperty, TpmsCapabilityData, TpmsTaggedProperty, TpmuCapabilities,
+        TpmAlgId, TpmCap, TpmCc, TpmHt, TpmPt, TpmRc, TpmaCc, TpmsAlgProperty, TpmsCapabilityData,
+        TpmsTaggedProperty, TpmuCapabilities,
     },
     frame::{TpmGetCapabilityCommand, TpmGetCapabilityResponse},
 };
 
 impl Emulator {
     const PCR_WRITE: u32 = TpmaCc::NV.bits() | (1 << 25);
-    const COMMANDS: &[(TpmCc, u32)] = &[
+    pub(super) const COMMANDS: &[(TpmCc, u32)] = &[
         (TpmCc::EvictControl, TpmaCc::NV.bits() | (2 << 25)),
         (TpmCc::CreatePrimary, TpmaCc::R_HANDLE.bits() | (1 << 25)),
         (TpmCc::PcrEvent, Self::PCR_WRITE),
@@ -65,16 +65,20 @@ impl Emulator {
     fn properties(&self) -> Result<impl Iterator<Item = (u32, TpmsTaggedProperty)>, TpmRc> {
         let frame = u32::try_from(TPM_MAX_COMMAND_SIZE).map_err(|_| Self::FAILURE)?;
         let buffer = u32::try_from(MAX_BUFFER_SIZE).map_err(|_| Self::FAILURE)?;
-        let digest = u32::try_from(Self::MAX_DIGEST_SIZE).map_err(|_| Self::FAILURE)?;
-        let count = u32::try_from(Self::COMMANDS.len()).map_err(|_| Self::FAILURE)?;
+        let digest = u32::try_from(self.profile.max_digest).map_err(|_| Self::FAILURE)?;
+        let count = u32::try_from(self.profile.commands.len()).map_err(|_| Self::FAILURE)?;
         let persistent = self.objects.persistent_count()?;
         let loaded = self.sessions.count()?;
         let properties = [
             (TpmPt::FamilyIndicator, u32::from_be_bytes(*b"2.0\0")),
             (TpmPt::Level, 0),
-            (TpmPt::Manufacturer, u32::from_be_bytes(*b"SH  ")),
-            (TpmPt::VendorString1, u32::from_be_bytes(*b"tpm2")),
-            (TpmPt::VendorString2, u32::from_be_bytes(*b"sh\0\0")),
+            (TpmPt::Manufacturer, self.profile.manufacturer),
+            (TpmPt::VendorString1, self.profile.vendor[0]),
+            (TpmPt::VendorString2, self.profile.vendor[1]),
+            (TpmPt::VendorString3, self.profile.vendor[2]),
+            (TpmPt::VendorString4, self.profile.vendor[3]),
+            (TpmPt::FirmwareVersion1, self.profile.firmware[0]),
+            (TpmPt::FirmwareVersion2, self.profile.firmware[1]),
             (TpmPt::InputBuffer, buffer),
             (TpmPt::HrTransientMin, ObjectStore::TRANSIENT_LIMIT),
             (TpmPt::HrPersistentMin, ObjectStore::PERSISTENT_LIMIT),
@@ -88,7 +92,10 @@ impl Emulator {
             (TpmPt::MaxCommandSize, frame),
             (TpmPt::MaxResponseSize, frame),
             (TpmPt::MaxDigest, digest),
-            (TpmPt::MaxObjectContext, buffer),
+            (
+                TpmPt::MaxObjectContext,
+                u32::try_from(ObjectStore::MAX_CONTEXT).map_err(|_| Self::FAILURE)?,
+            ),
             (TpmPt::TotalCommands, count),
             (TpmPt::LibraryCommands, count),
             (TpmPt::VendorCommands, 0),
@@ -122,7 +129,7 @@ impl Emulator {
     ) -> Result<TpmGetCapabilityResponse, TpmRc> {
         let (data, more) = match request.cap {
             TpmCap::Commands => {
-                let entries = Self::COMMANDS.iter().map(|&(cc, flags)| {
+                let entries = self.profile.commands.iter().map(|(&cc, &flags)| {
                     (cc.value(), TpmaCc::from_bits_truncate(cc.value() | flags))
                 });
                 let (list, more) = Self::page(request, entries)?;
@@ -133,45 +140,19 @@ impl Emulator {
                 (TpmuCapabilities::TpmProperties(list), more)
             }
             TpmCap::Algs => {
-                let signing = TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::SIGNING;
-                let algorithms = [
-                    (
-                        TpmAlgId::Rsa,
-                        TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::OBJECT,
-                    ),
-                    (TpmAlgId::Sha1, TpmaAlgorithm::HASH),
-                    (TpmAlgId::Aes, TpmaAlgorithm::SYMMETRIC),
-                    (
-                        TpmAlgId::KeyedHash,
-                        TpmaAlgorithm::HASH
-                            | TpmaAlgorithm::OBJECT
-                            | TpmaAlgorithm::SIGNING
-                            | TpmaAlgorithm::ENCRYPTING,
-                    ),
-                    (TpmAlgId::Sha256, TpmaAlgorithm::HASH),
-                    (TpmAlgId::Sha384, TpmaAlgorithm::HASH),
-                    (TpmAlgId::Sha512, TpmaAlgorithm::HASH),
-                    (TpmAlgId::Rsassa, signing),
-                    (TpmAlgId::Rsapss, signing),
-                    (TpmAlgId::Ecdsa, signing),
-                    (
-                        TpmAlgId::Ecc,
-                        TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::OBJECT,
-                    ),
-                    (
-                        TpmAlgId::Cfb,
-                        TpmaAlgorithm::SYMMETRIC | TpmaAlgorithm::ENCRYPTING,
-                    ),
-                ];
-                let entries = algorithms.into_iter().map(|(alg, alg_properties)| {
-                    (
-                        u32::from(alg.value()),
-                        TpmsAlgProperty {
-                            alg,
-                            alg_properties,
-                        },
-                    )
-                });
+                let entries = self
+                    .profile
+                    .algorithms
+                    .iter()
+                    .map(|(&alg, &alg_properties)| {
+                        (
+                            u32::from(alg.value()),
+                            TpmsAlgProperty {
+                                alg,
+                                alg_properties,
+                            },
+                        )
+                    });
                 let (list, more) = Self::page(request, entries)?;
                 (TpmuCapabilities::Algs(list), more)
             }
@@ -200,9 +181,12 @@ impl Emulator {
                 (TpmuCapabilities::Pcrs(banks), false)
             }
             TpmCap::EccCurves => {
-                let curve = TpmEccCurve::NistP256;
-                let (list, more) =
-                    Self::page(request, std::iter::once((u32::from(curve.value()), curve)))?;
+                let entries = self
+                    .profile
+                    .curve
+                    .into_iter()
+                    .map(|curve| (u32::from(curve.value()), curve));
+                let (list, more) = Self::page(request, entries)?;
                 (TpmuCapabilities::EccCurves(list), more)
             }
             TpmCap::PpCommands => (TpmuCapabilities::PpCommands(TpmList::new()), false),

@@ -158,7 +158,7 @@ impl Selftest {
             u64::from_ne_bytes(bytes)
         };
 
-        let mut device = TpmDevice::new(Box::new(InProcess::new(Emulator::default())));
+        let mut device = TpmDevice::new(Box::new(InProcess::new(Emulator::selftest()?)));
         let startup = TpmStartupCommand {
             handles: [],
             startup_type: TpmSu::Clear,

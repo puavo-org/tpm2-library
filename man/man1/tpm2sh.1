@@ -14,6 +14,7 @@ tpm2sh \- manage TPM 2.0 objects and measurements or serve a software TPM
 .B serve
 .BI "\-\-state " directory
 .BI "(\-\-socket " path " [\-\-startup\-clear] | \-\-vtpm\-proxy)"
+.I profile
 .YS
 .SY tpm2sh
 .RI [ command ]
@@ -539,9 +540,52 @@ or
 It records changes and checks the result of rollback against a snapshot.
 .TP
 .BI "serve \-\-state " directory " (\-\-socket " path " [\-\-startup\-clear]" \
-" | \-\-vtpm\-proxy)"
+" | \-\-vtpm\-proxy) " profile
 Serve a TPM 2.0 emulator on Linux.
 Choose either a QEMU control socket or the kernel vTPM proxy.
+Pass the chip profile as a single Varlink parameters object encoded in JSON
+(maximum 16 KiB).
+All fields are required.
+The server rejects unknown fields, duplicate entries and unsupported features
+before opening the state directory.
+.IP
+Use printable ASCII for
+.B manufacturer
+(four bytes) and
+.B vendor
+(1 to 16 bytes).
+.B firmware
+holds the two unsigned 32-bit firmware version words in order.
+.IP
+Use case-sensitive TCG names.
+Omit TPM_ALG_ in
+.B algorithms
+and
+.BR pcrBanks ,
+TPM_ECC_ in
+.B curves
+and TPM_CC_ in
+.BR commands .
+List key sizes in bits in
+.B aesBits
+and
+.BR rsaBits .
+.IP
+Include HMAC, KEYEDHASH and CFB.
+The emulator requires AES with aesBits [128] and SHA256 with
+pcrBanks [\(dqSHA256\(dq].
+Optional hashes are SHA1, SHA384 and SHA512.
+Select one or both families: RSA with RSASSA, RSAPSS and rsaBits [2048],
+or ECC with ECDSA, ECDH and curves [\(dqNIST_P256\(dq].
+Use an empty array for each disabled family's sizes or curves.
+.IP
+Include Startup, Shutdown, SelfTest, GetCapability, GetRandom, PCR_Read
+and PCR_Extend.
+List each additional command and its dependencies explicitly.
+For example, PolicyAuthorize requires StartAuthSession and VerifySignature;
+VerifySignature requires LoadExternal.
+Load requires Create, which requires CreatePrimary.
+PolicySecret requires StartAuthSession.
 .IP
 .I directory
 holds the persistent emulator state.
@@ -556,6 +600,9 @@ and
 The server updates
 .I emulator.state
 atomically and rejects corrupt state at startup.
+Use a new directory when changing the profile or state format.
+Whitespace, object field order and the order of entries
+in feature lists do not affect the profile identity.
 Protect this file and its backups: it contains unencrypted hierarchy keys.
 .IP
 For
@@ -586,7 +633,8 @@ is valid only with
 .BR \-\-socket .
 Stopping the server removes both device nodes.
 .IP
-The emulator implements Startup, Shutdown, SelfTest, GetCapability, GetRandom,
+The full profile in crates/sh/examples/serve.json enables
+Startup, Shutdown, SelfTest, GetCapability, GetRandom,
 PCR_Read, PCR_Extend, PCR_Event, PCR_Reset, CreatePrimary, ReadPublic,
 EvictControl, FlushContext, Create, Load, Unseal, StartAuthSession,
 PolicyPCR, PolicyPassword, PolicyAuthValue, PolicyRestart, PolicyOR,
@@ -1033,18 +1081,20 @@ In PowerShell, run these commands from the extracted directory:
 .EE
 .SS Create a Linux vTPM proxy device
 .EX
-tpm2sh serve \-\-state ./proxy\-state \-\-vtpm\-proxy
+profile=$(cat crates/sh/examples/serve.json)
+tpm2sh serve \-\-state ./proxy\-state \-\-vtpm\-proxy "$profile"
 .EE
 .P
 If the server prints /dev/tpm1, wait for /dev/tpmrm1 to appear, then run
 .B tpm2sh \-d /dev/tpmrm1 read \-\-pcrs sha256:0
 in another terminal.
 .SS Serve a TPM to a QEMU guest
-On the Linux host, start the server in a private runtime directory:
+From the source tree on the Linux host:
 .P
 .EX
 socket="${XDG_RUNTIME_DIR:?}/guest\-tpm.sock"
-tpm2sh serve \-\-state ./guest\-state \-s "$socket"
+profile=$(cat crates/sh/examples/serve.json)
+tpm2sh serve \-\-state ./guest\-state \-s "$socket" "$profile"
 .EE
 .P
 In another terminal, wait for the listener and start the guest:

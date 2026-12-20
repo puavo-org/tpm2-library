@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use crate::{TEARDOWN, emulator::PersistentEmulator};
+use crate::{
+    TEARDOWN,
+    emulator::{PersistentEmulator, Profile},
+};
 use anyhow::{Context, Result};
 use argh::FromArgs;
 use std::{
@@ -14,6 +17,9 @@ use tpm2_service::{qemu::Qemu, vtpm_proxy::VtpmProxy};
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "serve", help_triggers("-h", "--help", "help"))]
 pub struct Serve {
+    /// chip profile as a JSON object
+    #[argh(positional)]
+    profile: String,
     /// directory for the persistent emulator state
     #[argh(option, arg_name = "directory")]
     state: PathBuf,
@@ -43,7 +49,8 @@ impl Serve {
             !directory.as_os_str().is_empty(),
             "invalid input: empty --state directory"
         );
-        let mut emulator = PersistentEmulator::open(directory, self.startup_clear)
+        let profile = self.profile.parse::<Profile>()?;
+        let mut emulator = PersistentEmulator::open(directory, self.startup_clear, profile)
             .with_context(|| format!("cannot open emulator state in {}", directory.display()))?;
         if let Some(socket) = &self.socket {
             return Qemu::serve(socket, &mut emulator, &TEARDOWN)

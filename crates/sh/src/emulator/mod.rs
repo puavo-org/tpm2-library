@@ -4,9 +4,11 @@
 mod capability;
 mod object;
 mod pcr;
+mod profile;
 mod session;
 mod storage;
 
+pub(crate) use profile::Profile;
 pub(crate) use storage::PersistentEmulator;
 
 use self::{
@@ -21,8 +23,9 @@ use tpm2_protocol::{
     TpmError, TpmWriter,
     data::{Tpm2bDigest, TpmAlgId, TpmCc, TpmRc, TpmRcBase, TpmRcFmt1, TpmRcIndex, TpmSu},
     frame::{
-        TpmCommand, TpmFlushContextCommand, TpmFlushContextResponse, TpmGetRandomCommand,
-        TpmGetRandomResponse, TpmResponseValue, TpmSelfTestCommand, TpmSelfTestResponse,
+        TpmCommand, TpmCreateCommand, TpmCreatePrimaryCommand, TpmFlushContextCommand,
+        TpmFlushContextResponse, TpmGetRandomCommand, TpmGetRandomResponse, TpmLoadCommand,
+        TpmLoadExternalCommand, TpmResponseValue, TpmSelfTestCommand, TpmSelfTestResponse,
         TpmShutdownCommand, TpmShutdownResponse, TpmStartupCommand, TpmStartupResponse,
         tpm_marshal_response,
     },
@@ -38,8 +41,8 @@ enum Power {
     Started,
 }
 
-#[derive(Default)]
 pub(crate) struct Emulator {
+    profile: Profile,
     power: Power,
     pcrs: PcrBank,
     objects: ObjectStore,
@@ -68,6 +71,22 @@ impl Emulator {
     const FAILURE: TpmRc = TpmRc::Fmt0(TpmRcBase::Failure);
     const VALUE: TpmRc = Self::indexed(TpmRcBase::Value, TpmRcIndex::Parameter(1));
     const SIZE: TpmRc = Self::indexed(TpmRcBase::Size, TpmRcIndex::Parameter(1));
+
+    fn new(profile: Profile, objects: ObjectStore) -> Self {
+        Self {
+            profile,
+            objects,
+            power: Power::Cold,
+            pcrs: PcrBank::default(),
+            sessions: SessionStore::default(),
+        }
+    }
+
+    #[cfg(feature = "selftest")]
+    pub(crate) fn selftest() -> anyhow::Result<Self> {
+        let profile = include_str!("../../examples/serve.json").parse()?;
+        Ok(Self::new(profile, ObjectStore::default()))
+    }
 
     const fn indexed(base: TpmRcBase, index: TpmRcIndex) -> TpmRc {
         TpmRc::Fmt1(TpmRcFmt1 {
@@ -117,6 +136,9 @@ impl Emulator {
 
     fn dispatch(&mut self, locality: u8, cmd: &TpmCommand, buf: &mut [u8]) -> Result<usize, TpmRc> {
         let cc = cmd.cc().map_err(|_| TpmRc::Fmt0(TpmRcBase::CommandCode))?;
+        if !self.profile.commands.contains_key(&cc) {
+            return Err(TpmRc::Fmt0(TpmRcBase::CommandCode));
+        }
         if !matches!(self.power, Power::Started) && cc != TpmCc::Startup {
             return Err(TpmRc::Fmt0(TpmRcBase::Initialize));
         }
@@ -156,6 +178,15 @@ impl Emulator {
         Ok(TpmStartupResponse::default())
     }
 
+    fn shutdown(&mut self, request: TpmShutdownCommand) -> TpmShutdownResponse {
+        self.power = if request.shutdown_type == TpmSu::State {
+            Power::Resume
+        } else {
+            Power::Cold
+        };
+        TpmShutdownResponse::default()
+    }
+
     fn run_command(
         &mut self,
         cmd: &TpmCommand,
@@ -166,17 +197,9 @@ impl Emulator {
             TpmCc::Startup => self
                 .startup(cmd.unmarshal().map_err(Self::parameter_error)?, locality)
                 .map(TpmResponseValue::Startup),
-            TpmCc::Shutdown => {
-                let request = cmd
-                    .unmarshal::<TpmShutdownCommand>()
-                    .map_err(Self::parameter_error)?;
-                self.power = if request.shutdown_type == TpmSu::State {
-                    Power::Resume
-                } else {
-                    Power::Cold
-                };
-                Ok(TpmResponseValue::Shutdown(TpmShutdownResponse::default()))
-            }
+            TpmCc::Shutdown => Ok(TpmResponseValue::Shutdown(
+                self.shutdown(cmd.unmarshal().map_err(Self::parameter_error)?),
+            )),
             TpmCc::SelfTest => {
                 cmd.unmarshal::<TpmSelfTestCommand>()
                     .map_err(Self::parameter_error)?;
@@ -196,7 +219,8 @@ impl Emulator {
                 self.capability(&request)
                     .map(TpmResponseValue::GetCapability)
             }
-            TpmCc::GetRandom => Self::get_random(cmd.unmarshal().map_err(Self::parameter_error)?)
+            TpmCc::GetRandom => self
+                .get_random(cmd.unmarshal().map_err(Self::parameter_error)?)
                 .map(TpmResponseValue::GetRandom),
             TpmCc::PcrRead => self
                 .pcrs
@@ -219,6 +243,7 @@ impl Emulator {
                 .start(
                     &cmd.unmarshal().map_err(Self::parameter_error)?,
                     &self.objects,
+                    &self.profile,
                 )
                 .map(TpmResponseValue::StartAuthSession),
             TpmCc::PolicyPcr => self
@@ -234,6 +259,7 @@ impl Emulator {
                 .policy_authorize(
                     &cmd.unmarshal().map_err(Self::parameter_error)?,
                     &self.objects,
+                    &self.profile,
                 )
                 .map(TpmResponseValue::PolicyAuthorize),
             TpmCc::PolicyCommandCode => self
@@ -290,38 +316,51 @@ impl Emulator {
                 .objects
                 .load_context(&cmd.unmarshal().map_err(Self::parameter_error)?)
                 .map(TpmResponseValue::ContextLoad),
-            TpmCc::Create => self
-                .objects
-                .create(
-                    &cmd.unmarshal().map_err(Self::parameter_error)?,
-                    &self.pcrs,
-                    locality,
-                )
-                .map(TpmResponseValue::Create),
-            TpmCc::Load => self
-                .objects
-                .load(cmd.unmarshal().map_err(Self::parameter_error)?)
-                .map(TpmResponseValue::Load),
+            TpmCc::Create => {
+                let request = cmd
+                    .unmarshal::<TpmCreateCommand>()
+                    .map_err(Self::parameter_error)?;
+                self.profile.check_public(&request.in_public)?;
+                self.objects
+                    .create(&request, &self.pcrs, locality)
+                    .map(TpmResponseValue::Create)
+            }
+            TpmCc::Load => {
+                let request = cmd
+                    .unmarshal::<TpmLoadCommand>()
+                    .map_err(Self::parameter_error)?;
+                self.profile.check_public(&request.in_public)?;
+                self.objects.load(request).map(TpmResponseValue::Load)
+            }
             TpmCc::Unseal => self
                 .objects
                 .unseal(cmd.unmarshal().map_err(Self::parameter_error)?)
                 .map(TpmResponseValue::Unseal),
-            TpmCc::LoadExternal => self
-                .objects
-                .load_external(cmd.unmarshal().map_err(Self::parameter_error)?)
-                .map(TpmResponseValue::LoadExternal),
+            TpmCc::LoadExternal => {
+                let request = cmd
+                    .unmarshal::<TpmLoadExternalCommand>()
+                    .map_err(Self::parameter_error)?;
+                self.profile.check_public(&request.in_public)?;
+                self.objects
+                    .load_external(request)
+                    .map(TpmResponseValue::LoadExternal)
+            }
             TpmCc::VerifySignature => self
                 .objects
-                .verify_signature(&cmd.unmarshal().map_err(Self::parameter_error)?)
-                .map(TpmResponseValue::VerifySignature),
-            TpmCc::CreatePrimary => self
-                .objects
-                .create_primary(
+                .verify_signature(
                     &cmd.unmarshal().map_err(Self::parameter_error)?,
-                    &self.pcrs,
-                    locality,
+                    &self.profile,
                 )
-                .map(TpmResponseValue::CreatePrimary),
+                .map(TpmResponseValue::VerifySignature),
+            TpmCc::CreatePrimary => {
+                let request = cmd
+                    .unmarshal::<TpmCreatePrimaryCommand>()
+                    .map_err(Self::parameter_error)?;
+                self.profile.check_public(&request.in_public)?;
+                self.objects
+                    .create_primary(&request, &self.pcrs, locality)
+                    .map(TpmResponseValue::CreatePrimary)
+            }
             TpmCc::ReadPublic => self
                 .objects
                 .read_public(cmd.unmarshal().map_err(Self::parameter_error)?)
@@ -334,9 +373,9 @@ impl Emulator {
         }
     }
 
-    fn get_random(request: TpmGetRandomCommand) -> Result<TpmGetRandomResponse, TpmRc> {
+    fn get_random(&self, request: TpmGetRandomCommand) -> Result<TpmGetRandomResponse, TpmRc> {
         let mut bytes = [0; Self::MAX_DIGEST_SIZE];
-        let len = usize::from(request.bytes_requested.value()).min(bytes.len());
+        let len = usize::from(request.bytes_requested.value()).min(self.profile.max_digest);
         rand::rand_bytes(&mut bytes[..len]).map_err(|_| Self::FAILURE)?;
         Ok(TpmGetRandomResponse {
             handles: [],

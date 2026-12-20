@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{Emulator, ObjectStore};
+use super::{Emulator, ObjectStore, Profile};
+use crate::io::read_bounded;
 use anyhow::{Context, Result, ensure};
 use rustix::{
     fs::{AtFlags, Mode, OFlags, fchmod, openat, renameat, unlinkat},
@@ -10,13 +11,12 @@ use rustix::{
 };
 use std::{
     fs::{DirBuilder, File},
-    io::{Read, Write},
+    io::Write,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::Path,
 };
 use tpm2_protocol::{data::TpmRc, frame::TpmCommand};
 use tpm2_service::{TpmEngine, TpmLocality, TpmOutcome, TpmReset};
-use zeroize::Zeroizing;
 
 pub(crate) struct PersistentEmulator {
     directory: File,
@@ -28,7 +28,7 @@ impl PersistentEmulator {
     const STATE: &str = "emulator.state";
     const TEMP: &str = ".emulator.state.tmp";
 
-    pub(crate) fn open(path: &Path, startup_clear: bool) -> Result<Self> {
+    pub(crate) fn open(path: &Path, startup_clear: bool, profile: Profile) -> Result<Self> {
         DirBuilder::new().recursive(true).mode(0o700).create(path)?;
         let directory = File::options()
             .read(true)
@@ -54,10 +54,9 @@ impl PersistentEmulator {
                         && metadata.mode() & 0o7777 == 0o600,
                     "expected an owner-only emulator state file with mode 0600"
                 );
-                let mut bytes = Zeroizing::new(Vec::with_capacity(ObjectStore::MAX_STATE + 1));
-                file.take((ObjectStore::MAX_STATE + 1) as u64)
-                    .read_to_end(&mut bytes)?;
-                ObjectStore::decode(&bytes).context("invalid emulator state")?
+                let bytes =
+                    read_bounded(file, ObjectStore::MAX_STATE).context("reading emulator state")?;
+                ObjectStore::decode(&bytes, &profile).context("invalid emulator state")?
             }
             Err(Errno::NOENT) => {
                 let mut store = ObjectStore::default();
@@ -69,10 +68,7 @@ impl PersistentEmulator {
         let mut server = Self {
             directory,
             startup_clear,
-            emulator: Emulator {
-                objects,
-                ..Emulator::default()
-            },
+            emulator: Emulator::new(profile, objects),
         };
         server.commit()?;
         Ok(server)
@@ -83,7 +79,7 @@ impl PersistentEmulator {
         if !objects.dirty {
             return Ok(());
         }
-        let bytes = objects.encode()?;
+        let bytes = objects.encode(&self.emulator.profile)?;
         let dir = &self.directory;
         match unlinkat(dir, Self::TEMP, AtFlags::empty()) {
             Ok(()) | Err(Errno::NOENT) => (),

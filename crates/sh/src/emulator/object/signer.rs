@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jarkko Sakkinen
 
 use super::{Emulator, Object, ObjectStore, ticket_digest};
-use crate::command::sign::Scheme;
+use crate::{command::sign::Scheme, emulator::Profile};
 use openssl::{
     hash::MessageDigest,
     md::Md,
@@ -103,7 +103,7 @@ impl Signer {
         })
     }
 
-    fn verify(&self, request: &TpmVerifySignatureCommand) -> Result<(), TpmRc> {
+    fn verify(&self, request: &TpmVerifySignatureCommand, profile: &Profile) -> Result<(), TpmRc> {
         let signature = &request.signature;
         let hash_id = match (self.key.id(), &signature.signature) {
             (Id::EC, TpmuSignature::Ecdsa(sig)) => {
@@ -115,7 +115,7 @@ impl Signer {
             (Id::RSA, TpmuSignature::Rsassa(sig) | TpmuSignature::Rsapss(sig)) => sig.hash,
             _ => return Err(Self::SCHEME),
         };
-        let hash = Emulator::hash(hash_id, 2)?;
+        let hash = profile.hash(hash_id, 2)?;
         let scheme = Scheme::new(signature.sig_alg, hash).map_err(|_| Self::SCHEME)?;
         if self.scheme.is_some_and(|fixed| fixed != scheme) {
             return Err(Self::SCHEME);
@@ -187,6 +187,7 @@ impl ObjectStore {
     pub(in crate::emulator) fn verify_signature(
         &mut self,
         request: &TpmVerifySignatureCommand,
+        profile: &Profile,
     ) -> Result<TpmVerifySignatureResponse, TpmRc> {
         let Object::Signer(signer) = self.get(request.handles[0])? else {
             return Err(Emulator::indexed(
@@ -194,7 +195,7 @@ impl ObjectStore {
                 TpmRcIndex::Handle(1),
             ));
         };
-        signer.verify(request)?;
+        signer.verify(request, profile)?;
         let name = signer.public.name;
         if self.verification_proof.is_none() {
             let mut proof = Zeroizing::new([0; Emulator::DIGEST_SIZE]);

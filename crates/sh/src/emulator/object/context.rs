@@ -6,7 +6,6 @@ use std::rc::Rc;
 use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
     TpmMarshal, TpmSized, TpmUnmarshal, TpmWriter,
-    constant::MAX_BUFFER_SIZE,
     data::{Tpm2b, Tpm2bPublic, TpmRc, TpmRcBase, TpmRh, TpmsContext, TpmtPublic},
     frame::{
         TpmContextLoadCommand, TpmContextLoadResponse, TpmContextSaveCommand,
@@ -69,6 +68,7 @@ impl Object {
     }
 }
 impl ObjectStore {
+    pub(in crate::emulator) const MAX_CONTEXT: usize = 2048;
     fn context_binding(context: &TpmsContext) -> [u8; 16] {
         let mut binding = [0; 16];
         binding[..8].copy_from_slice(&context.sequence.value().to_be_bytes());
@@ -95,13 +95,13 @@ impl ObjectStore {
             hierarchy: object.hierarchy(),
             context_blob: Tpm2b::default(),
         };
-        let mut buffer = [0; MAX_BUFFER_SIZE];
+        let mut buffer = [0; Self::MAX_CONTEXT];
         let payload = object.payload(&mut buffer)?;
         let binding = Self::context_binding(&context);
         context.context_blob =
             WrappingKey::derive(TpmHash::Sha256, self.context_seed.as_ref(), &binding)?
                 .wrap(payload)?;
-        if context.len() > MAX_BUFFER_SIZE {
+        if context.len() > Self::MAX_CONTEXT {
             return Err(Emulator::FAILURE);
         }
         self.sequence = sequence;
@@ -116,7 +116,7 @@ impl ObjectStore {
         request: &TpmContextLoadCommand,
     ) -> Result<TpmContextLoadResponse, TpmRc> {
         let context = &request.context;
-        if context.len() > MAX_BUFFER_SIZE {
+        if context.len() > Self::MAX_CONTEXT {
             return Err(Emulator::SIZE);
         }
         let binding = Self::context_binding(context);

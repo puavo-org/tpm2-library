@@ -3,12 +3,13 @@
 
 mod context;
 mod persistence;
+mod quote;
 mod salt;
 mod sealed;
 mod signer;
 mod wrapping;
 
-use self::{sealed::Sealed, signer::Signer};
+use self::{quote::Clock, sealed::Sealed, signer::Signer};
 
 use super::{Emulator, PcrBank, session::AuthValue};
 use crate::command::{CreatePrimary, default_symmetric, storage_primary_template};
@@ -271,6 +272,7 @@ pub(super) struct ObjectStore {
     context_seed: Zeroizing<[u8; Emulator::DIGEST_SIZE]>,
     verification_proof: Option<Zeroizing<[u8; Emulator::DIGEST_SIZE]>>,
     sequence: u64,
+    clock: Clock,
 }
 
 impl ObjectStore {
@@ -286,6 +288,13 @@ impl ObjectStore {
             self.context_seed = seed;
             self.sequence = 0;
             self.primaries.retain(|id, _| id.hierarchy != TpmRh::Null);
+            let resets = &mut self.clock.reset_count;
+            *resets = resets.checked_add(1).ok_or(Emulator::FAILURE)?;
+            self.clock.restart_count = 0;
+            self.dirty = true;
+        } else {
+            let restarts = &mut self.clock.restart_count;
+            *restarts = restarts.checked_add(1).ok_or(Emulator::FAILURE)?;
         }
         self.transient.clear();
         Ok(())
