@@ -148,7 +148,7 @@ impl CreatePrimary {
             self.ek || !self.policy.is_empty(),
             self.ek || self.lock,
             &self.algorithm,
-        )?;
+        );
 
         let policy = if self.ek {
             Self::ek_policy(task_state, device)?

@@ -138,7 +138,7 @@ impl Create {
             !self.policy.is_empty(),
             self.lock,
             &self.algorithm,
-        )?;
+        );
         if self.is_ak() {
             object_attributes |= TpmaObject::RESTRICTED;
         }

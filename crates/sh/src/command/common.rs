@@ -221,21 +221,16 @@ fn parse_auth_attributes(has_password: bool, has_policy: bool, lock: bool) -> Tp
 /// Usage bits (`DECRYPT`, `SIGN_ENCRYPT`, `RESTRICTED`) come from the
 /// algorithm string. Created objects also get `FIXED_TPM`, `FIXED_PARENT`,
 /// and `SENSITIVE_DATA_ORIGIN`.
-///
-/// # Errors
-///
-/// Returns an error when attribute construction fails.
-pub fn parse_creation_attributes(
+pub(super) fn parse_creation_attributes(
     has_password: bool,
     has_policy: bool,
     lock: bool,
     alg: &TpmPublicTemplate,
-) -> Result<TpmaObject> {
-    let mut attributes =
-        TpmaObject::FIXED_TPM | TpmaObject::FIXED_PARENT | TpmaObject::SENSITIVE_DATA_ORIGIN;
-    attributes |= parse_auth_attributes(has_password, has_policy, lock);
-    attributes |= alg.usage_attributes();
-    Ok(attributes)
+) -> TpmaObject {
+    TpmaObject::FIXED_TPM
+        | TpmaObject::FIXED_PARENT
+        | TpmaObject::SENSITIVE_DATA_ORIGIN
+        | parse_import_attributes(has_password, has_policy, lock, alg)
 }
 
 /// Creates object attributes for `TPM2_Import`.
@@ -243,17 +238,13 @@ pub fn parse_creation_attributes(
 /// Imported keys are not TPM-generated, so they omit `FIXED_TPM`,
 /// `FIXED_PARENT`, and `SENSITIVE_DATA_ORIGIN`. Usage bits come from the
 /// algorithm string.
-///
-/// # Errors
-///
-/// Returns an error when attribute construction fails.
-pub fn parse_import_attributes(
+pub(super) fn parse_import_attributes(
     has_password: bool,
     has_policy: bool,
     lock: bool,
     alg: &TpmPublicTemplate,
-) -> Result<TpmaObject> {
-    Ok(parse_auth_attributes(has_password, has_policy, lock) | alg.usage_attributes())
+) -> TpmaObject {
+    parse_auth_attributes(has_password, has_policy, lock) | alg.usage_attributes()
 }
 
 /// Compiles the policy expressions in order into one digest and command list.
