@@ -73,7 +73,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     mem::size_of,
-    path::Path,
+    path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
 use tpm2_crypto::{TpmCryptoError, tpm_make_name};
@@ -234,7 +234,11 @@ impl VtpmKey {
         Ok(len)
     }
 
-    fn save(&self, path: &Path, buffer: &mut Zeroizing<Vec<u8>>) -> Result<(), VtpmError> {
+    fn path(&self, cache_dir: &Path) -> PathBuf {
+        cache_dir.join(format!("{:08x}.bin", self.handle))
+    }
+
+    fn save(&self, cache_dir: &Path, buffer: &mut Zeroizing<Vec<u8>>) -> Result<(), VtpmError> {
         let len = self.serialized_len()?;
         if buffer.len() < len {
             *buffer = Zeroizing::new(vec![0; len]);
@@ -257,19 +261,17 @@ impl VtpmKey {
             .map_err(VtpmError::Marshal)?;
         vtpm_marshal_policy_list(&self.policy, &mut writer)?;
 
-        let directory = path.parent().unwrap_or_else(|| Path::new("."));
-        let mut file = NamedTempFile::new_in(directory)?;
+        let mut file = NamedTempFile::new_in(cache_dir)?;
         file.write_all(writer.as_bytes())?;
         file.as_file().sync_all()?;
-        file.persist(path).map_err(|err| err.error)?;
+        file.persist(self.path(cache_dir))
+            .map_err(|err| err.error)?;
         Ok(())
     }
 
     fn delete(&self, cache_dir: &Path) -> Result<(), VtpmError> {
-        let virtual_handle = self.handle.value();
-        let path = cache_dir.join(format!("{virtual_handle:08x}.bin"));
-        if let Err(e) = fs::remove_file(path)
-            && e.kind() != std::io::ErrorKind::NotFound
+        if let Err(e) = fs::remove_file(self.path(cache_dir))
+            && e.kind() != io::ErrorKind::NotFound
         {
             return Err(e.into());
         }
@@ -442,10 +444,6 @@ impl<'a> VtpmCache<'a> {
         Ok(())
     }
 
-    fn cache_dir(&self) -> &Path {
-        self.cache_dir
-    }
-
     /// Publishes `name` as the lookup key for `virtual_handle`.
     ///
     /// Any name previously published by this handle is retired first, so a
@@ -586,7 +584,7 @@ impl<'a> VtpmCache<'a> {
                     candidates.extract_if(.., |child| self.contexts[child].parent == key.public),
                 );
             }
-            key.delete(self.cache_dir())?;
+            key.delete(self.cache_dir)?;
             self.contexts.remove(&next);
             self.dirty.remove(&next);
             self.unpublish_name(next);
@@ -604,8 +602,7 @@ impl<'a> VtpmCache<'a> {
         let mut buffer = Zeroizing::new(Vec::new());
         while let Some(&handle) = self.dirty.first() {
             if let Some(context) = self.contexts.get(&handle) {
-                let path = self.cache_dir().join(format!("{handle:08x}.bin"));
-                context.save(&path, &mut buffer)?;
+                context.save(self.cache_dir, &mut buffer)?;
             }
             // Leave failed and unvisited entries dirty for the next flush.
             self.dirty.pop_first();
@@ -721,7 +718,7 @@ impl<'a> VtpmCache<'a> {
     }
 
     fn load(&mut self) -> Result<(), VtpmError> {
-        let entries = match fs::read_dir(self.cache_dir()) {
+        let entries = match fs::read_dir(self.cache_dir) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e.into()),
