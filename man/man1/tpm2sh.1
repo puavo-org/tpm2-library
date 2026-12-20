@@ -605,8 +605,10 @@ PolicyPassword requires the object's password in addition to the policy digest.
 PolicyAuthValue uses the authorization value for command and response HMACs.
 PolicyOR accepts two to eight branch digests.
 PolicyRestart clears policy assertions without releasing the session.
-LoadExternal accepts public P-256 signing keys under the owner hierarchy.
-VerifySignature checks ECDSA signatures and issues verification tickets.
+LoadExternal accepts public P-256 and RSA-2048 signing keys under the
+owner hierarchy.
+VerifySignature checks ECDSA, RSASSA and RSA-PSS signatures and issues
+verification tickets.
 PolicyAuthorize checks the ticket, policy digest and reference without
 clearing the restrictions imposed by PolicyCommandCode.
 A PCR update invalidates an outstanding PCR assertion.

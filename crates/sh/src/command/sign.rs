@@ -52,8 +52,8 @@ pub struct Sign {
     output: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(super) enum Scheme {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scheme {
     Rsassa(TpmHash),
     Rsapss(TpmHash),
     Ecdsa(TpmHash),

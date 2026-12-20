@@ -2,9 +2,19 @@
 // Copyright (c) 2026 Jarkko Sakkinen
 
 use super::{Emulator, Object, ObjectStore, ticket_digest};
-use openssl::{bn::BigNum, ec::EcKey, ecdsa::EcdsaSig, memcmp, pkey::Public, rand::rand_bytes};
+use crate::command::sign::Scheme;
+use openssl::{
+    hash::MessageDigest,
+    md::Md,
+    memcmp,
+    pkey::{Id, PKey, Public},
+    pkey_ctx::PkeyCtx,
+    rand::rand_bytes,
+    rsa::Padding,
+    sign::RsaPssSaltlen,
+};
 use std::rc::Rc;
-use tpm2_crypto::tpm_make_name;
+use tpm2_crypto::{TpmRsaExternalKey, tpm_make_name};
 use tpm2_protocol::{
     data::{
         Tpm2bDigest, Tpm2bName, Tpm2bPublic, TpmAlgId, TpmEccCurve, TpmRc, TpmRcBase, TpmRcIndex,
@@ -20,8 +30,8 @@ use zeroize::Zeroizing;
 
 pub(super) struct Signer {
     pub(super) public: TpmReadPublicResponse,
-    key: EcKey<Public>,
-    scheme_hash: Option<TpmAlgId>,
+    key: PKey<Public>,
+    scheme: Option<Scheme>,
 }
 
 impl Signer {
@@ -29,34 +39,57 @@ impl Signer {
     const SIGNATURE: TpmRc = Emulator::indexed(TpmRcBase::Signature, TpmRcIndex::Parameter(2));
 
     pub(super) fn new(public: TpmtPublic) -> Result<Self, TpmRc> {
-        let (TpmuPublicParms::Ecc(params), TpmuPublicId::Ecc(point)) =
-            (&public.parameters, &public.unique)
-        else {
-            return Err(Object::PUBLIC);
-        };
         Emulator::hash(public.name_alg, 2)?;
-        if public.object_attributes != TpmaObject::SIGN_ENCRYPT
-            || !public.auth_policy.is_empty()
-            || params.symmetric.algorithm != TpmAlgId::Null
-            || params.kdf.scheme != TpmAlgId::Null
-        {
+        if public.object_attributes != TpmaObject::SIGN_ENCRYPT || !public.auth_policy.is_empty() {
             return Err(Object::PUBLIC);
         }
-        if params.curve_id != TpmEccCurve::NistP256 {
-            return Err(Emulator::indexed(
-                TpmRcBase::Curve,
-                TpmRcIndex::Parameter(2),
-            ));
-        }
-        let scheme_hash = match (params.scheme.scheme, params.scheme.details) {
-            (TpmAlgId::Null, TpmuAsymScheme::Null) => None,
-            (TpmAlgId::Ecdsa, TpmuAsymScheme::Hash(scheme)) => {
-                Emulator::hash(scheme.hash_alg, 2)?;
-                Some(scheme.hash_alg)
+        let (key, algorithm, details) = match (&public.parameters, &public.unique) {
+            (TpmuPublicParms::Ecc(params), TpmuPublicId::Ecc(point)) => {
+                if params.symmetric.algorithm != TpmAlgId::Null
+                    || params.kdf.scheme != TpmAlgId::Null
+                {
+                    return Err(Object::PUBLIC);
+                }
+                if params.curve_id != TpmEccCurve::NistP256 {
+                    return Err(Emulator::indexed(
+                        TpmRcBase::Curve,
+                        TpmRcIndex::Parameter(2),
+                    ));
+                }
+                if !matches!(params.scheme.scheme, TpmAlgId::Null | TpmAlgId::Ecdsa) {
+                    return Err(Self::SCHEME);
+                }
+                let key =
+                    PKey::from_ec_key(Object::p256_key(point)?).map_err(|_| Emulator::FAILURE)?;
+                (key, params.scheme.scheme, params.scheme.details)
             }
+            (TpmuPublicParms::Rsa(params), TpmuPublicId::Rsa(_)) => {
+                if params.symmetric.algorithm != TpmAlgId::Null
+                    || params.key_bits.value() != 2048
+                    || !matches!(params.exponent.value(), 0 | 65537)
+                {
+                    return Err(Object::PUBLIC);
+                }
+                if !matches!(
+                    params.scheme.scheme,
+                    TpmAlgId::Null | TpmAlgId::Rsassa | TpmAlgId::Rsapss
+                ) {
+                    return Err(Self::SCHEME);
+                }
+                let rsa = TpmRsaExternalKey::try_from(&public).map_err(|_| Object::PUBLIC)?;
+                let key = PKey::try_from(&rsa).map_err(|_| Object::PUBLIC)?;
+                (key, params.scheme.scheme, params.scheme.details)
+            }
+            _ => return Err(Object::PUBLIC),
+        };
+        let scheme = match (algorithm, details) {
+            (TpmAlgId::Null, TpmuAsymScheme::Null) => None,
+            (_, TpmuAsymScheme::Hash(hash)) => Some(
+                Scheme::new(algorithm, Emulator::hash(hash.hash_alg, 2)?)
+                    .map_err(|_| Self::SCHEME)?,
+            ),
             _ => return Err(Self::SCHEME),
         };
-        let key = Object::p256_key(point)?;
         let name = tpm_make_name(&public).map_err(|_| Emulator::FAILURE)?;
         Ok(Self {
             public: TpmReadPublicResponse {
@@ -66,32 +99,45 @@ impl Signer {
                 qualified_name: name,
             },
             key,
-            scheme_hash,
+            scheme,
         })
     }
 
     fn verify(&self, request: &TpmVerifySignatureCommand) -> Result<(), TpmRc> {
-        let TpmuSignature::Ecdsa(sig) = &request.signature.signature else {
-            return Err(Self::SCHEME);
+        let signature = &request.signature;
+        let hash_id = match (self.key.id(), &signature.signature) {
+            (Id::EC, TpmuSignature::Ecdsa(sig)) => {
+                if sig.signature_r.len() > 32 || sig.signature_s.len() > 32 {
+                    return Err(Self::SIGNATURE);
+                }
+                sig.hash
+            }
+            (Id::RSA, TpmuSignature::Rsassa(sig) | TpmuSignature::Rsapss(sig)) => sig.hash,
+            _ => return Err(Self::SCHEME),
         };
-        if self.scheme_hash.is_some_and(|hash| hash != sig.hash) {
+        let hash = Emulator::hash(hash_id, 2)?;
+        let scheme = Scheme::new(signature.sig_alg, hash).map_err(|_| Self::SCHEME)?;
+        if self.scheme.is_some_and(|fixed| fixed != scheme) {
             return Err(Self::SCHEME);
         }
-        if request.digest.len() != Emulator::hash(sig.hash, 2)?.size() {
+        if request.digest.len() != hash.size() {
             return Err(Emulator::SIZE);
         }
-        let scalar = |bytes: &[u8]| {
-            if !(1..=32).contains(&bytes.len()) {
-                return Err(Self::SIGNATURE);
-            }
-            BigNum::from_slice(bytes).map_err(|_| Emulator::FAILURE)
-        };
-        let signature =
-            EcdsaSig::from_private_components(scalar(&sig.signature_r)?, scalar(&sig.signature_s)?)
+        let bytes = scheme.signature(signature).map_err(|_| Self::SIGNATURE)?;
+        let md = Md::from_nid(MessageDigest::from(hash).type_()).ok_or(Emulator::FAILURE)?;
+        let mut ctx = PkeyCtx::new(&self.key).map_err(|_| Emulator::FAILURE)?;
+        ctx.verify_init().map_err(|_| Emulator::FAILURE)?;
+        ctx.set_signature_md(md).map_err(|_| Emulator::FAILURE)?;
+        if matches!(scheme, Scheme::Rsapss(_)) {
+            ctx.set_rsa_padding(Padding::PKCS1_PSS)
                 .map_err(|_| Emulator::FAILURE)?;
-        if !signature
-            .verify(&request.digest, &self.key)
-            .map_err(|_| Emulator::FAILURE)?
+            ctx.set_rsa_mgf1_md(md).map_err(|_| Emulator::FAILURE)?;
+            ctx.set_rsa_pss_saltlen(RsaPssSaltlen::DIGEST_LENGTH)
+                .map_err(|_| Emulator::FAILURE)?;
+        }
+        if !ctx
+            .verify(&request.digest, &bytes)
+            .map_err(|_| Self::SIGNATURE)?
         {
             return Err(Self::SIGNATURE);
         }

@@ -132,6 +132,7 @@ impl Emulator {
                 (TpmuCapabilities::TpmProperties(list), more)
             }
             TpmCap::Algs => {
+                let signing = TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::SIGNING;
                 let algorithms = [
                     (
                         TpmAlgId::Rsa,
@@ -149,10 +150,9 @@ impl Emulator {
                     (TpmAlgId::Sha256, TpmaAlgorithm::HASH),
                     (TpmAlgId::Sha384, TpmaAlgorithm::HASH),
                     (TpmAlgId::Sha512, TpmaAlgorithm::HASH),
-                    (
-                        TpmAlgId::Ecdsa,
-                        TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::SIGNING,
-                    ),
+                    (TpmAlgId::Rsassa, signing),
+                    (TpmAlgId::Rsapss, signing),
+                    (TpmAlgId::Ecdsa, signing),
                     (
                         TpmAlgId::Ecc,
                         TpmaAlgorithm::ASYMMETRIC | TpmaAlgorithm::OBJECT,
