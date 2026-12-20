@@ -9,7 +9,7 @@ use openssl::{
     bn::BigNum,
     hash::MessageDigest,
     md::Md,
-    pkey::{HasPublic, PKey, Private},
+    pkey::{HasPublic, PKey, Private, Public},
     pkey_ctx::PkeyCtx,
     rand::rand_bytes,
     rsa::{Padding, Rsa, RsaRef},
@@ -136,6 +136,31 @@ impl<T: HasPublic> TryFrom<&PKey<T>> for TpmRsaExternalKey {
     }
 }
 
+impl TryFrom<&TpmRsaExternalKey> for PKey<Public> {
+    type Error = TpmCryptoError;
+
+    /// Converts the modulus and exponent to an OpenSSL public key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidRsaModulus`](crate::TpmCryptoError::InvalidRsaModulus)
+    /// when the modulus is even or shorter than the key size.
+    /// Returns [`Openssl`](crate::TpmCryptoError::Openssl) when libcrypto fails.
+    fn try_from(key: &TpmRsaExternalKey) -> Result<Self, Self::Error> {
+        let modulus = key.public_key.as_ref();
+        let n = BigNum::from_slice(modulus)?;
+        if !n.is_odd() || n.num_bits() != i32::from(key.key_bits.value()) {
+            return Err(TpmCryptoError::InvalidRsaModulus(modulus.to_vec()));
+        }
+        let exponent = match key.exponent.value() {
+            0 => 65537,
+            value => value,
+        };
+        let rsa = Rsa::from_public_components(n, BigNum::from_u32(exponent)?)?;
+        Ok(PKey::from_rsa(rsa)?)
+    }
+}
+
 impl TpmRsaExternalKey {
     /// Extracts the public parameters and private prime from a decoded RSA key.
     ///
@@ -240,14 +265,7 @@ impl TpmRsaExternalKey {
         let oaep_md = Md::from_nid(md.type_())
             .ok_or_else(|| TpmCryptoError::InvalidMessageDigestNid(md.type_()))?;
 
-        let n = BigNum::from_slice(self.public_key.as_ref())?;
-        let exponent_value = match self.exponent.value() {
-            0 => 65537,
-            value => value,
-        };
-        let e = BigNum::from_u32(exponent_value)?;
-        let rsa = Rsa::from_public_components(n, e)?;
-        let pkey = PKey::from_rsa(rsa)?;
+        let pkey = PKey::try_from(self)?;
         let mut ctx = PkeyCtx::new(&pkey)?;
         ctx.encrypt_init()?;
         ctx.set_rsa_padding(Padding::PKCS1_OAEP)?;

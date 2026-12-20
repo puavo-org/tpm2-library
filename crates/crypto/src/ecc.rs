@@ -11,7 +11,7 @@ use openssl::{
     derive::Deriver,
     ec::{EcGroup, EcGroupRef, EcKey, EcKeyRef, EcPointRef, PointConversionForm},
     nid::Nid,
-    pkey::{HasPublic, PKey, Private},
+    pkey::{HasPublic, PKey, Private, Public},
 };
 use strum::{Display, EnumString};
 use tpm2_protocol::{
@@ -230,6 +230,22 @@ impl<T: HasPublic> TryFrom<&PKey<T>> for TpmEccExternalKey {
     }
 }
 
+impl TryFrom<&TpmEccExternalKey> for PKey<Public> {
+    type Error = TpmCryptoError;
+
+    /// Converts the curve and point to an OpenSSL public key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidEccCurve`](crate::TpmCryptoError::InvalidEccCurve)
+    /// if the curve has no OpenSSL mapping, or
+    /// [`Openssl`](crate::TpmCryptoError::Openssl) if key validation fails.
+    fn try_from(key: &TpmEccExternalKey) -> Result<Self, Self::Error> {
+        let group = EcGroup::from_curve_name(Nid::try_from(key.curve)?)?;
+        Ok(PKey::from_ec_key(key.to_ec_key(&group)?)?)
+    }
+}
+
 impl TpmEccExternalKey {
     /// Extracts the public point and private scalar from a decoded EC key.
     ///
@@ -242,6 +258,14 @@ impl TpmEccExternalKey {
     ) -> Result<(Self, Tpm2bEccParameter), TpmCryptoError> {
         let public = Self::from_ec_key(ec_key)?;
         Ok((public, crate::private_component(ec_key.private_key())?))
+    }
+
+    fn to_ec_key(&self, group: &EcGroupRef) -> Result<EcKey<Public>, TpmCryptoError> {
+        let x = BigNum::from_slice(self.unique.x.as_ref())?;
+        let y = BigNum::from_slice(self.unique.y.as_ref())?;
+        let key = EcKey::from_public_key_affine_coordinates(group, &x, &y)?;
+        key.check_key()?;
+        Ok(key)
     }
 
     fn from_ec_key(ec_key: &EcKeyRef<impl HasPublic>) -> Result<Self, TpmCryptoError> {
@@ -331,17 +355,9 @@ impl TpmEccExternalKey {
         seed: &mut [u8],
         label: &[u8],
     ) -> Result<Tpm2bEncryptedSecret, TpmCryptoError> {
-        let nid = Nid::try_from(self.curve)?;
-        let group = EcGroup::from_curve_name(nid).map_err(TpmCryptoError::Openssl)?;
-        let mut ctx = BigNumContext::new().map_err(TpmCryptoError::Openssl)?;
-
-        let parent_x =
-            BigNum::from_slice(self.unique.x.as_ref()).map_err(TpmCryptoError::Openssl)?;
-        let parent_y =
-            BigNum::from_slice(self.unique.y.as_ref()).map_err(TpmCryptoError::Openssl)?;
-        let parent_key = EcKey::from_public_key_affine_coordinates(&group, &parent_x, &parent_y)
-            .map_err(TpmCryptoError::Openssl)?;
-        let parent_public_key = PKey::from_ec_key(parent_key).map_err(TpmCryptoError::Openssl)?;
+        let group = EcGroup::from_curve_name(Nid::try_from(self.curve)?)?;
+        let parent_public_key = PKey::from_ec_key(self.to_ec_key(&group)?)?;
+        let mut ctx = BigNumContext::new()?;
 
         let ephemeral_key = EcKey::generate(&group).map_err(TpmCryptoError::Openssl)?;
         let ephemeral = tpm_make_point(ephemeral_key.public_key(), &group, &mut ctx, self.curve)?;

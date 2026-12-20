@@ -15,11 +15,8 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use argh::FromArgs;
 use openssl::{
-    bn::BigNum,
-    ec::{EcGroup, EcKey},
     pkey::{PKey, Public},
     rand::rand_bytes,
-    rsa::Rsa,
     symm::Cipher,
 };
 use pem::{EncodeConfig, LineEnding, Pem};
@@ -135,24 +132,8 @@ impl TryFrom<&TpmtPublic> for AttestationKey {
             "invalid AK policy"
         );
         let key = match public.object_type {
-            TpmAlgId::Rsa => {
-                let rsa = TpmRsaExternalKey::try_from(public)?;
-                let n = BigNum::from_slice(rsa.public_key().as_ref())?;
-                ensure!(
-                    n.is_odd() && n.num_bits() == i32::from(rsa.key_bits().value()),
-                    "invalid AK modulus"
-                );
-                PKey::from_rsa(Rsa::from_public_components(n, BigNum::from_u32(65537)?)?)?
-            }
-            TpmAlgId::Ecc => {
-                let ecc = TpmEccExternalKey::try_from(public)?;
-                let group = EcGroup::from_curve_name(ecc.curve().try_into()?)?;
-                let x = BigNum::from_slice(ecc.unique().x.as_ref())?;
-                let y = BigNum::from_slice(ecc.unique().y.as_ref())?;
-                let key = EcKey::from_public_key_affine_coordinates(&group, &x, &y)?;
-                key.check_key()?;
-                PKey::from_ec_key(key)?
-            }
+            TpmAlgId::Rsa => PKey::try_from(&TpmRsaExternalKey::try_from(public)?)?,
+            TpmAlgId::Ecc => PKey::try_from(&TpmEccExternalKey::try_from(public)?)?,
             _ => bail!("invalid AK type"),
         };
         Ok(Self {
