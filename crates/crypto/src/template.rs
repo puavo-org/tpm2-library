@@ -243,15 +243,15 @@ impl TryFrom<&TpmtPublic> for TpmPublicTemplate {
             _ => TpmtSymDefObject::default(),
         };
 
-        Self::new()
-            .with_public(public.unique.clone(), public.parameters)
-            .map(|template| {
-                template
-                    .with_name_alg(name_alg)
-                    .with_object_attributes(public.object_attributes)
-                    .with_auth_policy(public.auth_policy)
-                    .with_symmetric(symmetric)
-            })
+        let template = Self::new().with_public(public.unique.clone(), public.parameters)?;
+        if template.object_type() != public.object_type {
+            return Err(TpmCryptoError::InvalidObjectType);
+        }
+        Ok(template
+            .with_name_alg(name_alg)
+            .with_object_attributes(public.object_attributes)
+            .with_auth_policy(public.auth_policy)
+            .with_symmetric(symmetric))
     }
 }
 
