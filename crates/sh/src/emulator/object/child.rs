@@ -204,12 +204,11 @@ impl Child {
 impl Primary {
     pub(super) fn create(
         &self,
-        request: &TpmCreateCommand,
+        request: &mut TpmCreateCommand,
         pcrs: &PcrBank,
         locality: u8,
     ) -> Result<TpmCreateResponse, TpmRc> {
-        let mut out_public = request.in_public.clone();
-        let template = Template::validate(&out_public)?;
+        let template = Template::validate(&request.in_public)?;
         let hash = template.hash();
         let parent = &self.public;
         let creation = TpmsCreationData {
@@ -222,14 +221,14 @@ impl Primary {
             outside_info: request.outside_info,
         };
         let creation_hash = ObjectStore::creation_hash(&creation, hash)?;
-        let plaintext = template.create(&mut out_public, &request.in_sensitive.inner)?;
-        let name = tpm_make_name(&out_public).map_err(|_| Emulator::FAILURE)?;
+        let plaintext = template.create(&mut request.in_public, &request.in_sensitive.inner)?;
+        let name = tpm_make_name(&request.in_public).map_err(|_| Emulator::FAILURE)?;
         let out_private =
             WrappingKey::derive(self.id.hash, self.seed.as_ref(), &name)?.wrap(&plaintext)?;
         Ok(TpmCreateResponse {
             handles: [],
             out_private,
-            out_public,
+            out_public: std::mem::take(&mut request.in_public),
             creation_data: Tpm2bCreationData { inner: creation },
             creation_hash,
             creation_ticket: self.ticket(&name, &creation_hash)?,

@@ -16,6 +16,7 @@ use self::{
     pcr::PcrBank,
     session::{Authorization, SessionStore},
 };
+use crate::command::clear_sensitive;
 
 use openssl::{hash, rand};
 use tpm2_crypto::TpmHash;
@@ -144,11 +145,19 @@ impl Emulator {
         }
         let auth = Authorization::check(self, cmd, cc)?;
         let cmd = auth.command(cmd, buf)?;
-        let response = self.run_command(cmd, cc, locality)?;
+        let mut response = self.run_command(cmd, cc, locality)?;
         buf.zeroize();
         let mut writer = TpmWriter::new(buf);
         let rc = TpmRc::Fmt0(TpmRcBase::Success);
-        tpm_marshal_response(&response, rc, &auth.responses, &mut writer).map_err(|err| {
+        let result = tpm_marshal_response(&response, rc, &auth.responses, &mut writer);
+        match &mut response {
+            TpmResponseValue::Unseal(reply) => reply.out_data.as_mut().zeroize(),
+            TpmResponseValue::ActivateCredential(reply) => reply.cert_info.as_mut().zeroize(),
+            TpmResponseValue::GetRandom(reply) => reply.random_bytes.as_mut().zeroize(),
+            TpmResponseValue::ContextSave(reply) => reply.context.context_blob.as_mut().zeroize(),
+            _ => {}
+        }
+        result.map_err(|err| {
             log::error!("cannot marshal TPM response: {err}");
             Self::FAILURE
         })?;
@@ -297,33 +306,29 @@ impl Emulator {
         locality: u8,
     ) -> Result<TpmResponseValue, TpmRc> {
         match cc {
-            TpmCc::FlushContext => {
-                let request = cmd
-                    .unmarshal::<TpmFlushContextCommand>()
-                    .map_err(Self::parameter_error)?;
-                if !self.sessions.flush(request.flush_handle.value()) {
-                    self.objects.flush(request.flush_handle.value())?;
-                }
-                Ok(TpmResponseValue::FlushContext(
-                    TpmFlushContextResponse::default(),
-                ))
-            }
+            TpmCc::FlushContext => self
+                .flush_context(cmd.unmarshal().map_err(Self::parameter_error)?)
+                .map(TpmResponseValue::FlushContext),
             TpmCc::ContextSave => self
                 .objects
                 .save_context(cmd.unmarshal().map_err(Self::parameter_error)?)
                 .map(TpmResponseValue::ContextSave),
-            TpmCc::ContextLoad => self
-                .objects
-                .load_context(&cmd.unmarshal().map_err(Self::parameter_error)?)
-                .map(TpmResponseValue::ContextLoad),
+            TpmCc::ContextLoad => {
+                let mut request = cmd.unmarshal().map_err(Self::parameter_error)?;
+                let result = self.objects.load_context(&request);
+                request.context.context_blob.as_mut().zeroize();
+                result.map(TpmResponseValue::ContextLoad)
+            }
             TpmCc::Create => {
-                let request = cmd
+                let mut request = cmd
                     .unmarshal::<TpmCreateCommand>()
                     .map_err(Self::parameter_error)?;
-                self.profile.check_public(&request.in_public)?;
-                self.objects
-                    .create(&request, &self.pcrs, locality)
-                    .map(TpmResponseValue::Create)
+                let result = self
+                    .profile
+                    .check_public(&request.in_public)
+                    .and_then(|()| self.objects.create(&mut request, &self.pcrs, locality));
+                clear_sensitive(&mut request.in_sensitive);
+                result.map(TpmResponseValue::Create)
             }
             TpmCc::Load => {
                 let request = cmd
@@ -365,13 +370,15 @@ impl Emulator {
                 )
                 .map(TpmResponseValue::VerifySignature),
             TpmCc::CreatePrimary => {
-                let request = cmd
+                let mut request = cmd
                     .unmarshal::<TpmCreatePrimaryCommand>()
                     .map_err(Self::parameter_error)?;
-                self.profile.check_public(&request.in_public)?;
-                self.objects
-                    .create_primary(&request, &self.pcrs, locality)
-                    .map(TpmResponseValue::CreatePrimary)
+                let result = self
+                    .profile
+                    .check_public(&request.in_public)
+                    .and_then(|()| self.objects.create_primary(&request, &self.pcrs, locality));
+                clear_sensitive(&mut request.in_sensitive);
+                result.map(TpmResponseValue::CreatePrimary)
             }
             TpmCc::NvReadPublic => self
                 .objects
@@ -391,6 +398,17 @@ impl Emulator {
                 .map(TpmResponseValue::EvictControl),
             _ => Err(TpmRc::Fmt0(TpmRcBase::CommandCode)),
         }
+    }
+
+    fn flush_context(
+        &mut self,
+        request: TpmFlushContextCommand,
+    ) -> Result<TpmFlushContextResponse, TpmRc> {
+        let handle = request.flush_handle.value();
+        if !self.sessions.flush(handle) {
+            self.objects.flush(handle)?;
+        }
+        Ok(TpmFlushContextResponse::default())
     }
 
     fn get_random(&self, request: TpmGetRandomCommand) -> Result<TpmGetRandomResponse, TpmRc> {

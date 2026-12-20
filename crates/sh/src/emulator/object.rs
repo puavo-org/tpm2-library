@@ -404,7 +404,7 @@ impl ObjectStore {
 
     pub(super) fn create(
         &self,
-        request: &TpmCreateCommand,
+        request: &mut TpmCreateCommand,
         pcrs: &PcrBank,
         locality: u8,
     ) -> Result<TpmCreateResponse, TpmRc> {
