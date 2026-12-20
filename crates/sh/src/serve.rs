@@ -2,17 +2,12 @@
 // Copyright (c) 2026 Jarkko Sakkinen
 
 use crate::{
-    TEARDOWN,
     cli::UsageError,
     emulator::{PersistentEmulator, Profile},
 };
 use anyhow::{Context, Result};
 use argh::FromArgs;
-use std::{
-    io::{self, Write},
-    path::PathBuf,
-};
-use tpm2_service::{qemu::Qemu, vtpm_proxy::VtpmProxy};
+use std::path::PathBuf;
 
 /// Run the emulator.
 #[derive(FromArgs, Debug)]
@@ -73,14 +68,6 @@ impl Serve {
         let issuer = self.ca_cert.as_deref().zip(self.ca_key.as_deref());
         let mut emulator = PersistentEmulator::open(directory, self.startup_clear, profile, issuer)
             .with_context(|| format!("cannot open emulator state in {}", directory.display()))?;
-        if let Some(socket) = &self.socket {
-            return Qemu::serve(socket, &mut emulator, &TEARDOWN)
-                .with_context(|| format!("cannot serve QEMU on {}", socket.display()));
-        }
-        let (proxy, device) = VtpmProxy::create().context("cannot create TPM via /dev/vtpmx")?;
-        writeln!(io::stdout().lock(), "/dev/tpm{}", device.number)?;
-        proxy
-            .run(&mut emulator, &TEARDOWN)
-            .context("serving Linux vTPM proxy")
+        crate::host::serve::run(self.socket.as_deref(), &mut emulator)
     }
 }

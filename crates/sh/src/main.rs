@@ -21,6 +21,7 @@ pub mod command;
 mod emulator;
 pub mod error;
 pub mod handle;
+mod host;
 pub mod io;
 pub mod pcr;
 #[cfg(all(target_os = "linux", feature = "selftest"))]
@@ -219,14 +220,11 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from)
         });
-        #[cfg(unix)]
-        let transport = tpm2_device::TpmPosixDevice::builder()
-            .with_path(&cli.device)
-            .with_interrupted(|| TEARDOWN.load(Ordering::Relaxed))
-            .build()
-            .map_err(device_err)?;
-        #[cfg(windows)]
-        let transport = tpm2_device::TpmTbsDevice::open().map_err(device_err)?;
+        let transport = host::io::open_transport(
+            #[cfg(unix)]
+            &cli.device,
+        )
+        .map_err(device_err)?;
         let mut device = TpmDevice::new(Box::new(transport));
         run_task(
             command,

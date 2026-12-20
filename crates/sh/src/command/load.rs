@@ -15,8 +15,6 @@ use crate::{
 use anyhow::{Context, Result, anyhow};
 use argh::FromArgs;
 use std::path::PathBuf;
-#[cfg(target_os = "linux")]
-use tpm2_protocol::data::TpmHt;
 use tpm2_protocol::{
     TpmUnmarshal,
     data::{Tpm2bEncryptedSecret, Tpm2bPrivate, Tpm2bPublic, TpmCc, TpmtPublic},
@@ -52,11 +50,9 @@ pub(super) fn replay_policy(
 }
 
 /// The `blobauth` length decoded from hex by the kernel.
-pub(super) const KERNEL_BLOBAUTH_HEX_SIZE: usize = 20;
+pub(crate) const KERNEL_BLOBAUTH_HEX_SIZE: usize = 20;
 /// The longest `blobauth` passed verbatim to the kernel.
-pub(super) const KERNEL_BLOBAUTH_MAX_SIZE: usize = 64;
-#[cfg(target_os = "linux")]
-const KERNEL_BLOB_MAX_SIZE: usize = 2048;
+pub(crate) const KERNEL_BLOBAUTH_MAX_SIZE: usize = 64;
 
 /// Load an object from a PEM/DER TPMKey.
 #[derive(FromArgs, Debug)]
@@ -201,10 +197,10 @@ impl Load {
         writer: &mut dyn std::io::Write,
         signer: Option<&tpm2_vtpm::VtpmPolicyAuthorizeCommand>,
     ) -> Result<()> {
-        use std::ffi::CString;
-        use tpm2_protocol::data::TpmaObject;
+        use crate::host::command::load::add_trusted_key;
+        use tpm2_protocol::data::{TpmHt, TpmaObject};
         use tpm2_tpmkey::TpmKeyType;
-        use zeroize::Zeroizing;
+
         if tpm_key.kind() != TpmKeyType::SealedData {
             return Err(anyhow!("kernel trusted keys require sealed data"));
         }
@@ -238,7 +234,7 @@ impl Load {
             policy::KernelPolicy::check(&public, &tpm_key, signer)?
         };
 
-        let blobauth = Zeroizing::new(match &self.password {
+        let auth = match &self.password {
             Some(password) => {
                 if matches!(password, SealedPassword::File(_))
                     && !tpm_key.policy().is_empty()
@@ -251,56 +247,15 @@ impl Load {
                         "expected a policy requiring authvalue() without password-only access"
                     ));
                 }
-                kernel_blobauth(password.bytes())?
+                password.bytes()
             }
             None if uses_auth && !tpm_key.empty_auth() => {
                 return Err(anyhow!("sealed object requires --password"));
             }
-            None => String::new(),
-        });
-
-        // Strip the optional description for older kernels, but preserve
-        // both policy sequences and the original sealed object.
-        let der = tpm_key
-            .with_parent(self.parent.handle())
-            .with_description(None)
-            .to_der()?;
-        anyhow::ensure!(
-            der.len() <= KERNEL_BLOB_MAX_SIZE,
-            "kernel TPMKey exceeds {KERNEL_BLOB_MAX_SIZE} bytes"
-        );
-        let mut payload = Zeroizing::new(format!("load {}", hex::encode(der)));
-        if !blobauth.is_empty() {
-            payload.push_str(" blobauth=");
-            payload.push_str(&blobauth);
-        }
-
-        let type_c = CString::new("trusted")
-            .map_err(|_| anyhow!("invalid input: type contains null byte"))?;
-        let desc_c =
-            CString::new(name).map_err(|_| anyhow!("invalid input: name contains null byte"))?;
-        let ret = unsafe {
-            libc::syscall(
-                libc::SYS_add_key,
-                type_c.as_ptr(),
-                desc_c.as_ptr(),
-                payload.as_ptr().cast::<libc::c_void>(),
-                payload.len(),
-                libc::KEY_SPEC_USER_KEYRING,
-            )
+            None => &[],
         };
-
-        if ret < 0 {
-            let error = std::io::Error::last_os_error();
-            if error.raw_os_error() == Some(libc::ENODEV) {
-                return Err(error).context(
-                    "kernel trusted-key backend unavailable; check CONFIG_TRUSTED_KEYS and CONFIG_TRUSTED_KEYS_TPM",
-                );
-            }
-            return Err(error).context("failed to add trusted key to the user keyring");
-        }
-
-        writeln!(writer, "{ret}")?;
+        let serial = add_trusted_key(name, tpm_key.with_parent(self.parent.handle()), auth)?;
+        writeln!(writer, "{serial}")?;
         Ok(())
     }
 
@@ -327,35 +282,4 @@ impl Load {
         }
         Ok(private)
     }
-}
-
-/// Encodes an authorization value as the kernel `blobauth` option.
-///
-/// The kernel decodes 40 hex digits to 20 bytes, and otherwise copies up to 64
-/// bytes of a whitespace-separated option verbatim.
-#[cfg(target_os = "linux")]
-fn kernel_blobauth(auth: &[u8]) -> Result<String> {
-    // The TPM removes trailing zeros from an authValue.
-    let len = auth
-        .iter()
-        .rposition(|&byte| byte != 0)
-        .map_or(0, |index| index + 1);
-    let (auth, _) = auth.split_at(len);
-
-    if auth.len() == KERNEL_BLOBAUTH_HEX_SIZE {
-        return Ok(hex::encode(auth));
-    }
-
-    if auth.len() <= KERNEL_BLOBAUTH_MAX_SIZE
-        && auth.len() != 2 * KERNEL_BLOBAUTH_HEX_SIZE
-        && auth.iter().all(u8::is_ascii_graphic)
-    {
-        return Ok(auth.iter().copied().map(char::from).collect());
-    }
-
-    Err(anyhow!(
-        "password cannot be passed to the kernel: use {KERNEL_BLOBAUTH_HEX_SIZE} bytes, or \
-         printable ASCII of at most {KERNEL_BLOBAUTH_MAX_SIZE} characters other than {}",
-        2 * KERNEL_BLOBAUTH_HEX_SIZE
-    ))
 }
