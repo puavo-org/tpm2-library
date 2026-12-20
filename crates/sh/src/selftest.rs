@@ -30,6 +30,7 @@ use anyhow::{Context, Result, anyhow, ensure};
 use argh::FromArgs;
 use std::{
     io::Write,
+    num::NonZeroU32,
     panic::AssertUnwindSafe,
     path::{Path, PathBuf},
     sync::atomic::Ordering,
@@ -57,12 +58,12 @@ pub struct Selftest {
     seed: Option<u64>,
 
     /// number of cases (default: 8)
-    #[argh(option, default = "8")]
-    cases: u32,
+    #[argh(option)]
+    cases: Option<NonZeroU32>,
 
     /// steps per case (default: 16)
-    #[argh(option, default = "16")]
-    steps: u32,
+    #[argh(option)]
+    steps: Option<NonZeroU32>,
 }
 
 fn parse_seed(value: &str) -> Result<u64, String> {
@@ -230,8 +231,10 @@ impl Selftest {
         let start = Snapshot::take(shell.device)?;
         let physical = handle_rows(&shell.command(&["read"])?);
         let mut summary = Summary::default();
+        let cases = self.cases.map_or(8, NonZeroU32::get);
+        let steps = self.steps.map_or(16, NonZeroU32::get);
 
-        for index in 0..self.cases {
+        for index in 0..cases {
             if TEARDOWN.load(Ordering::Relaxed) {
                 summary.interrupted = true;
                 break;
@@ -246,7 +249,7 @@ impl Selftest {
                 Shell::new(device),
                 &case_dir,
                 case_seed,
-                self.steps,
+                steps,
                 journal,
             );
             let rollback = journal.rollback_case(device, &start);
@@ -263,8 +266,7 @@ impl Selftest {
             };
             writeln!(
                 out,
-                "case {number}/{}: {mode} {verdict} after {} steps in {:.1}s",
-                self.cases,
+                "case {number}/{cases}: {mode} {verdict} after {} steps in {:.1}s",
                 report.steps,
                 started.elapsed().as_secs_f64()
             )?;
@@ -278,8 +280,7 @@ impl Selftest {
                 }
                 writeln!(
                     out,
-                    "  replay: tpm2sh selftest --seed {case_seed:#018x} --cases 1 --steps {}",
-                    self.steps
+                    "  replay: tpm2sh selftest --seed {case_seed:#018x} --cases 1 --steps {steps}"
                 )?;
             } else if report.interrupted {
                 summary.interrupted = true;
