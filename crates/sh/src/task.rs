@@ -35,7 +35,7 @@ use tpm2_protocol::{
 };
 use tpm2_tpmkey::{TpmKeyAuthPolicy, TpmKeyPolicyCommand};
 use tpm2_vtpm::{VtpmCache, VtpmPolicyCommand, VtpmPolicySecretCommand};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Interface for reporting progress of long-running TPM operations.
 pub trait TaskStateProgress {
@@ -48,6 +48,15 @@ pub enum Auth {
     Password(Tpm2bAuth),
     Hmac(Tpm2bAuth),
     Policy(TpmHandle),
+}
+
+impl Drop for Auth {
+    fn drop(&mut self) {
+        match self {
+            Self::Password(value) | Self::Hmac(value) => value.as_mut().zeroize(),
+            Self::Policy(_) => {}
+        }
+    }
 }
 
 impl fmt::Debug for Auth {

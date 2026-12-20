@@ -355,6 +355,13 @@ impl<const CAPACITY: usize> AsRef<[u8]> for TpmBuffer<CAPACITY> {
     }
 }
 
+impl<const CAPACITY: usize> AsMut<[u8]> for TpmBuffer<CAPACITY> {
+    fn as_mut(&mut self) -> &mut [u8] {
+        // SAFETY: As in Deref, only the initialized prefix is exposed.
+        unsafe { self.data[..usize::from(self.size)].assume_init_mut() }
+    }
+}
+
 impl<const CAPACITY: usize> Debug for TpmBuffer<CAPACITY> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "TpmBuffer(")?;
