@@ -3,9 +3,9 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
 use super::{
-    Tpm2bAuth, Tpm2bDigest, TpmAlgId, TpmHt, TpmRh, TpmSt, TpmaObject, TpmuHa, TpmuKdfScheme,
-    TpmuKeyedhashScheme, TpmuNvPublic2, TpmuPublicId, TpmuPublicParms, TpmuSensitiveComposite,
-    TpmuSigScheme, TpmuSymKeyBits, TpmuSymMode,
+    Tpm2bAuth, Tpm2bDigest, TpmAlgId, TpmHt, TpmRh, TpmSt, TpmaObject, TpmiRhHierarchy, TpmuHa,
+    TpmuKdfScheme, TpmuKeyedhashScheme, TpmuNvPublic2, TpmuPublicId, TpmuPublicParms,
+    TpmuSensitiveComposite, TpmuSigScheme, TpmuSymKeyBits, TpmuSymMode, TpmuTkVerifiedMeta,
 };
 use crate::{
     TpmError, TpmMarshal, TpmResult, TpmSized, TpmUnmarshal, TpmUnmarshalTagged, TpmWriter,
@@ -467,17 +467,136 @@ tpm_struct! {
     }
 }
 
+/// The hierarchy and metadata of a [`TpmtTkVerified`]. The metadata sets the tag.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct TpmVerifiedHeader {
+    hierarchy: TpmiRhHierarchy,
+    metadata: TpmuTkVerifiedMeta,
+}
+
+impl TpmVerifiedHeader {
+    const METADATA_OFFSET: usize = TpmSt::SIZE + TpmiRhHierarchy::SIZE;
+
+    /// Constructs a verification ticket header.
+    ///
+    /// # Errors
+    ///
+    /// Rejects non-hierarchy handles and non-hash digest selectors.
+    pub fn new(hierarchy: TpmiRhHierarchy, metadata: TpmuTkVerifiedMeta) -> TpmResult<Self> {
+        let handle = hierarchy.value();
+        let standard = matches!(
+            TpmRh::try_from(handle),
+            Ok(TpmRh::Owner | TpmRh::Platform | TpmRh::Endorsement | TpmRh::Null)
+        );
+        let firmware = TpmRh::FwOwner.value()..=TpmRh::FwNull.value();
+        let svn = TpmRh::SvnOwnerBase.value()..=TpmRh::SvnNullBase.value() + u32::from(u16::MAX);
+        if !standard && !firmware.contains(&handle) && !svn.contains(&handle) {
+            return Err(TpmError::VariantNotAvailable {
+                offset: TpmSt::SIZE,
+                value: handle.into(),
+            });
+        }
+        if let TpmuTkVerifiedMeta::DigestVerified(alg) = metadata
+            && super::tpmu::digest_size(alg).is_none()
+        {
+            return Err(TpmError::VariantNotAvailable {
+                offset: Self::METADATA_OFFSET,
+                value: alg.value().into(),
+            });
+        }
+        Ok(Self {
+            hierarchy,
+            metadata,
+        })
+    }
+
+    /// Returns the hierarchy whose proof keys the ticket HMAC.
+    #[must_use]
+    pub const fn hierarchy(self) -> TpmiRhHierarchy {
+        self.hierarchy
+    }
+
+    /// Returns the verification operation and its metadata.
+    #[must_use]
+    pub const fn metadata(self) -> TpmuTkVerifiedMeta {
+        self.metadata
+    }
+}
+
+impl Default for TpmVerifiedHeader {
+    fn default() -> Self {
+        Self {
+            hierarchy: TpmRh::Null.value().into(),
+            metadata: TpmuTkVerifiedMeta::Verified,
+        }
+    }
+}
+
+impl TpmSized for TpmVerifiedHeader {
+    const SIZE: usize = Self::METADATA_OFFSET + TpmAlgId::SIZE;
+
+    fn len(&self) -> usize {
+        match self.metadata {
+            TpmuTkVerifiedMeta::DigestVerified(_) => Self::SIZE,
+            TpmuTkVerifiedMeta::Verified | TpmuTkVerifiedMeta::MessageVerified => {
+                Self::METADATA_OFFSET
+            }
+        }
+    }
+}
+
+impl TpmMarshal for TpmVerifiedHeader {
+    fn marshal(&self, writer: &mut TpmWriter) -> TpmResult<()> {
+        self.metadata.tag().marshal(writer)?;
+        self.hierarchy.marshal(writer)?;
+        if let TpmuTkVerifiedMeta::DigestVerified(alg) = self.metadata {
+            alg.marshal(writer)?;
+        }
+        Ok(())
+    }
+}
+
+impl TpmUnmarshal for TpmVerifiedHeader {
+    fn unmarshal(buffer: &[u8]) -> TpmResult<(Self, &[u8])> {
+        let (tag, rest) = TpmSt::unmarshal(buffer)?;
+        let (hierarchy, rest) =
+            TpmiRhHierarchy::unmarshal(rest).map_err(|e| e.rebase(TpmSt::SIZE))?;
+        let (metadata, rest) = match tag {
+            TpmSt::Verified => (TpmuTkVerifiedMeta::Verified, rest),
+            TpmSt::MessageVerified => (TpmuTkVerifiedMeta::MessageVerified, rest),
+            TpmSt::DigestVerified => {
+                let (alg, rest) =
+                    TpmAlgId::unmarshal(rest).map_err(|e| e.rebase(Self::METADATA_OFFSET))?;
+                (TpmuTkVerifiedMeta::DigestVerified(alg), rest)
+            }
+            _ => {
+                return Err(TpmError::VariantNotAvailable {
+                    offset: 0,
+                    value: tag.value().into(),
+                });
+            }
+        };
+        Ok((Self::new(hierarchy, metadata)?, rest))
+    }
+}
+
+impl<'a> crate::TpmField<'a> for TpmVerifiedHeader {
+    type View = Self;
+
+    fn cast_prefix_field(buf: &'a [u8]) -> TpmResult<(Self, &'a [u8])> {
+        Self::unmarshal(buf)
+    }
+}
+
 tpm_struct! {
     /// A ticket proving that the TPM verified a signature (`TPMT_TK_VERIFIED`).
     #[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
     wire: TpmtTkVerifiedWire,
     pub struct TpmtTkVerified {
-        /// The ticket type.
-        pub tag: TpmSt,
-        /// The hierarchy whose proof value keys the ticket HMAC.
-        pub hierarchy: TpmRh,
+        /// The verification operation, hierarchy and metadata.
+        pub header: TpmVerifiedHeader,
         /// The ticket HMAC.
-        pub digest: Tpm2bDigest,
+        pub hmac: Tpm2bDigest,
     }
 }
 

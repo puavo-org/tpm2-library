@@ -334,6 +334,8 @@ tpm_enum! {
         (AuthSecret, 0x8023, "TPM_ST_AUTH_SECRET"),
         (HashCheck, 0x8024, "TPM_ST_HASHCHECK"),
         (AuthSigned, 0x8025, "TPM_ST_AUTH_SIGNED"),
+        (MessageVerified, 0x8026, "TPM_ST_MESSAGE_VERIFIED"),
+        (DigestVerified, 0x8027, "TPM_ST_DIGEST_VERIFIED"),
     }
 }
 

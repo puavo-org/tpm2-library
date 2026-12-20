@@ -278,7 +278,7 @@ pub enum TpmuHaView<'a> {
 }
 
 /// Returns the digest size in bytes for a hash algorithm selector.
-fn digest_size(tag: TpmAlgId) -> Option<usize> {
+pub(super) fn digest_size(tag: TpmAlgId) -> Option<usize> {
     match tag {
         TpmAlgId::Sha1 => Some(20),
         TpmAlgId::Sha256_192 | TpmAlgId::Shake256_192 => Some(24),
@@ -603,6 +603,28 @@ tpmu_view!(TpmuSymModeView, TpmuSymMode, TpmAlgId {
     @null Null: TpmAlgId::Null;
 });
 
+/// Tag-selected verification ticket metadata (`TPMU_TK_VERIFIED_META`).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum TpmuTkVerifiedMeta {
+    /// `TPM2_VerifySignature`, without metadata.
+    Verified,
+    /// `TPM2_VerifySequenceComplete`, without metadata.
+    MessageVerified,
+    /// Hash algorithm used for `TPM2_VerifyDigestSignature`.
+    DigestVerified(TpmAlgId),
+}
+
+impl TpmuTkVerifiedMeta {
+    /// Returns the ticket tag that selects this metadata.
+    #[must_use]
+    pub const fn tag(self) -> TpmSt {
+        match self {
+            Self::Verified => TpmSt::Verified,
+            Self::MessageVerified => TpmSt::MessageVerified,
+            Self::DigestVerified(_) => TpmSt::DigestVerified,
+        }
+    }
+}
 /// A signature selected by scheme (`TPMU_SIGNATURE`).
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum TpmuSignature {

@@ -99,6 +99,23 @@ struct Primary {
     seed: Zeroizing<[u8; Emulator::DIGEST_SIZE]>,
 }
 
+fn ticket_digest(
+    proof: &[u8; Emulator::DIGEST_SIZE],
+    tag: TpmSt,
+    first: &[u8],
+    second: &[u8],
+) -> Result<Tpm2bDigest, TpmRc> {
+    let mut mac = [0; Emulator::DIGEST_SIZE];
+    let len = TpmHash::Sha256
+        .hmac_into(
+            proof,
+            &[&tag.value().to_be_bytes(), first, second],
+            &mut mac,
+        )
+        .map_err(|_| Emulator::FAILURE)?;
+    Tpm2bDigest::try_from(&mac[..len]).map_err(|_| Emulator::FAILURE)
+}
+
 impl Primary {
     fn generate(id: PrimaryId) -> Result<Self, TpmRc> {
         let key = match id.algorithm {
@@ -152,13 +169,7 @@ impl Primary {
         let digest = if self.id.hierarchy == TpmRh::Null {
             Tpm2bDigest::default()
         } else {
-            let mac = TpmHash::Sha256
-                .hmac(
-                    self.proof.as_ref(),
-                    &[&tag.value().to_be_bytes(), name, hash],
-                )
-                .map_err(|_| Emulator::FAILURE)?;
-            Tpm2bDigest::try_from(mac.as_slice()).map_err(|_| Emulator::FAILURE)?
+            ticket_digest(&self.proof, tag, name, hash)?
         };
         Ok(TpmtTkCreation {
             tag,

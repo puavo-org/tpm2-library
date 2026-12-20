@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{Emulator, Object, ObjectStore};
+use super::{Emulator, Object, ObjectStore, ticket_digest};
 use openssl::{bn::BigNum, ec::EcKey, ecdsa::EcdsaSig, memcmp, pkey::Public, rand::rand_bytes};
 use std::rc::Rc;
-use tpm2_crypto::{TpmHash, tpm_make_name};
+use tpm2_crypto::tpm_make_name;
 use tpm2_protocol::{
     data::{
         Tpm2bDigest, Tpm2bName, Tpm2bPublic, TpmAlgId, TpmEccCurve, TpmRc, TpmRcBase, TpmRcIndex,
-        TpmRh, TpmSt, TpmaObject, TpmtPublic, TpmtTkVerified, TpmuAsymScheme, TpmuPublicId,
-        TpmuPublicParms, TpmuSignature,
+        TpmRh, TpmVerifiedHeader, TpmaObject, TpmtPublic, TpmtTkVerified, TpmuAsymScheme,
+        TpmuPublicId, TpmuPublicParms, TpmuSignature, TpmuTkVerifiedMeta,
     },
     frame::{
         TpmLoadExternalCommand, TpmLoadExternalResponse, TpmReadPublicResponse,
@@ -130,19 +130,11 @@ impl ObjectStore {
         name: &Tpm2bName,
     ) -> Result<TpmtTkVerified, TpmRc> {
         let proof = self.verification_proof.as_ref().ok_or(Self::TICKET)?;
-        let tag = TpmSt::Verified;
-        let mut mac = [0; Emulator::DIGEST_SIZE];
-        TpmHash::Sha256
-            .hmac_into(
-                proof.as_ref(),
-                &[&tag.value().to_be_bytes(), digest, name],
-                &mut mac,
-            )
-            .map_err(|_| Emulator::FAILURE)?;
+        let metadata = TpmuTkVerifiedMeta::Verified;
         Ok(TpmtTkVerified {
-            tag,
-            hierarchy: TpmRh::Owner,
-            digest: Tpm2bDigest::try_from(mac.as_slice()).map_err(|_| Emulator::FAILURE)?,
+            header: TpmVerifiedHeader::new(TpmRh::Owner.value().into(), metadata)
+                .map_err(|_| Emulator::FAILURE)?,
+            hmac: ticket_digest(proof, metadata.tag(), digest, name)?,
         })
     }
 
@@ -179,10 +171,9 @@ impl ObjectStore {
         name: &Tpm2bName,
     ) -> Result<(), TpmRc> {
         let expected = self.verified_ticket(digest, name)?;
-        if ticket.tag != expected.tag
-            || ticket.hierarchy != expected.hierarchy
-            || ticket.digest.len() != expected.digest.len()
-            || !memcmp::eq(&ticket.digest, &expected.digest)
+        if ticket.header != expected.header
+            || ticket.hmac.len() != expected.hmac.len()
+            || !memcmp::eq(&ticket.hmac, &expected.hmac)
         {
             return Err(Self::TICKET);
         }
