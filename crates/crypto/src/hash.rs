@@ -280,16 +280,14 @@ impl TpmHash {
             return Err(TpmCryptoError::MissingKey);
         }
         let md = self.fixed_md()?;
-        let public_key = PKey::hmac(key).map_err(TpmCryptoError::Openssl)?;
-        let mut signer = Signer::new(md, &public_key).map_err(TpmCryptoError::Openssl)?;
+        let key = PKey::hmac(key)?;
+        let mut signer = Signer::new(md, &key)?;
         for chunk in data_chunks {
-            signer.update(chunk).map_err(TpmCryptoError::Openssl)?;
+            signer.update(chunk)?;
         }
-        let len = signer.len().map_err(TpmCryptoError::Openssl)?;
+        let len = signer.len()?;
         check_output_len(output, len)?;
-        signer
-            .sign(&mut output[..len])
-            .map_err(TpmCryptoError::Openssl)
+        Ok(signer.sign(&mut output[..len])?)
     }
 
     /// Verifies an HMAC signature over a series of data chunks.
@@ -385,7 +383,7 @@ impl TpmHash {
         let mut counter: u32 = 1;
 
         let md = self.fixed_md()?;
-        let pkey = PKey::hmac(hmac_key).map_err(TpmCryptoError::Openssl)?;
+        let pkey = PKey::hmac(hmac_key)?;
         let mut offset = 0;
         let mut block = Zeroizing::new([0; MAX_DIGEST_SIZE]);
         let block_len = self.size();
@@ -401,13 +399,11 @@ impl TpmHash {
                 key_bits_bytes.as_slice(),
             ];
 
-            let mut signer = Signer::new(md, &pkey).map_err(TpmCryptoError::Openssl)?;
+            let mut signer = Signer::new(md, &pkey)?;
             for chunk in &hmac_payload {
-                signer.update(chunk).map_err(TpmCryptoError::Openssl)?;
+                signer.update(chunk)?;
             }
-            let len = signer
-                .sign(&mut block[..block_len])
-                .map_err(TpmCryptoError::Openssl)?;
+            let len = signer.sign(&mut block[..block_len])?;
 
             let remaining = key_bytes - offset;
             let to_take = remaining.min(len);
@@ -478,7 +474,7 @@ impl TpmHash {
 
         let mut counter: u32 = 1;
         let md = self.md()?;
-        let mut hasher = MdCtx::new().map_err(TpmCryptoError::Openssl)?;
+        let mut hasher = MdCtx::new()?;
         let mut block = Zeroizing::new([0; MAX_DIGEST_SIZE]);
         let mut offset = 0;
 
@@ -493,11 +489,9 @@ impl TpmHash {
                 context_v,
             ];
 
-            hasher.digest_init(md).map_err(TpmCryptoError::Openssl)?;
+            hasher.digest_init(md)?;
             for chunk in &digest_payload {
-                hasher
-                    .digest_update(chunk)
-                    .map_err(TpmCryptoError::Openssl)?;
+                hasher.digest_update(chunk)?;
             }
             let len = self.finalize(&mut hasher, &mut *block)?;
 
