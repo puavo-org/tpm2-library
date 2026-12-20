@@ -12,6 +12,7 @@ use tpm2_protocol::{
     data::{Tpm2bAuth, Tpm2bDigest, Tpm2bName, TpmAlgId, TpmHt, TpmsAuthCommand},
     frame::TpmFrame,
 };
+use zeroize::Zeroizing;
 
 /// Inputs to [`crate::TpmDevice::transmit_authorized_with`] for one HMAC command.
 /// Neither the authorization value nor the Names are retained by the session.
@@ -47,11 +48,8 @@ impl TpmHmacSession {
             return Err(TpmDeviceError::InvalidNames(cc));
         }
 
-        let mut bytes = [0; TPM_MAX_COMMAND_SIZE + MAX_HANDLES * Tpm2bName::SIZE];
-        let mut writer = TpmWriter::new(&mut bytes);
-        writer
-            .write_bytes(&cc.value().to_be_bytes())
-            .map_err(TpmDeviceError::Marshal)?;
+        let mut hasher = hash.hasher()?;
+        hasher.update(&cc.value().to_be_bytes())?;
         let mut names = names.iter();
         for handle in handles {
             let name = match TpmHt::try_from(handle[0]) {
@@ -72,15 +70,18 @@ impl TpmHmacSession {
                 }
                 _ => return Err(TpmDeviceError::InvalidNames(cc)),
             };
-            writer.write_bytes(name).map_err(TpmDeviceError::Marshal)?;
+            hasher.update(name)?;
         }
         if names.next().is_some() {
             return Err(TpmDeviceError::InvalidNames(cc));
         }
+        let mut parameters = Zeroizing::new([0; TPM_MAX_COMMAND_SIZE]);
+        let mut writer = TpmWriter::new(&mut *parameters);
         command
             .marshal_parameters(&mut writer)
             .map_err(TpmDeviceError::Marshal)?;
-        Ok(hash.digest_tpm2b(&[writer.as_bytes()])?)
+        hasher.update(writer.as_bytes())?;
+        Ok(hasher.finish()?)
     }
 
     pub(super) fn prepare_hmac(

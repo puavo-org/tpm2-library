@@ -18,8 +18,8 @@ use tpm2_device::{
 };
 use tpm2_protocol::{
     TpmWriter,
-    basic::{TpmHandle, TpmInt32},
-    constant::TPM_MAX_COMMAND_SIZE,
+    basic::{TpmHandle, TpmInt32, TpmList},
+    constant::{MAX_HANDLES, TPM_MAX_COMMAND_SIZE},
     data::{
         Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bNonce,
         Tpm2bNvPublic, Tpm2bPrivate, Tpm2bPublic, TpmAlgId, TpmCc, TpmHt, TpmRcBase, TpmRh, TpmSt,
@@ -468,18 +468,21 @@ impl TaskState<'_> {
         command: &(impl TpmFrame + AsRef<[TpmHandle]>),
         auth_value: &Tpm2bAuth,
     ) -> Result<&'device TpmResponse> {
-        let mut names = Vec::new();
+        let mut names = TpmList::<Tpm2bName, MAX_HANDLES>::new();
         for &handle in command.as_ref() {
-            if let Some(name) = self.names.get(&handle) {
-                names.push(*name);
+            let name = if let Some(&name) = self.names.get(&handle) {
+                name
             } else if matches!(
                 TpmHt::from_handle(handle.value()),
                 Some(TpmHt::Transient | TpmHt::Persistent)
             ) {
                 let (public, name) = device.read_public(handle).map_err(device_err)?;
                 self.remember_object_name(handle, &public, name)?;
-                names.push(name);
-            }
+                name
+            } else {
+                continue;
+            };
+            names.try_push(name)?;
         }
         let session = self.hmac_session(device)?;
         let input = TpmHmacAuth {
