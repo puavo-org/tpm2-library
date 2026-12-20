@@ -8,8 +8,8 @@ use argh::FromArgs;
 use tpm2_protocol::data::TpmRc;
 
 fn parse_rc(rc_str: &str) -> Result<TpmRc, String> {
-    let rc_u32 = parse_u32(rc_str).map_err(|_| "malformed value".to_string())?;
-    TpmRc::try_from(rc_u32).map_err(|_| "unknown discriminant".to_string())
+    let value = parse_u32(rc_str).map_err(|_| "expected decimal or 0x-prefixed hex")?;
+    TpmRc::try_from(value).map_err(|_| "unknown TPM return code".to_owned())
 }
 
 /// Decode a TPM return code.
@@ -20,7 +20,7 @@ fn parse_rc(rc_str: &str) -> Result<TpmRc, String> {
     help_triggers("-h", "--help", "help")
 )]
 pub struct ReturnCode {
-    /// return code in decimal or 0x-prefixed hexadecimal
+    /// decimal or 0x-prefixed hex
     #[argh(positional, from_str_fn(parse_rc))]
     pub rc: TpmRc,
 }
