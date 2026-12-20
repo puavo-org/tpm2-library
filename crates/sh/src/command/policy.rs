@@ -321,6 +321,14 @@ impl ObjectPolicy {
         })
     }
 
+    pub fn key_digest(&self) -> Result<Tpm2bDigest> {
+        ensure!(
+            self.auth_value().is_none(),
+            "authvalue() is supported only by seal"
+        );
+        Ok(self.digest)
+    }
+
     pub fn auth_value(&self) -> Option<usize> {
         self.common
             .iter()

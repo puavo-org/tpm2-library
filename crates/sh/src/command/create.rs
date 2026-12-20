@@ -145,12 +145,8 @@ impl Create {
 
         let policy =
             ObjectPolicy::compile(&self.policy, task_state, device, self.algorithm.name_alg())?;
-        anyhow::ensure!(
-            policy.auth_value().is_none(),
-            "authvalue() is supported only by seal"
-        );
         let public_area =
-            resolve_public_template(&self.algorithm, object_attributes, policy.digest)?;
+            resolve_public_template(&self.algorithm, object_attributes, policy.key_digest()?)?;
 
         let create_cmd = TpmCreateCommand {
             in_sensitive: Tpm2bSensitiveCreate {

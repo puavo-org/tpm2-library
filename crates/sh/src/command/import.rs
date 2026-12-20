@@ -100,11 +100,7 @@ impl Task for Import {
             device,
             public.name_alg,
         )?;
-        ensure!(
-            policy.auth_value().is_none(),
-            "authvalue() is supported only by seal"
-        );
-        public.auth_policy = policy.digest;
+        public.auth_policy = policy.key_digest()?;
         let object_name = tpm_make_name(&public)?;
         let sensitive = Tpm2bSensitive::from(TpmtSensitive {
             sensitive_type: public.object_type,

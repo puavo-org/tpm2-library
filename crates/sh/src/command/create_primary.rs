@@ -147,12 +147,8 @@ impl CreatePrimary {
         } else {
             ObjectPolicy::compile(&self.policy, task_state, device, self.algorithm.name_alg())?
         };
-        ensure!(
-            policy.auth_value().is_none(),
-            "authvalue() is supported only by seal"
-        );
         let mut public_area =
-            resolve_public_template(&self.algorithm, object_attributes, policy.digest)?;
+            resolve_public_template(&self.algorithm, object_attributes, policy.key_digest()?)?;
         if self.ek {
             public_area.unique = Self::ek_unique(public_area.object_type)?;
         }
