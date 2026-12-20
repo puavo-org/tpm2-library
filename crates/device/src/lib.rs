@@ -360,6 +360,17 @@ impl std::fmt::Debug for TpmDevice {
     }
 }
 
+// A password session carries the plaintext password in the HMAC field.
+struct PreparedAuth<const N: usize>([TpmsAuthCommand; N]);
+
+impl<const N: usize> Drop for PreparedAuth<N> {
+    fn drop(&mut self) {
+        for auth in &mut self.0 {
+            auth.hmac.as_mut().zeroize();
+        }
+    }
+}
+
 impl TpmDevice {
     const NO_SESSIONS: &'static [TpmsAuthCommand] = &[];
 
@@ -414,11 +425,12 @@ impl TpmDevice {
         authorization: &mut impl TpmAuthorization<A>,
         input: &A,
     ) -> Result<&TpmResponse, TpmDeviceError> {
-        let session = authorization
+        let prepared = PreparedAuth([authorization
             .prepare(command, input)
-            .inspect_err(|_| self.frame.zeroize())?;
-        self.exchange(command, std::slice::from_ref(&session), |response| {
-            let reply = TpmAuthorizationResponse::new(command.cc(), response, &session.nonce)?;
+            .inspect_err(|_| self.frame.zeroize())?]);
+        let sessions = &prepared.0;
+        self.exchange(command, sessions, |response| {
+            let reply = TpmAuthorizationResponse::new(command.cc(), response, &sessions[0].nonce)?;
             authorization.finish(&reply, input)
         })
     }
@@ -435,11 +447,11 @@ impl TpmDevice {
         policy: &mut TpmPolicySession,
     ) -> Result<&TpmResponse, TpmDeviceError> {
         self.frame.zeroize();
-        let sessions = [
-            first.prepare(command, input)?,
-            policy.prepare(command, &())?,
-        ];
-        self.exchange(command, &sessions, |response| {
+        let mut prepared =
+            PreparedAuth([first.prepare(command, input)?, TpmsAuthCommand::default()]);
+        prepared.0[1] = policy.prepare(command, &())?;
+        let sessions = &prepared.0;
+        self.exchange(command, sessions, |response| {
             let cc = command.cc();
             let (parameters, area) = response
                 .parameters_and_auth(cc)
