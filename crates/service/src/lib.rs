@@ -95,34 +95,28 @@
 //!
 //! # Host interfaces
 //!
-//! All three adapters require `std`. The `in-process` adapter connects an
-//! engine to `tpm2_device::TpmDevice` at locality zero. The `qemu` and
-//! `vtpm-proxy` adapters also require Linux.
+//! The adapters require `std`. `in-process` connects an engine to
+//! `tpm2_device::TpmDevice` at locality zero. Two adapters require Linux:
 //!
-//! - **Windows virtual driver:** Keep the [WDF request] alive through dispatch.
-//!   `METHOD_BUFFERED` uses one system buffer for both directions. Use separate
-//!   driver-owned reply storage and check the output limit before copying the
-//!   reply. Do not retry a command to recover from a short output buffer.
-//! - **Hyper-V guest:** [Enable-VMTPM] enables the built-in virtual TPM. It
-//!   does not register a custom engine. A VMM implementing a TPM command
-//!   response buffer (CRB) device must handle guest memory, registers and VM
-//!   lifecycle. Copy commands out of guest memory before dispatch. Drain work
-//!   before saving engine state with the VM.
-//! - **Linux vTPM proxy:** `vtpm_proxy::VtpmProxy` creates a TPM 2.0 device
-//!   through `/dev/vtpmx` or takes ownership of a [server descriptor]. It
-//!   handles `TPM2_CC_SET_LOCALITY` before dispatch and writes each reply in
-//!   one transaction. The kernel starts probing the new TPM immediately.
-//! - **QEMU:** `qemu::Qemu` receives a data socket over the [control channel].
-//!   Control messages select locality, stop or reset the service. The data
-//!   socket carries TPM commands and replies. The adapter does not implement
-//!   VM state migration.
-//! - **Confidential computing:** For an engine in an SGX enclave or a TDX
-//!   guest, treat host buffers and shared pages as untrusted. Bound the input
-//!   length and copy the command into private memory once. Validate and execute
-//!   that copy. Keep engine state and reply storage private and release only
-//!   the intended reply. The trusted endpoint must authenticate control
-//!   requests and protect saved state against disclosure, modification and
-//!   rollback. A TPM quote alone does not attest the enclave or trust domain.
+//! - `vtpm_proxy::VtpmProxy` creates a device via `/dev/vtpmx` or adopts a
+//!   [server descriptor]. The kernel probes the device immediately. The adapter
+//!   handles `TPM2_CC_SET_LOCALITY` and writes each reply in one transaction.
+//! - `qemu::Qemu` receives a data socket over the [control channel], which
+//!   handles locality, stop and reset requests. Migration is unsupported.
+//!
+//! For other hosts, keep command and reply storage separate:
+//!
+//! - **Windows:** Keep the [WDF request] alive through dispatch. With
+//!   `METHOD_BUFFERED`, check the output limit before copying the reply back
+//!   to the shared buffer. Never retry a command to fit a short buffer.
+//! - **Hyper-V:** [Enable-VMTPM] selects the built-in TPM, not a custom engine.
+//!   For a custom CRB device, copy commands out of guest memory before dispatch
+//!   and drain pending work before saving VM and engine state.
+//! - **SGX and TDX:** Bound the command length and copy untrusted input once.
+//!   Validate and execute the private copy. Expose only the completed reply.
+//!   Authenticate control requests and protect saved state against disclosure,
+//!   tampering and rollback. A TPM quote alone does not attest the enclave or
+//!   trust domain.
 //!
 //! [WDF request]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdfrequest/nf-wdfrequest-wdfrequestretrieveinputbuffer
 //! [Enable-VMTPM]: https://learn.microsoft.com/en-us/powershell/module/hyper-v/enable-vmtpm
