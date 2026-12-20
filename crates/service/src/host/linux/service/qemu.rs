@@ -169,7 +169,7 @@ impl Qemu {
         listen(listener, 1)?;
         log::info!("listening on {}", path.display());
         let mut fds = [PollFd::new(listener, PollFlags::IN)];
-        if crate::linux::wait(&mut fds, shutdown)? {
+        if super::wait(&mut fds, shutdown)? {
             return Ok(Some(listener.accept()?.0));
         }
         Ok(None)
@@ -293,7 +293,7 @@ impl Qemu {
                 Some(data) => &mut [control, PollFd::new(data, PollFlags::IN)],
                 None => &mut [control],
             };
-            if !crate::linux::wait(fds, shutdown)? {
+            if !super::wait(fds, shutdown)? {
                 return Ok(());
             }
             if !fds[0].revents().is_empty() {

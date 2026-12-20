@@ -163,7 +163,7 @@ impl VtpmProxy {
         let mut buffers = Zeroizing::new(std::vec![0; 2 * TPM_MAX_COMMAND_SIZE]);
         let (command, response) = buffers.split_at_mut(TPM_MAX_COMMAND_SIZE);
         let mut fds = [PollFd::new(&self.0, PollFlags::IN)];
-        while crate::linux::wait(&mut fds, shutdown)? {
+        while super::wait(&mut fds, shutdown)? {
             let len = retry_on_intr(|| read(&self.0, &mut *command)).map_err(io::Error::from)?;
             if len == 0 {
                 return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());

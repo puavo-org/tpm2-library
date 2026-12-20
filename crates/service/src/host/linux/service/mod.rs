@@ -3,11 +3,16 @@
 
 extern crate std;
 
+#[cfg(feature = "qemu")]
+pub mod qemu;
+#[cfg(feature = "vtpm-proxy")]
+pub mod vtpm_proxy;
+
 use core::sync::atomic::{AtomicBool, Ordering};
 use rustix::event::{PollFd, Timespec, poll};
 use std::io;
 
-pub(super) fn wait(fds: &mut [PollFd<'_>], shutdown: &AtomicBool) -> io::Result<bool> {
+fn wait(fds: &mut [PollFd<'_>], shutdown: &AtomicBool) -> io::Result<bool> {
     let timeout = Timespec {
         tv_sec: 0,
         tv_nsec: 250_000_000,

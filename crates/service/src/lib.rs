@@ -135,18 +135,16 @@ extern crate alloc;
 mod buffer;
 #[cfg(feature = "dispatcher")]
 mod dispatcher;
+#[cfg(all(target_os = "linux", any(feature = "qemu", feature = "vtpm-proxy")))]
+mod host;
 #[cfg(feature = "in-process")]
 pub mod in_process;
-#[cfg(all(target_os = "linux", any(feature = "qemu", feature = "vtpm-proxy")))]
-mod linux;
-#[cfg(all(target_os = "linux", feature = "qemu"))]
-pub mod qemu;
 mod reply;
 mod service;
-#[cfg(all(target_os = "linux", feature = "vtpm-proxy"))]
-pub mod vtpm_proxy;
 
 #[cfg(feature = "dispatcher")]
 pub use dispatcher::{Action, OperationId, TpmDispatcher, TpmDispatcherError};
+#[cfg(all(target_os = "linux", any(feature = "qemu", feature = "vtpm-proxy")))]
+pub use host::linux::service::*;
 pub use reply::TpmOutcome;
 pub use service::{TpmEngine, TpmLocality, TpmReset, TpmService, TpmServiceError};
