@@ -6,7 +6,7 @@ use crate::{
     cli::Task,
     command::{
         Load,
-        common::{SealedPassword, create_storage_primary, default_symmetric},
+        common::{SealedPassword, create_storage_primary, parse_auth_attributes},
         policy::{self, ObjectPolicy, PolicyArg},
     },
     handle::Parent,
@@ -22,9 +22,8 @@ use tpm2_protocol::{
     basic::TpmHandle,
     constant::MAX_SENSITIVE_DATA,
     data::{
-        Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bPublic, Tpm2bSensitiveCreate, Tpm2bSensitiveData,
-        TpmAlgId, TpmCc, TpmaObject, TpmlPcrSelection, TpmsKeyedhashParms, TpmsSensitiveCreate,
-        TpmtKeyedhashScheme, TpmuKeyedhashScheme, TpmuPublicId, TpmuPublicParms,
+        Tpm2bAuth, Tpm2bData, Tpm2bPublic, Tpm2bSensitiveCreate, Tpm2bSensitiveData, TpmCc,
+        TpmaObject, TpmlPcrSelection, TpmsSensitiveCreate,
     },
     frame::{TpmCreateCommand, TpmCreateResponse},
 };
@@ -154,8 +153,8 @@ impl Seal {
         device: &mut TpmDevice,
         parent_handle: TpmHandle,
     ) -> Result<(TpmCreateCommand, ObjectPolicy, bool)> {
-        let name_alg = TpmAlgId::from(self.hash_algorithm);
-        let policy = ObjectPolicy::compile(&self.policy, task_state, device, name_alg)?;
+        let policy =
+            ObjectPolicy::compile(&self.policy, task_state, device, self.hash_algorithm.into())?;
         let auth_value = policy.auth_value();
         let password = self.password.as_ref();
         let bytes = password.map_or(&[][..], SealedPassword::bytes);
@@ -181,33 +180,17 @@ impl Seal {
         );
         let user_auth = Tpm2bAuth::try_from(bytes)?;
         let sensitive_data = self.resolve_data()?;
-        let mut object_attributes = TpmaObject::FIXED_TPM | TpmaObject::FIXED_PARENT;
-        if !self.lock {
-            object_attributes |= TpmaObject::NO_DA;
-        }
-        if self.policy.is_empty() || (password.is_some() && auth_value.is_none()) {
-            object_attributes |= TpmaObject::USER_WITH_AUTH;
-        }
-        if !self.policy.is_empty() {
-            object_attributes |= TpmaObject::ADMIN_WITH_POLICY;
-        }
-
-        let symmetric = default_symmetric();
-
-        let unique = TpmuPublicId::KeyedHash(Tpm2bDigest::default());
-        let parms = TpmuPublicParms::KeyedHash(TpmsKeyedhashParms {
-            scheme: TpmtKeyedhashScheme {
-                scheme: TpmAlgId::Null,
-                details: TpmuKeyedhashScheme::Null,
-            },
-        });
-
+        let object_attributes = TpmaObject::FIXED_TPM
+            | TpmaObject::FIXED_PARENT
+            | parse_auth_attributes(
+                password.is_some() && auth_value.is_none(),
+                !self.policy.is_empty(),
+                self.lock,
+            );
         let template = TpmPublicTemplate::new()
-            .with_public(unique, parms)?
-            .with_name_alg(TpmHash::try_from(name_alg)?)
+            .with_name_alg(self.hash_algorithm)
             .with_object_attributes(object_attributes)
-            .with_auth_policy(policy.digest)
-            .with_symmetric(symmetric);
+            .with_auth_policy(policy.digest);
 
         let create_cmd = TpmCreateCommand {
             in_sensitive: Tpm2bSensitiveCreate {

@@ -197,7 +197,11 @@ fn parse_password(hex: &str) -> Result<Tpm2bAuth> {
     Ok(Tpm2bAuth::try_from(&*value)?)
 }
 
-fn parse_auth_attributes(has_password: bool, has_policy: bool, lock: bool) -> TpmaObject {
+pub(super) fn parse_auth_attributes(
+    has_password: bool,
+    has_policy: bool,
+    lock: bool,
+) -> TpmaObject {
     let mut attributes = TpmaObject::empty();
 
     if !lock {
