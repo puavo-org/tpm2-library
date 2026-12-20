@@ -5,10 +5,7 @@ mod event_log;
 
 use crate::{
     cli::Task,
-    command::{
-        credential::{AttestationKey, Enrollment},
-        quote::Nonce,
-    },
+    command::{credential::AttestationKey, quote::Nonce},
     io::read_binary,
     pcr::PcrValues,
     task::TaskContext,
@@ -21,9 +18,9 @@ use std::{io::Write, path::PathBuf};
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "verify", help_triggers("-h", "--help", "help"))]
 pub struct Verify {
-    /// enrollment file from create --enrollment
-    #[argh(positional)]
-    enrollment: PathBuf,
+    /// trusted attestation key record from enroll
+    #[argh(positional, arg_name = "enrolled-key")]
+    enrolled_key: PathBuf,
     /// expected nonce in hexadecimal (16 to 64 bytes)
     #[argh(option)]
     nonce: Nonce,
@@ -44,7 +41,7 @@ impl Task for Verify {
     }
 
     fn run(&self, _: &mut TaskContext, _: &mut dyn Write, _: bool) -> Result<()> {
-        let key = Enrollment::read(&self.enrollment)?.attestation_key()?;
+        let key = AttestationKey::read_enrolled(&self.enrolled_key)?;
         let baseline = PcrValues::read(&self.baseline)?;
         let quote = read_binary(self.input.as_deref(), AttestationKey::QUOTE_LIMIT)?;
         key.verify_quote(&quote, &self.nonce, &baseline)?;

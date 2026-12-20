@@ -6,9 +6,9 @@
 
 use crate::{
     command::{
-        Activate, Algorithm, Challenge, Create, CreatePrimary, Delete, Evict, Extend, Import, Load,
-        PcrEvent, Quote, Random, Read, ResetLock, ReturnCode, Seal, Sign, Unseal, Verify,
-        common::parse_auth,
+        Activate, Algorithm, Challenge, Create, CreatePrimary, Delete, Enroll, Evict, Extend,
+        Import, Load, PcrEvent, Quote, Random, Read, ResetLock, ReturnCode, Seal, Sign, Unseal,
+        Verify, common::parse_auth,
     },
     task::{Auth, TaskContext},
 };
@@ -104,6 +104,7 @@ pub enum Command {
     Create(Create),
     CreatePrimary(CreatePrimary),
     Delete(Delete),
+    Enroll(Enroll),
     Evict(Evict),
     Extend(Extend),
     Import(Import),
@@ -133,6 +134,7 @@ impl Command {
             Self::Create(cmd) => cmd,
             Self::CreatePrimary(cmd) => cmd,
             Self::Delete(cmd) => cmd,
+            Self::Enroll(cmd) => cmd,
             Self::Evict(cmd) => cmd,
             Self::Extend(cmd) => cmd,
             Self::Import(cmd) => cmd,

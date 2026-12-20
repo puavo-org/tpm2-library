@@ -9,19 +9,24 @@ use crate::{
     },
     error::device_err,
     handle::ObjectHandle,
-    io::{read_binary, read_public_file, write_binary, write_object, write_secret},
+    io::{
+        read_binary, read_bounded, read_public_file, stage_binary, write_binary, write_new,
+        write_object,
+    },
     task::{Auth, TaskContext, TaskState},
 };
 use anyhow::{Context, Result, bail, ensure};
 use argh::FromArgs;
 use openssl::{
+    memcmp,
     pkey::{PKey, Public},
     rand::rand_bytes,
     symm::Cipher,
 };
 use pem::{EncodeConfig, LineEnding, Pem};
 use std::{
-    io::Write,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 use tpm2_crypto::{TpmEccExternalKey, TpmHash, TpmRsaExternalKey, tpm_make_name};
@@ -30,12 +35,16 @@ use tpm2_protocol::{
     TpmMarshal, TpmSized, TpmUnmarshal, TpmWriter,
     basic::{Tpm2b, TpmHandle},
     data::{
-        Tpm2bEncryptedSecret, Tpm2bIdObject, Tpm2bName, Tpm2bPublic, TpmAlgId, TpmCc, TpmEccCurve,
-        TpmaObject, TpmtPublic, TpmuAsymScheme, TpmuPublicParms,
+        Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bIdObject, Tpm2bName, Tpm2bPublic, TpmAlgId, TpmCc,
+        TpmEccCurve, TpmaObject, TpmtPublic, TpmuAsymScheme, TpmuPublicParms,
     },
     frame::TpmActivateCredentialCommand,
 };
 use zeroize::Zeroizing;
+
+const ACTIVATION_SECRET_SIZE: usize = 32;
+const PENDING_HEADER: &[u8] = b"TPM2SH PENDING ENROLLMENT v1\n";
+const ENROLLED_KEY_HEADER: &[u8] = b"TPM2SH ENROLLED AK v1\n";
 
 impl EndorsementKey {
     fn wrap(&self, ak: &AttestationKey, plaintext: &[u8]) -> Result<Credential> {
@@ -53,13 +62,21 @@ impl EndorsementKey {
     }
 }
 
-pub(super) struct AttestationKey {
+pub(crate) struct AttestationKey {
     name: Tpm2bName,
     pub key: PKey<Public>,
     pub scheme: Scheme,
 }
 
 impl AttestationKey {
+    pub(super) fn read_enrolled(path: &Path) -> Result<Self> {
+        let bytes = read_public_file(path, ENROLLED_KEY_HEADER.len() + Tpm2bPublic::SIZE)?;
+        let public = bytes
+            .strip_prefix(ENROLLED_KEY_HEADER)
+            .context("expected a trusted attestation key record from enroll")?;
+        Self::decode(public).with_context(|| format!("reading enrolled key {}", path.display()))
+    }
+
     fn decode(public: &[u8]) -> Result<Self> {
         let (decoded, rest) = Tpm2bPublic::unmarshal(public)?;
         ensure!(
@@ -105,12 +122,8 @@ impl AttestationKey {
         );
         Scheme::new(algorithm, alg.try_into()?)
     }
-}
 
-impl TryFrom<&TpmtPublic> for AttestationKey {
-    type Error = anyhow::Error;
-
-    fn try_from(public: &TpmtPublic) -> Result<Self> {
+    pub(crate) fn validate_template(public: &TpmtPublic) -> Result<Scheme> {
         let required = TpmaObject::FIXED_TPM
             | TpmaObject::FIXED_PARENT
             | TpmaObject::SENSITIVE_DATA_ORIGIN
@@ -131,6 +144,15 @@ impl TryFrom<&TpmtPublic> for AttestationKey {
                 || public.auth_policy.as_ref().len() == scheme.hash().size(),
             "invalid AK policy"
         );
+        Ok(scheme)
+    }
+}
+
+impl TryFrom<&TpmtPublic> for AttestationKey {
+    type Error = anyhow::Error;
+
+    fn try_from(public: &TpmtPublic) -> Result<Self> {
+        let scheme = Self::validate_template(public)?;
         let key = match public.object_type {
             TpmAlgId::Rsa => PKey::try_from(&TpmRsaExternalKey::try_from(public)?)?,
             TpmAlgId::Ecc => PKey::try_from(&TpmEccExternalKey::try_from(public)?)?,
@@ -152,6 +174,8 @@ struct Credential {
 impl Credential {
     const HEADER: &[u8; 8] = b"\xba\xdc\xc0\xde\0\0\0\x01";
     const LIMIT: usize = Self::HEADER.len() + Tpm2bIdObject::SIZE + Tpm2bEncryptedSecret::SIZE;
+    const RSA_SEED_SIZE: usize = 2048 / 8;
+    const ECC_SEED_SIZE: usize = 2 * (2 + 32); // Two TPM2B coordinates on P-256.
 
     fn encode(&self) -> Result<Vec<u8>> {
         let mut bytes = vec![0; Self::HEADER.len() + self.blob.len() + self.secret.len()];
@@ -171,14 +195,48 @@ impl Credential {
         ensure!(rest.is_empty(), "trailing credential data");
         let (mac, encrypted) = Tpm2b::<32>::cast_prefix(blob.as_ref())?;
         ensure!(
-            mac.size() == 32 && (3..=34).contains(&encrypted.len()),
+            mac.size() == 32 && (3..=2 + ACTIVATION_SECRET_SIZE).contains(&encrypted.len()),
             "invalid SHA-256 credential blob"
         );
         ensure!(
-            matches!(secret.as_ref().len(), 68 | 256),
+            matches!(
+                secret.as_ref().len(),
+                Self::ECC_SEED_SIZE | Self::RSA_SEED_SIZE
+            ),
             "invalid encrypted seed size"
         );
         Ok(Self { blob, secret })
+    }
+
+    fn validate_ek(&self, public: &TpmtPublic, policy: &Tpm2bDigest) -> Result<()> {
+        let attributes = TpmaObject::FIXED_TPM
+            | TpmaObject::FIXED_PARENT
+            | TpmaObject::SENSITIVE_DATA_ORIGIN
+            | TpmaObject::ADMIN_WITH_POLICY
+            | TpmaObject::RESTRICTED
+            | TpmaObject::DECRYPT;
+        let (symmetric, scheme, secret_size) = match &public.parameters {
+            TpmuPublicParms::Rsa(p) if p.key_bits.value() == 2048 => {
+                (p.symmetric, p.scheme.scheme, Self::RSA_SEED_SIZE)
+            }
+            TpmuPublicParms::Ecc(p) if p.curve_id == TpmEccCurve::NistP256 => {
+                (p.symmetric, p.scheme.scheme, Self::ECC_SEED_SIZE)
+            }
+            _ => bail!("the AK parent is not a TCG low-range EK"),
+        };
+        ensure!(
+            symmetric == default_symmetric()
+                && scheme == TpmAlgId::Null
+                && public.name_alg == TpmAlgId::Sha256
+                && public.auth_policy == *policy
+                && public.object_attributes == attributes,
+            "the AK parent is not a TCG low-range EK"
+        );
+        ensure!(
+            self.secret.as_ref().len() == secret_size,
+            "the challenge is for a different EK type"
+        );
+        Ok(())
     }
 }
 
@@ -208,11 +266,11 @@ impl Enrollment {
         }
     }
 
-    pub(super) fn encode(&self) -> String {
+    pub(super) fn encode(self) -> String {
         let config = EncodeConfig::new().set_line_ending(LineEnding::LF);
         let blocks = [
-            Pem::new(Self::PUBLIC, self.public.as_slice()),
-            Pem::new(Self::CERTIFICATE, self.certificate.as_slice()),
+            Pem::new(Self::PUBLIC, self.public),
+            Pem::new(Self::CERTIFICATE, self.certificate),
         ];
         pem::encode_many_config(&blocks, config)
     }
@@ -235,9 +293,9 @@ pub struct Challenge {
     /// use only local and cached certificates and revocation data
     #[argh(switch)]
     offline: bool,
-    /// file for the 32-byte secret
+    /// private verifier file for the pending enrollment
     #[argh(option)]
-    secret: PathBuf,
+    state: PathBuf,
     /// credential file (required if standard output is a terminal)
     #[argh(option, short = 'O')]
     output: Option<PathBuf>,
@@ -255,10 +313,10 @@ impl Task for Challenge {
     fn validate(&self) -> Result<()> {
         let output = self.output.as_ref();
         ensure!(
-            self.enrollment != self.secret
-                && output != Some(&self.secret)
+            self.enrollment != self.state
+                && output != Some(&self.state)
                 && output != Some(&self.enrollment),
-            "separate enrollment, credential and secret files required"
+            "separate enrollment, credential and state files required"
         );
         Ok(())
     }
@@ -273,12 +331,108 @@ impl Task for Challenge {
         let enrollment = Enrollment::read(&self.enrollment)?;
         let ak = enrollment.attestation_key()?;
         let ek = EndorsementKey::verify(&enrollment.certificate, &ca, self.offline)?;
-        let mut plaintext = Zeroizing::new([0; 34]);
-        plaintext[..2].copy_from_slice(&32u16.to_be_bytes());
+        let mut plaintext = Zeroizing::new([0; 2 + ACTIVATION_SECRET_SIZE]);
+        plaintext[..2].copy_from_slice(&u16::try_from(ACTIVATION_SECRET_SIZE)?.to_be_bytes());
         rand_bytes(&mut plaintext[2..])?;
         let bytes = ek.wrap(&ak, &*plaintext)?.encode()?;
-        write_binary(writer, Some(&self.secret), &plaintext[2..])?;
+        write_new(
+            &self.state,
+            &[PENDING_HEADER, &plaintext[2..], &enrollment.public],
+        )?;
         write_binary(writer, self.output.as_deref(), &bytes)
+    }
+}
+
+/// Check a credential activation response and record the enrolled attestation key.
+#[derive(FromArgs, Debug)]
+#[argh(subcommand, name = "enroll", help_triggers("-h", "--help", "help"))]
+pub struct Enroll {
+    /// private pending enrollment file from challenge
+    #[argh(positional)]
+    state: PathBuf,
+    /// raw activation response (default: standard input)
+    #[argh(option, short = 'I')]
+    input: Option<PathBuf>,
+    /// output file for the trusted attestation key record
+    #[argh(option, short = 'O')]
+    output: PathBuf,
+}
+
+impl Enroll {
+    fn lock_state(&self) -> Result<fs::File> {
+        let opening = || format!("opening {}", self.state.display());
+        let metadata = self.state.symlink_metadata().with_context(opening)?;
+        ensure!(
+            metadata.is_file(),
+            "expected a regular pending enrollment file"
+        );
+        let state = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&self.state)
+            .with_context(opening)?;
+        state
+            .try_lock()
+            .with_context(|| format!("locking {}", self.state.display()))?;
+        Ok(state)
+    }
+}
+
+impl Task for Enroll {
+    fn is_local(&self) -> bool {
+        true
+    }
+
+    fn validate(&self) -> Result<()> {
+        let input = self.input.as_ref();
+        ensure!(
+            self.output != self.state && input != Some(&self.state) && input != Some(&self.output),
+            "separate state, activation response and enrolled key files required"
+        );
+        Ok(())
+    }
+
+    fn run(&self, _: &mut TaskContext, _: &mut dyn Write, _: bool) -> Result<()> {
+        let response = read_binary(self.input.as_deref(), ACTIVATION_SECRET_SIZE)?;
+        ensure!(
+            response.len() == ACTIVATION_SECRET_SIZE,
+            "invalid activation response size"
+        );
+        match self.output.symlink_metadata() {
+            Ok(_) => bail!("{} already exists", self.output.display()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => (),
+            Err(err) => {
+                return Err(err).with_context(|| format!("checking {}", self.output.display()));
+            }
+        }
+        let state = self.lock_state()?;
+        let pending = read_bounded(
+            &state,
+            PENDING_HEADER.len() + ACTIVATION_SECRET_SIZE + Tpm2bPublic::SIZE,
+        )
+        .with_context(|| format!("reading {}", self.state.display()))?;
+        let (expected, public) = pending
+            .strip_prefix(PENDING_HEADER)
+            .and_then(|bytes| bytes.split_at_checked(ACTIVATION_SECRET_SIZE))
+            .context("invalid pending enrollment state")?;
+        ensure!(
+            memcmp::eq(expected, &response),
+            "activation response does not match"
+        );
+        AttestationKey::decode(public)?;
+        let output = stage_binary(&self.output, &[ENROLLED_KEY_HEADER, public])?;
+
+        // Invalidate the locked file before publishing the key, even if another
+        // process has already opened the state or removal fails.
+        state
+            .set_len(0)
+            .with_context(|| format!("consuming {}", self.state.display()))?;
+        fs::remove_file(&self.state)
+            .with_context(|| format!("removing {}", self.state.display()))?;
+        output
+            .persist_noclobber(&self.output)
+            .map_err(|err| err.error)
+            .with_context(|| format!("creating {}", self.output.display()))
     }
 }
 
@@ -292,7 +446,7 @@ pub struct Activate {
     /// binary credential file (default: standard input)
     #[argh(option, short = 'I')]
     input: Option<PathBuf>,
-    /// output file (default: hexadecimal on standard output)
+    /// raw response file (required if standard output is a terminal)
     #[argh(option, short = 'O')]
     output: Option<PathBuf>,
 }
@@ -319,6 +473,10 @@ impl Activate {
 }
 
 impl Task for Activate {
+    fn requires_redirected_stdout(&self) -> bool {
+        self.output.is_none()
+    }
+
     fn run(&self, context: &mut TaskContext, writer: &mut dyn Write, _: bool) -> Result<()> {
         let credential =
             Credential::decode(&read_binary(self.input.as_deref(), Credential::LIMIT)?)?;
@@ -333,40 +491,7 @@ impl Task for Activate {
         let (public, ek_name) = device.read_public(ek).map_err(device_err)?;
         state.remember_object_name(ek, &public, ek_name)?;
         let policy = CreatePrimary::ek_policy(state, device)?;
-        let secret_size = match public.parameters {
-            TpmuPublicParms::Rsa(p)
-                if p.key_bits.value() == 2048
-                    && p.symmetric == default_symmetric()
-                    && p.scheme.scheme == TpmAlgId::Null =>
-            {
-                256
-            }
-            TpmuPublicParms::Ecc(p)
-                if p.curve_id == TpmEccCurve::NistP256
-                    && p.symmetric == default_symmetric()
-                    && p.scheme.scheme == TpmAlgId::Null =>
-            {
-                68
-            }
-            _ => 0,
-        };
-        ensure!(
-            secret_size != 0
-                && public.name_alg == TpmAlgId::Sha256
-                && public.auth_policy == policy.digest
-                && public.object_attributes
-                    == (TpmaObject::FIXED_TPM
-                        | TpmaObject::FIXED_PARENT
-                        | TpmaObject::SENSITIVE_DATA_ORIGIN
-                        | TpmaObject::ADMIN_WITH_POLICY
-                        | TpmaObject::RESTRICTED
-                        | TpmaObject::DECRYPT),
-            "the AK parent is not a TCG low-range EK"
-        );
-        ensure!(
-            credential.secret.as_ref().len() == secret_size,
-            "the challenge is for a different EK type"
-        );
+        credential.validate_ek(&public, &policy.digest)?;
         let steps = replay_policy(&policy.common, &policy.paths)?;
         let (ak, key, auth) =
             state.resolve_auth_with(device, self.attestation_key.into(), cc, |public| {
@@ -410,9 +535,9 @@ impl Task for Activate {
                 .map_err(device_err)?;
                 response.validate(cc)?;
                 let (parameters, _) = response.parameters_and_auth(cc)?;
-                let recovered = Tpm2b::<32>::cast(parameters)?;
+                let recovered = Tpm2b::<ACTIVATION_SECRET_SIZE>::cast(parameters)?;
                 ensure!(!recovered.is_empty(), "empty credential response");
-                write_secret(writer, self.output.as_deref(), recovered.data())
+                write_binary(writer, self.output.as_deref(), recovered.data())
             });
         state.sessions.insert(session.handle(), session);
         result

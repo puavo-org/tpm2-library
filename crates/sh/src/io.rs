@@ -179,24 +179,33 @@ pub(crate) fn read_public_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Stage a new private file beside its destination.
+pub(crate) fn stage_binary(path: &Path, parts: &[&[u8]]) -> Result<tempfile::TempPath> {
+    let dir = path.parent().context("missing output directory")?;
+    let mut file = tempfile::Builder::new().make_in(dir, create_private)?;
+    for part in parts {
+        file.write_all(part)?;
+    }
+    Ok(file.into_temp_path())
+}
+
+pub(crate) fn write_new(path: &Path, parts: &[&[u8]]) -> Result<()> {
+    stage_binary(path, parts)?
+        .persist_noclobber(path)
+        .map_err(|err| err.error)?;
+    Ok(())
+}
+
 pub(crate) fn write_binary(
     writer: &mut dyn Write,
     output: Option<&Path>,
     data: &[u8],
 ) -> Result<()> {
     if let Some(path) = output {
-        let dir = path
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("missing output directory"))?;
-        let mut file = tempfile::Builder::new().make_in(dir, create_private)?;
-        file.write_all(data)?;
-        file.into_temp_path()
-            .persist_noclobber(path)
-            .map_err(|err| err.error)?;
-    } else {
-        writer.write_all(data)?;
-        writer.flush()?;
+        return write_new(path, &[data]);
     }
+    writer.write_all(data)?;
+    writer.flush()?;
     Ok(())
 }
 

@@ -46,9 +46,8 @@ session() {
 	ak=$(tpm2sh load "$ek" -I ak.tpm)
 	send enrollment.pem
 	recv challenge.bin
-	tpm2sh activate "$ak" -I challenge.bin -O response.bin >&2
-	send response.bin
-	rm -- response.bin challenge.bin
+	tpm2sh activate "$ak" -I challenge.bin | send -
+	rm -- challenge.bin
 
 	read -r -t 90 -n 256 nonce selection
 	[[ $nonce =~ ^[0-9a-f]{32,128}$ && $selection =~ ^[a-z0-9:,+]{1,128}$ ]]

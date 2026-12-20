@@ -37,9 +37,10 @@ send() { base64 -w0 -- "$1"; printf '\n'; }
 # Accept the base64 encoding of up to 16 MiB, the event log limit of verify.
 recv() {
 	local line
-	IFS= read -r -t 90 -n 22369625 line
-	[[ -n $line && ${#line} -le 22369624 ]]
-	printf '%s' "$line" | base64 -d > "$1"
+	local max_encoded=$((4 * ((16 * 1024 * 1024 + 2) / 3)))
+	IFS= read -r -t 90 -n "$((max_encoded + 1))" line || return 1
+	[[ -n $line && ${#line} -le $max_encoded ]] || return 1
+	printf '%s' "$line" | base64 -d
 }
 
 reject() { printf 'REJECT\n'; exit 1; }
@@ -48,19 +49,18 @@ session() {
 	cd -- "$work"
 	local nonce
 
-	recv enrollment.pem
+	recv > enrollment.pem
 	tpm2sh challenge enrollment.pem --ca "$ca" --offline \
-		--secret expected.bin -O challenge.bin >&2 || reject
+		--state pending.bin -O challenge.bin >&2 || reject
 	send challenge.bin
-	recv response.bin
-	cmp -s expected.bin response.bin || reject
-	rm -- expected.bin response.bin challenge.bin
+	recv | tpm2sh enroll pending.bin -O enrolled.ak >&2 || reject
+	rm -- challenge.bin
 
 	nonce=$(openssl rand -hex 32)
 	printf '%s %s\n' "$nonce" "$pcrs"
-	recv quote.bin
-	recv boot.log
-	tpm2sh verify enrollment.pem --nonce "$nonce" --baseline "$baseline" \
+	recv > quote.bin
+	recv > boot.log
+	tpm2sh verify enrolled.ak --nonce "$nonce" --baseline "$baseline" \
 		--event-log boot.log -I quote.bin >&2 || reject
 	printf 'OK\n'
 	printf 'Attestation accepted\n' >&2

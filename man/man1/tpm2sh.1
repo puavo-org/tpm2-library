@@ -154,7 +154,7 @@ Specify a decimal number or a hexadecimal number prefixed with
 .BR 0x .
 .SS Credential activation
 .TP
-.B challenge \fIenrollment\fB \-\-secret \fIfile
+.B challenge \fIenrollment\fB \-\-state \fIfile
 .RB [ \-\-ca " \fIdirectory\fR]"
 .RB [ \-\-offline ]
 .RB [ \-O " \fIfile\fR]"
@@ -202,7 +202,8 @@ and firmware version in one directory name.
 If present, extended key usage must include the TCG EK certificate purpose
 (2.23.133.8.1), and subject directory attributes must specify TPM family 2.0.
 .IP
-Save a fresh 32-byte random secret in a new private file on the verifier.
+Save the expected 32-byte response and the AK public area in a new private
+state file on the verifier. Use a separate state file per challenge.
 Write only the encrypted challenge, bound to the AK Name, to standard output
 or a new file specified by
 .BR \-O .
@@ -223,9 +224,27 @@ For the EK, the command runs PolicySecret with the endorsement hierarchy.
 Supply any hierarchy authorization with
 .B \-A
 for handle 4000000b.
-Write the recovered secret in hexadecimal to standard output or as raw bytes
-in a new private file with
+Write the recovered secret as raw bytes to standard output or to a new
+private file with
 .BR \-O .
+If standard output is a terminal,
+.B \-O
+is required.
+.TP
+.B enroll \fIstate\fB \-O \fIfile
+.RB [ \-I " \fIresponse\fR]"
+.br
+Read the raw activation response from standard input or
+.BR \-I .
+Check it against the pending state written by
+.BR "challenge \-\-state" .
+A mismatch leaves the state intact.
+On a match, consume the pending state before writing the trusted AK record
+with
+.BR \-O .
+Keep both files in a verifier-controlled directory.
+Never accept a key record from the client.
+If the state was consumed without producing a record, issue a new challenge.
 .SS Attestation quotes
 .TP
 .B quote \fIattestation\-key\fR \fB\-\-nonce \fIhex\fR \fB\-\-pcrs \fIselection
@@ -258,16 +277,15 @@ checks the signature and PCR digest before writing output, even when
 is omitted.
 A change in the PCR update counter between reads aborts the command.
 .TP
-.B verify \fIenrollment\fR \fB\-\-nonce \fIhex\fR \fB\-\-baseline \fIfile
+.B verify \fIenrolled\-key\fR \fB\-\-nonce \fIhex\fR \fB\-\-baseline \fIfile
 .RB [ \-\-event\-log " \fIfile\fR]"
 .RB [ \-I " \fIfile\fR]"
 .br
 Read a quote from standard input or
 .BR \-I .
-Verify the signature with the AK in
-.IR enrollment ,
-then check the quote
-type, nonce and PCR digest without opening a TPM.
+Verify the signature with a trusted AK record produced by
+.BR enroll ,
+then check the quote type, nonce and PCR digest without opening a TPM.
 .I file
 contains trusted reference values in the
 .B read \-\-pcrs
@@ -601,6 +619,7 @@ Place these options after the command.
 .BI "\-I, \-\-input " file
 Read input for
 .BR activate ,
+.BR enroll ,
 .BR extend ,
 .BR import ,
 .BR load ,
@@ -645,6 +664,7 @@ Write output from
 .BR activate ,
 .BR challenge ,
 .BR create ,
+.BR enroll ,
 .BR import ,
 .BR quote ,
 .BR random ,
@@ -656,7 +676,8 @@ or
 .B unseal
 to
 .IR file .
-The default is standard output.
+.B enroll
+requires this option. Other commands default to standard output.
 .TP
 .BI "\-\-description " text
 Store a description in the TPMKey file written by
@@ -900,7 +921,8 @@ Other processes may have access to command arguments and environment
 variables.
 Restrict access to password files, signing keys, secrets and unsealed data.
 On Windows, use a volume that supports persistent ACLs, such as NTFS, for
-.BR "challenge \-\-secret" ,
+.BR "challenge \-\-state" ,
+.BR "enroll \-O" ,
 .BR "activate \-O" ,
 .BR "random \-O" ,
 and
@@ -934,20 +956,20 @@ On the verifier, install manufacturer roots in /etc/tpm2sh/ca/roots/.
 .P
 .EX
 export TPM2SH_CA=/etc/tpm2sh/ca
-tpm2sh challenge enrollment.pem \-\-secret expected.bin \-O challenge.bin
+tpm2sh challenge enrollment.pem \-\-state pending.bin \-O challenge.bin
 .EE
 .P
-Keep expected.bin private and send only challenge.bin to the client.
-On the client, use the same handles and cache as during provisioning:
+Keep pending.bin private and send only challenge.bin to the client.
+On the client, reuse the AK handle and cache from provisioning.
+Pipe the response over SSH to the verifier, where pending.bin is in the
+remote account's home directory:
 .P
 .EX
-tpm2sh activate "$ak" \-I challenge.bin \-O response.bin
+tpm2sh activate "$ak" \-I challenge.bin | \e
+    ssh verifier 'tpm2sh enroll pending.bin \-O enrolled.ak'
 .EE
 .P
-Return response.bin over an authenticated, confidential channel.
-On the verifier, accept only an exact match with expected.bin for this
-session and AK, then discard the challenge and both copies of the secret.
-Keep enrollment.pem only after a match.
+Discard challenge.bin after enrollment.
 .SS Verify PCRs 0, 2 and 7
 Record the baseline during a trusted boot of the client configuration:
 .P
@@ -970,12 +992,10 @@ tpm2sh quote "$ak" \-\-nonce "$nonce" \-\-pcrs sha256:0,2,7 \-O quote.bin
 .EE
 .P
 Return boot.log and quote.bin to the verifier.
-Use enrollment.pem and baseline.txt, written by
-.B quote \-\-pcr\-values
-on a trusted boot of the same configuration:
+Check the quote against the enrolled key and trusted baseline:
 .P
 .EX
-tpm2sh verify enrollment.pem \-\-nonce "$nonce" \-\-baseline baseline.txt \e
+tpm2sh verify enrolled.ak \-\-nonce "$nonce" \-\-baseline baseline.txt \e
     \-\-event\-log boot.log \-I quote.bin
 .EE
 .P
