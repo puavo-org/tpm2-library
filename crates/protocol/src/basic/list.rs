@@ -57,14 +57,6 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
     /// Returns `Err(TpmError)` when the first typed TPML value is malformed.
     pub fn cast_prefix_items<T: TpmCast + ?Sized>(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
         let wire_len = Self::validate_prefix_items::<T>(buf)?;
-        if buf.len() < wire_len {
-            return Err(TpmError::UnexpectedEnd {
-                offset: 0,
-                needed: wire_len,
-                available: buf.len(),
-            });
-        }
-
         let (head, tail) = buf.split_at(wire_len);
 
         // SAFETY: `validate_prefix_items` checked the TPML header, count limit,
@@ -111,14 +103,6 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
         buf: &mut [u8],
     ) -> TpmResult<(&mut Self, &mut [u8])> {
         let wire_len = Self::validate_prefix_items::<T>(buf)?;
-        if buf.len() < wire_len {
-            return Err(TpmError::UnexpectedEnd {
-                offset: 0,
-                needed: wire_len,
-                available: buf.len(),
-            });
-        }
-
         let (head, tail) = buf.split_at_mut(wire_len);
 
         // SAFETY: `validate_prefix_items` checked the TPML header, count limit,
@@ -212,29 +196,25 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
     ///
     /// Returns `Err(TpmError)` when the TPML header or typed item area is malformed.
     pub fn validate_prefix_items<T: TpmCast + ?Sized>(buf: &[u8]) -> TpmResult<usize> {
+        Self::validate_prefix_fields::<T>(buf)
+    }
+
+    fn validate_prefix_fields<'a, T: crate::TpmField<'a> + ?Sized>(
+        buf: &'a [u8],
+    ) -> TpmResult<usize> {
         let count = Self::validate_header(buf)?;
         let mut cursor = &buf[TPML_COUNT_LEN..];
-        let mut consumed = TPML_COUNT_LEN;
-
         for _ in 0..count {
-            let before = cursor.len();
-            let (_, tail) = T::cast_prefix(cursor)?;
-            let item_len = before
-                .checked_sub(tail.len())
-                .ok_or(TpmError::IntegerTooLarge {
-                    offset: consumed,
+            let (_, tail) = T::cast_prefix_field(cursor)?;
+            if tail.len() > cursor.len() {
+                return Err(TpmError::IntegerTooLarge {
+                    offset: buf.len() - cursor.len(),
                     value: crate::tpm_value(tail.len()),
-                })?;
-            consumed = consumed
-                .checked_add(item_len)
-                .ok_or(TpmError::IntegerTooLarge {
-                    offset: consumed,
-                    value: crate::tpm_value(before),
-                })?;
+                });
+            }
             cursor = tail;
         }
-
-        Ok(consumed)
+        Ok(buf.len() - cursor.len())
     }
 
     fn validate_header(buf: &[u8]) -> TpmResult<usize> {
@@ -325,31 +305,10 @@ impl<'a, T: crate::TpmField<'a> + Copy, const CAPACITY: usize> crate::TpmField<'
     type View = &'a Tpml<CAPACITY>;
 
     fn cast_prefix_field(buf: &'a [u8]) -> TpmResult<(Self::View, &'a [u8])> {
-        let count = Tpml::<CAPACITY>::validate_header(buf)?;
-        let mut cursor = &buf[TPML_COUNT_LEN..];
-        let mut consumed = TPML_COUNT_LEN;
+        let wire_len = Tpml::<CAPACITY>::validate_prefix_fields::<T>(buf)?;
+        let (head, tail) = buf.split_at(wire_len);
 
-        for _ in 0..count {
-            let before = cursor.len();
-            let (_, tail) = T::cast_prefix_field(cursor)?;
-            let item_len = before
-                .checked_sub(tail.len())
-                .ok_or(TpmError::IntegerTooLarge {
-                    offset: consumed,
-                    value: crate::tpm_value(tail.len()),
-                })?;
-            consumed = consumed
-                .checked_add(item_len)
-                .ok_or(TpmError::IntegerTooLarge {
-                    offset: consumed,
-                    value: crate::tpm_value(before),
-                })?;
-            cursor = tail;
-        }
-
-        let (head, tail) = buf.split_at(consumed);
-
-        // SAFETY: The loop above checked the TPML count and all item boundaries.
+        // SAFETY: `validate_prefix_fields` checked the count and all item boundaries.
         Ok((unsafe { Tpml::<CAPACITY>::cast_unchecked(head) }, tail))
     }
 }
