@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{Emulator, Object, ObjectStore, Primary, PrimaryId, StorageKey};
+use super::{Emulator, KeyKind, Object, ObjectStore, Primary, PrimaryId};
 use crate::{command::storage_primary_template, io::write_object};
 use anyhow::{Context, Result, anyhow, ensure};
 use openssl::{nid::Nid, pkey::PKey, sha::sha256};
@@ -31,7 +31,11 @@ impl ObjectStore {
         bytes.push(u8::try_from(primaries.clone().count())?);
         for primary in primaries {
             bytes.extend(primary.id.hierarchy.value().to_be_bytes());
-            bytes.extend(write_object(&primary.id.template())?);
+            let template = primary
+                .id
+                .template()
+                .map_err(|rc| anyhow!("invalid primary: {rc}"))?;
+            bytes.extend(write_object(&template)?);
             let key = Zeroizing::new(primary.key.private_key_to_der()?);
             bytes.extend(u16::try_from(key.len())?.to_be_bytes());
             bytes.extend_from_slice(&key);
@@ -99,7 +103,7 @@ impl ObjectStore {
             let der = Self::record(&mut input)?;
             let key = PKey::private_key_from_der(der)?;
             match id.algorithm {
-                StorageKey::EccP256 => {
+                KeyKind::EccP256 => {
                     let ec = key.ec_key()?;
                     ensure!(
                         ec.group().curve_name() == Some(Nid::X9_62_PRIME256V1),
@@ -107,7 +111,7 @@ impl ObjectStore {
                     );
                     ec.check_key()?;
                 }
-                StorageKey::Rsa2048 => {
+                KeyKind::Rsa2048 => {
                     let rsa = key.rsa()?;
                     ensure!(
                         rsa.n().num_bits() == 2048

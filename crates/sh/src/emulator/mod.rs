@@ -225,6 +225,10 @@ impl Emulator {
                 .sessions
                 .policy_pcr(&cmd.unmarshal().map_err(Self::parameter_error)?, &self.pcrs)
                 .map(TpmResponseValue::PolicyPcr),
+            TpmCc::PolicySecret => self
+                .sessions
+                .policy_secret(&cmd.unmarshal().map_err(Self::parameter_error)?)
+                .map(TpmResponseValue::PolicySecret),
             TpmCc::PolicyAuthorize => self
                 .sessions
                 .policy_authorize(

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
+mod auth_value;
 mod authorization;
 mod protection;
-mod unseal;
 
 use super::{Emulator, ObjectStore, PcrBank};
 use crate::command::{default_symmetric, policy_or_digest};
+pub(super) use auth_value::AuthValue;
 pub(super) use authorization::Authorization;
 use openssl::rand::rand_bytes;
 use tpm2_crypto::TpmHash;
@@ -14,7 +15,7 @@ use tpm2_protocol::{
     TpmMarshal, TpmUnmarshal, TpmWriter,
     data::{
         Tpm2bDigest, Tpm2bNonce, TpmAlgId, TpmCc, TpmHt, TpmRc, TpmRcBase, TpmRcIndex, TpmRh,
-        TpmSe, TpmlPcrSelection,
+        TpmSe, TpmSt, TpmlPcrSelection, TpmtTkAuth,
     },
     frame::{
         TpmPolicyAuthValueCommand, TpmPolicyAuthValueResponse, TpmPolicyAuthorizeCommand,
@@ -22,10 +23,10 @@ use tpm2_protocol::{
         TpmPolicyGetDigestCommand, TpmPolicyGetDigestResponse, TpmPolicyOrCommand,
         TpmPolicyOrResponse, TpmPolicyPasswordCommand, TpmPolicyPasswordResponse,
         TpmPolicyPcrCommand, TpmPolicyPcrResponse, TpmPolicyRestartCommand,
-        TpmPolicyRestartResponse, TpmStartAuthSessionCommand, TpmStartAuthSessionResponse,
+        TpmPolicyRestartResponse, TpmPolicySecretCommand, TpmPolicySecretResponse,
+        TpmStartAuthSessionCommand, TpmStartAuthSessionResponse,
     },
 };
-pub(super) use unseal::AuthValue;
 use zeroize::Zeroizing;
 
 #[derive(Clone, Copy)]
@@ -42,6 +43,24 @@ struct PolicySession {
     digest: Tpm2bDigest,
     pcr_counter: Option<u32>,
     command: Option<TpmCc>,
+}
+
+impl Emulator {
+    pub(super) fn endorsement_policy(
+        hash: TpmHash,
+        previous: &[u8],
+        policy_ref: &[u8],
+    ) -> Result<Tpm2bDigest, TpmRc> {
+        let policy = hash
+            .digest_tpm2b(&[
+                previous,
+                &TpmCc::PolicySecret.value().to_be_bytes(),
+                &TpmRh::Endorsement.value().to_be_bytes(),
+            ])
+            .map_err(|_| Self::FAILURE)?;
+        hash.digest_tpm2b(&[&policy, policy_ref])
+            .map_err(|_| Self::FAILURE)
+    }
 }
 
 impl PolicySession {
@@ -336,6 +355,50 @@ impl SessionStore {
             .map_err(|_| Emulator::FAILURE)?;
         session.command = Some(request.code);
         Ok(TpmPolicyCommandCodeResponse::default())
+    }
+
+    pub(super) fn policy_secret(
+        &mut self,
+        request: &TpmPolicySecretCommand,
+    ) -> Result<TpmPolicySecretResponse, TpmRc> {
+        let [hierarchy, handle] = request.handles;
+        if hierarchy.value() != TpmRh::Endorsement.value() {
+            return Err(Self::HANDLE);
+        }
+        if !request.cp_hash_a.is_empty() {
+            return Err(Emulator::indexed(
+                TpmRcBase::Value,
+                TpmRcIndex::Parameter(2),
+            ));
+        }
+        if request.expiration.value() != 0 {
+            return Err(Emulator::indexed(
+                TpmRcBase::Value,
+                TpmRcIndex::Parameter(4),
+            ));
+        }
+        let invalid = Emulator::indexed(TpmRcBase::Handle, TpmRcIndex::Handle(2));
+        let slot = self.slot(handle.value()).ok_or(invalid)?;
+        let session = self.loaded[slot].as_mut().ok_or(invalid)?;
+        let SessionKind::Policy(policy) = &mut session.kind else {
+            return Err(invalid);
+        };
+        if !request.nonce_tpm.is_empty() && request.nonce_tpm != session.nonce_tpm {
+            return Err(Emulator::indexed(
+                TpmRcBase::Nonce,
+                TpmRcIndex::Parameter(1),
+            ));
+        }
+        policy.digest =
+            Emulator::endorsement_policy(policy.hash, &policy.digest, &request.policy_ref)?;
+        Ok(TpmPolicySecretResponse {
+            policy_ticket: TpmtTkAuth {
+                tag: TpmSt::AuthSecret,
+                hierarchy: TpmRh::Null,
+                digest: Tpm2bDigest::default(),
+            },
+            ..Default::default()
+        })
     }
 
     pub(super) fn policy_authorize(

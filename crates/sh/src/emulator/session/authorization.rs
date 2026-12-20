@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{Emulator, Session, SessionKind, SessionStore, protection::Protection, unseal::Proof};
+use super::{
+    Emulator, Session, SessionKind, SessionStore, auth_value::Proof, protection::Protection,
+};
 use tpm2_protocol::{
     TpmUnmarshal,
     data::{
         Tpm2bAuth, TpmCc, TpmRc, TpmRcBase, TpmRcIndex, TpmRh, TpmSt, TpmaSession, TpmsAuthCommand,
         TpmsAuthResponse,
     },
-    frame::{TpmAuthResponses, TpmCommand, TpmUnsealCommand},
+    frame::{TpmAuthResponses, TpmCommand},
 };
 
 #[derive(Default)]
 pub(in crate::emulator) struct Authorization {
     pub(in crate::emulator) responses: TpmAuthResponses,
     slots: [Option<usize>; 2],
-    protection: Option<Protection>,
+    protection: Option<(usize, Protection)>,
 }
 
 impl Authorization {
@@ -36,6 +38,7 @@ impl Authorization {
                 | TpmCc::Create
                 | TpmCc::Load
                 | TpmCc::Unseal
+                | TpmCc::PolicySecret
         );
         let mut result = Self::default();
         if cmd.tag().map_err(|_| TpmRc::Fmt0(TpmRcBase::BadTag))? != TpmSt::Sessions {
@@ -51,16 +54,22 @@ impl Authorization {
         let size = TpmRc::Fmt0(TpmRcBase::AuthSize);
         let area = cmd.auth_area().map_err(|_| size)?;
         let (first, rest) = TpmsAuthCommand::unmarshal(area).map_err(|_| size)?;
-        result.add(emulator, cmd, cc, &first, 1)?;
+        result.add(emulator, cmd, cc, &first)?;
         if !rest.is_empty() {
-            if cc != TpmCc::Unseal || result.protection.is_some() {
+            let allows_auxiliary = cc == TpmCc::Unseal && result.protection.is_none();
+            if !allows_auxiliary {
                 return Err(Self::CONTEXT);
             }
             let (second, tail) = TpmsAuthCommand::unmarshal(rest).map_err(|_| size)?;
             if !tail.is_empty() {
                 return Err(Self::CONTEXT);
             }
-            result.add(emulator, cmd, cc, &second, 2)?;
+            if first.session_handle == second.session_handle
+                && first.session_handle.value() != TpmRh::Pw.value()
+            {
+                return Err(Emulator::indexed(TpmRcBase::Handle, TpmRcIndex::Session(2)));
+            }
+            result.add(emulator, cmd, cc, &second)?;
         }
         Ok(result)
     }
@@ -71,8 +80,9 @@ impl Authorization {
         cmd: &TpmCommand,
         cc: TpmCc,
         auth: &TpmsAuthCommand,
-        number: u8,
     ) -> Result<(), TpmRc> {
+        let position = self.responses.len();
+        let number = u8::try_from(position + 1).map_err(|_| Emulator::FAILURE)?;
         let index = TpmRcIndex::Session(number);
         let handle = auth.session_handle.value();
         let slot = if handle == TpmRh::Pw.value() {
@@ -92,12 +102,15 @@ impl Authorization {
             return Err(Self::CONTEXT);
         }
         let failure = Emulator::indexed(TpmRcBase::BadAuth, index);
-        let proof = if cc == TpmCc::Unseal && !auxiliary {
-            let request = cmd
-                .unmarshal::<TpmUnsealCommand>()
-                .map_err(Emulator::parameter_error)?;
-            let (public, value) = emulator.objects.unseal_auth(request.handles[0])?;
-            value.authorize(public, &emulator.pcrs, session, &auth.hmac)?
+        let authorizes_object = matches!(cc, TpmCc::Unseal | TpmCc::Create | TpmCc::Load);
+        let proof = if authorizes_object && !auxiliary {
+            let handles = cmd.handles().map_err(Emulator::parameter_error)?;
+            let (handles, _) = handles.as_chunks::<4>();
+            let handle = handles.get(position).ok_or(Emulator::SIZE)?;
+            let (public, value) = emulator
+                .objects
+                .object_auth(u32::from_be_bytes(*handle).into(), number)?;
+            value.authorize(public, cc, number, &emulator.pcrs, session, &auth.hmac)?
         } else {
             match session.map(|s| &s.kind) {
                 None if !auxiliary && auth.hmac.is_empty() => Proof::Plain,
@@ -133,9 +146,12 @@ impl Authorization {
                 failure,
             } = proof
             {
+                if self.protection.is_some() {
+                    return Err(Self::CONTEXT);
+                }
                 let protection = Protection::new(session, auth, auth_value);
                 protection.verify(cmd, cc, &emulator.objects, &auth.hmac, failure)?;
-                self.protection = Some(protection);
+                self.protection = Some((position, protection));
                 response.hmac =
                     Tpm2bAuth::try_from(&[0; Emulator::MAX_DIGEST_SIZE][..session.hash().size()])
                         .map_err(|_| Emulator::FAILURE)?;
@@ -145,7 +161,7 @@ impl Authorization {
         } else {
             response.session_attributes = TpmaSession::CONTINUE_SESSION;
         }
-        self.slots[usize::from(number - 1)] = slot;
+        *self.slots.get_mut(position).ok_or(Emulator::FAILURE)? = slot;
         self.responses
             .try_push(response)
             .map_err(|_| Emulator::FAILURE)
@@ -157,7 +173,7 @@ impl Authorization {
         buf: &'a mut [u8],
     ) -> Result<&'a TpmCommand, TpmRc> {
         match &self.protection {
-            Some(protection) => protection.command(cmd, buf),
+            Some((_, protection)) => protection.command(cmd, buf),
             None => Ok(cmd),
         }
     }
@@ -168,8 +184,13 @@ impl Authorization {
         cc: TpmCc,
         frame: &mut [u8],
     ) -> Result<(), TpmRc> {
-        if let Some(protection) = self.protection {
-            protection.finish(cc, self.responses.last().ok_or(Emulator::FAILURE)?, frame)?;
+        if let Some((index, protection)) = self.protection {
+            let response = self.responses.get(index).ok_or(Emulator::FAILURE)?;
+            let end = self.responses[..=index]
+                .iter()
+                .map(tpm2_protocol::TpmSized::len)
+                .sum();
+            protection.finish(cc, response, end, frame)?;
         }
         for (slot, auth) in self.slots.into_iter().zip(self.responses.iter()) {
             let Some(slot) = slot else { continue };

@@ -12,11 +12,17 @@ use zeroize::Zeroizing;
 
 pub(in crate::emulator) struct AuthValue(Zeroizing<[u8; MAX_DIGEST_SIZE]>);
 
+impl Default for AuthValue {
+    fn default() -> Self {
+        Self(Zeroizing::new([0; MAX_DIGEST_SIZE]))
+    }
+}
+
 impl From<&Tpm2bAuth> for AuthValue {
     fn from(value: &Tpm2bAuth) -> Self {
-        let mut padded = Zeroizing::new([0; MAX_DIGEST_SIZE]);
-        padded[..value.len()].copy_from_slice(value);
-        Self(padded)
+        let mut padded = Self::default();
+        padded.0[..value.len()].copy_from_slice(value);
+        padded
     }
 }
 
@@ -32,11 +38,14 @@ impl AuthValue {
     pub(super) fn authorize<'a>(
         &'a self,
         public: &TpmReadPublicResponse,
+        cc: TpmCc,
+        number: u8,
         pcrs: &PcrBank,
         session: Option<&Session>,
         hmac: &Tpm2bAuth,
     ) -> Result<Proof<'a>, TpmRc> {
-        let index = TpmRcIndex::Session(1);
+        let index = TpmRcIndex::Session(number);
+        let admin = cc == TpmCc::ActivateCredential && number == 1;
         let attrs = public.out_public.object_attributes;
         let failure = Emulator::indexed(
             if attrs.contains(TpmaObject::NO_DA) {
@@ -51,15 +60,19 @@ impl AuthValue {
                 return Err(Emulator::indexed(TpmRcBase::Attributes, index));
             }
             policy.check_pcrs(pcrs)?;
-            if policy.command.is_some_and(|code| code != TpmCc::Unseal) {
+            if policy.command.map_or(admin, |code| code != cc) {
                 return Err(Emulator::indexed(TpmRcBase::PolicyCc, index));
             }
-            if public.out_public.auth_policy != policy.digest {
+            if public.out_public.name_alg != policy.hash.into()
+                || public.out_public.auth_policy != policy.digest
+            {
                 return Err(Emulator::indexed(TpmRcBase::PolicyFail, index));
             }
             policy.auth
         } else {
-            if !attrs.contains(TpmaObject::USER_WITH_AUTH) {
+            if (admin && attrs.contains(TpmaObject::ADMIN_WITH_POLICY))
+                || (!admin && !attrs.contains(TpmaObject::USER_WITH_AUTH))
+            {
                 return Err(TpmRc::Fmt0(TpmRcBase::AuthUnavailable));
             }
             if session.is_some() {

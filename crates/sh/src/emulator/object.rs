@@ -11,7 +11,7 @@ mod wrapping;
 use self::{sealed::Sealed, signer::Signer};
 
 use super::{Emulator, PcrBank, session::AuthValue};
-use crate::command::{default_symmetric, storage_primary_template};
+use crate::command::{CreatePrimary, default_symmetric, storage_primary_template};
 use openssl::{
     ec::{EcGroup, EcKey},
     nid::Nid,
@@ -41,17 +41,35 @@ use tpm2_protocol::{
 use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum StorageKey {
+enum KeyKind {
     EccP256,
     Rsa2048,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum PrimaryRole {
+    Storage { no_da: bool },
+    Endorsement,
+}
+
+impl PrimaryRole {
+    fn from_template(hierarchy: TpmRh, attributes: TpmaObject) -> Self {
+        if hierarchy == TpmRh::Endorsement && attributes.contains(TpmaObject::ADMIN_WITH_POLICY) {
+            Self::Endorsement
+        } else {
+            Self::Storage {
+                no_da: attributes.contains(TpmaObject::NO_DA),
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct PrimaryId {
     hierarchy: TpmRh,
-    algorithm: StorageKey,
+    algorithm: KeyKind,
     hash: TpmHash,
-    no_da: bool,
+    role: PrimaryRole,
 }
 
 impl PrimaryId {
@@ -59,26 +77,26 @@ impl PrimaryId {
         let id = Self {
             hierarchy,
             algorithm: match public.object_type {
-                TpmAlgId::Ecc => StorageKey::EccP256,
-                TpmAlgId::Rsa => StorageKey::Rsa2048,
+                TpmAlgId::Ecc => KeyKind::EccP256,
+                TpmAlgId::Rsa => KeyKind::Rsa2048,
                 _ => return Err(Object::PUBLIC),
             },
             hash: Emulator::hash(public.name_alg, 2)?,
-            no_da: public.object_attributes.contains(TpmaObject::NO_DA),
+            role: PrimaryRole::from_template(hierarchy, public.object_attributes),
         };
-        if *public != id.template() {
+        if *public != id.template()? {
             return Err(Object::PUBLIC);
         }
         Ok(id)
     }
 
-    fn template(self) -> TpmtPublic {
+    fn template(self) -> Result<TpmtPublic, TpmRc> {
         let mut template = storage_primary_template();
         template.name_alg = self.hash.into();
-        if !self.no_da {
+        if let PrimaryRole::Storage { no_da: false } = self.role {
             template.object_attributes &= !TpmaObject::NO_DA;
         }
-        if self.algorithm == StorageKey::Rsa2048 {
+        if self.algorithm == KeyKind::Rsa2048 {
             template.object_type = TpmAlgId::Rsa;
             template.parameters = TpmuPublicParms::Rsa(TpmsRsaParms {
                 symmetric: default_symmetric(),
@@ -87,12 +105,24 @@ impl PrimaryId {
             });
             template.unique = TpmuPublicId::Rsa(TpmBuffer::default());
         }
-        template
+        if self.role == PrimaryRole::Endorsement {
+            if self.hash != TpmHash::Sha256 {
+                return Err(Object::PUBLIC);
+            }
+            template.object_attributes &= !(TpmaObject::USER_WITH_AUTH | TpmaObject::NO_DA);
+            template.object_attributes |= TpmaObject::ADMIN_WITH_POLICY;
+            template.auth_policy =
+                Emulator::endorsement_policy(self.hash, &[0; Emulator::DIGEST_SIZE], &[])?;
+            template.unique =
+                CreatePrimary::ek_unique(template.object_type).map_err(|_| Emulator::FAILURE)?;
+        }
+        Ok(template)
     }
 }
 
 struct Primary {
     id: PrimaryId,
+    auth: AuthValue,
     public: TpmReadPublicResponse,
     key: PKey<Private>,
     proof: Zeroizing<[u8; Emulator::DIGEST_SIZE]>,
@@ -116,15 +146,38 @@ fn ticket_digest(
     Tpm2bDigest::try_from(&mac[..len]).map_err(|_| Emulator::FAILURE)
 }
 
-impl Primary {
-    fn generate(id: PrimaryId) -> Result<Self, TpmRc> {
-        let key = match id.algorithm {
-            StorageKey::EccP256 => EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)
+impl KeyKind {
+    fn generate(self) -> Result<PKey<Private>, TpmRc> {
+        match self {
+            Self::EccP256 => EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)
                 .and_then(|group| EcKey::generate(&group))
                 .and_then(PKey::from_ec_key),
-            StorageKey::Rsa2048 => Rsa::generate(2048).and_then(PKey::from_rsa),
+            Self::Rsa2048 => Rsa::generate(2048).and_then(PKey::from_rsa),
         }
-        .map_err(|_| Emulator::FAILURE)?;
+        .map_err(|_| Emulator::FAILURE)
+    }
+
+    fn unique(self, key: &PKey<Private>) -> Result<TpmuPublicId, TpmRc> {
+        Ok(match self {
+            Self::EccP256 => {
+                let ecc = TpmEccExternalKey::try_from(key).map_err(|_| Emulator::FAILURE)?;
+                TpmuPublicId::Ecc(*ecc.unique())
+            }
+            Self::Rsa2048 => {
+                let modulus = key.rsa().map_err(|_| Emulator::FAILURE)?.n().to_vec();
+                let unique = modulus
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| Emulator::FAILURE)?;
+                TpmuPublicId::Rsa(unique)
+            }
+        })
+    }
+}
+
+impl Primary {
+    fn generate(id: PrimaryId) -> Result<Self, TpmRc> {
+        let key = id.algorithm.generate()?;
         let mut proof = Zeroizing::new([0; Emulator::DIGEST_SIZE]);
         rand_bytes(proof.as_mut()).map_err(|_| Emulator::FAILURE)?;
         let mut seed = Zeroizing::new([0; Emulator::DIGEST_SIZE]);
@@ -138,25 +191,12 @@ impl Primary {
         proof: Zeroizing<[u8; Emulator::DIGEST_SIZE]>,
         seed: Zeroizing<[u8; Emulator::DIGEST_SIZE]>,
     ) -> Result<Self, TpmRc> {
-        let mut public = id.template();
-        public.unique = match id.algorithm {
-            StorageKey::EccP256 => {
-                let ecc = TpmEccExternalKey::try_from(&key).map_err(|_| Emulator::FAILURE)?;
-                TpmuPublicId::Ecc(*ecc.unique())
-            }
-            StorageKey::Rsa2048 => {
-                let modulus = key.rsa().map_err(|_| Emulator::FAILURE)?.n().to_vec();
-                TpmuPublicId::Rsa(
-                    modulus
-                        .as_slice()
-                        .try_into()
-                        .map_err(|_| Emulator::FAILURE)?,
-                )
-            }
-        };
+        let mut public = id.template()?;
+        public.unique = id.algorithm.unique(&key)?;
         let public = Object::describe(public, &id.hierarchy.value().to_be_bytes())?;
         Ok(Self {
             id,
+            auth: AuthValue::default(),
             public,
             key,
             proof,
@@ -385,12 +425,26 @@ impl ObjectStore {
         }
     }
 
-    pub(super) fn unseal_auth(
+    pub(super) fn object_auth(
         &self,
         handle: TpmHandle,
+        number: u8,
     ) -> Result<(&TpmReadPublicResponse, &AuthValue), TpmRc> {
-        let child = self.sealed(handle)?;
-        Ok((&child.public, &child.auth))
+        let object = self.get(handle).map_err(|rc| {
+            if number == 2 {
+                TpmRc::Warn(TpmRcBase::ReferenceH1)
+            } else {
+                rc
+            }
+        })?;
+        match object {
+            Object::Sealed(child) => Ok((&child.public, &child.auth)),
+            Object::Primary(primary) => Ok((&primary.public, &primary.auth)),
+            Object::Signer(_) => Err(Emulator::indexed(
+                TpmRcBase::Type,
+                TpmRcIndex::Handle(number),
+            )),
+        }
     }
 
     pub(super) fn unseal(&self, request: TpmUnsealCommand) -> Result<TpmUnsealResponse, TpmRc> {

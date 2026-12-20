@@ -66,7 +66,7 @@ impl Protection {
                 Ok(TpmHt::Transient | TpmHt::Persistent) => {
                     objects.name(u32::from_be_bytes(*handle).into())?
                 }
-                Ok(TpmHt::Pcr | TpmHt::Permanent) => handle,
+                Ok(TpmHt::Pcr | TpmHt::Permanent | TpmHt::PolicySession) => handle,
                 _ => return Err(Emulator::VALUE),
             };
         }
@@ -142,6 +142,7 @@ impl Protection {
         &self,
         cc: TpmCc,
         response: &TpmsAuthResponse,
+        auth_end: usize,
         frame: &mut [u8],
     ) -> Result<(), TpmRc> {
         let (parameters, auth) = TpmResponse::cast(frame)
@@ -150,6 +151,7 @@ impl Protection {
         let len = parameters.len();
         let start = frame.len() - auth.len() - len;
         let (parameters, auth) = frame[start..].split_at_mut(len);
+        let auth = auth.get_mut(..auth_end).ok_or(Emulator::FAILURE)?;
         if self.attributes.contains(TpmaSession::ENCRYPT) {
             self.crypt(parameters, Mode::Encrypt, &response.nonce)?;
         }

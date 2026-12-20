@@ -96,6 +96,16 @@ impl Task for CreatePrimary {
 }
 
 impl CreatePrimary {
+    pub(crate) fn ek_unique(algorithm: TpmAlgId) -> Result<TpmuPublicId> {
+        Ok(match algorithm {
+            TpmAlgId::Rsa => TpmuPublicId::Rsa([0; 256].as_slice().try_into()?),
+            TpmAlgId::Ecc => TpmuPublicId::Ecc(TpmsEccPoint {
+                x: [0; 32].as_slice().try_into()?,
+                y: [0; 32].as_slice().try_into()?,
+            }),
+            _ => bail!("unsupported EK type"),
+        })
+    }
     pub(super) fn ek_policy(
         task_state: &TaskState,
         device: &mut TpmDevice,
@@ -151,14 +161,7 @@ impl CreatePrimary {
         let mut public_area =
             resolve_public_template(&self.algorithm, object_attributes, policy.digest)?;
         if self.ek {
-            public_area.unique = match public_area.object_type {
-                TpmAlgId::Rsa => TpmuPublicId::Rsa([0; 256].as_slice().try_into()?),
-                TpmAlgId::Ecc => TpmuPublicId::Ecc(TpmsEccPoint {
-                    x: [0; 32].as_slice().try_into()?,
-                    y: [0; 32].as_slice().try_into()?,
-                }),
-                _ => bail!("unsupported EK type"),
-            };
+            public_area.unique = Self::ek_unique(public_area.object_type)?;
         }
 
         let cmd = TpmCreatePrimaryCommand {

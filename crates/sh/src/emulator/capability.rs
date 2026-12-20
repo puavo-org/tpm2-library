@@ -22,6 +22,7 @@ impl Emulator {
         (TpmCc::SelfTest, TpmaCc::NV.bits()),
         (TpmCc::Startup, TpmaCc::NV.bits()),
         (TpmCc::Shutdown, TpmaCc::NV.bits()),
+        (TpmCc::PolicySecret, 2 << 25),
         (TpmCc::Create, 1 << 25),
         (TpmCc::Load, TpmaCc::R_HANDLE.bits() | (1 << 25)),
         (TpmCc::Unseal, 1 << 25),

@@ -588,15 +588,21 @@ Stopping the server removes both device nodes.
 .IP
 The emulator implements Startup, Shutdown, SelfTest, GetCapability, GetRandom,
 PCR_Read, PCR_Extend, PCR_Event, PCR_Reset, CreatePrimary, ReadPublic,
-EvictControl, FlushContext, Create, Load, Unseal, StartAuthSession, PolicyPCR,
-PolicyPassword, PolicyAuthValue, PolicyRestart, PolicyOR, PolicyGetDigest,
-LoadExternal, VerifySignature, PolicyAuthorize, PolicyCommandCode,
-ContextSave, and ContextLoad without accessing the host TPM.
+EvictControl, FlushContext, Create, Load, Unseal, StartAuthSession,
+PolicyPCR, PolicyPassword, PolicyAuthValue, PolicyRestart, PolicyOR,
+PolicyGetDigest, LoadExternal, VerifySignature, PolicyAuthorize,
+PolicyCommandCode, PolicySecret,
+ContextSave and
+ContextLoad.
 Its SHA-256 bank has 24 PCRs.
 PCR_Reset accepts PCRs 16 and 23 at localities 0 to 3, PCRs 17 to 19 at
 locality 4 and PCRs 20 to 22 at localities 2 to 4.
 CreatePrimary supports ECC P-256 and RSA-2048 storage templates with
 AES-128-CFB.
+With PolicySecret enabled, CreatePrimary also accepts TCG low-range
+RSA-2048 and ECC P-256 EK templates in the endorsement hierarchy.
+PolicySecret accepts the endorsement hierarchy, zero expiration and an
+empty cpHash.
 Storage primaries and sealed objects support SHA-512, SHA-384, SHA-256 and
 SHA-1 Names.
 Create and Load bind sealed data to the selected storage primary.
@@ -617,7 +623,7 @@ SHA-512, SHA-384, SHA-256 or legacy SHA-1.
 Guests can salt sessions with an ECC P-256 storage primary and use AES-128-CFB
 to protect the sensitive input to Create and the output of Unseal and GetRandom.
 An additional HMAC session can protect the response to a policy-based Unseal.
-Trial sessions compute policy digests but cannot authorize Unseal.
+Trial sessions compute policy digests and cannot authorize commands.
 PCRs, hierarchies and storage primaries have empty authorization values.
 ContextSave and ContextLoad support transient primaries, sealed objects
 and external signing keys.

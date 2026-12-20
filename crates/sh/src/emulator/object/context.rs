@@ -39,7 +39,7 @@ impl Object {
             }
         };
         parent
-            .template()
+            .template()?
             .marshal(&mut writer)
             .map_err(|_| Emulator::FAILURE)?;
         self.public()
