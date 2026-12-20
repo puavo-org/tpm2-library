@@ -233,9 +233,12 @@ impl VtpmKey {
         Ok(len)
     }
 
-    fn save(&self, path: &Path) -> Result<(), VtpmError> {
-        let mut buf = Zeroizing::new(vec![0; self.serialized_len()?]);
-        let mut writer = TpmWriter::new(&mut buf);
+    fn save(&self, path: &Path, buffer: &mut Zeroizing<Vec<u8>>) -> Result<(), VtpmError> {
+        let len = self.serialized_len()?;
+        if buffer.len() < len {
+            *buffer = Zeroizing::new(vec![0; len]);
+        }
+        let mut writer = TpmWriter::new(&mut buffer[..len]);
         TpmUint32::new(VERSION)
             .marshal(&mut writer)
             .map_err(VtpmError::Marshal)?;
@@ -597,7 +600,16 @@ impl<'a> VtpmCache<'a> {
     ///
     /// Propagates any failure that occurs while saving dirty contexts.
     pub fn flush(&mut self) -> Result<(), VtpmError> {
-        self.save()
+        let mut buffer = Zeroizing::new(Vec::new());
+        while let Some(&handle) = self.dirty.first() {
+            if let Some(context) = self.contexts.get(&handle) {
+                let path = self.cache_dir().join(format!("{handle:08x}.bin"));
+                context.save(&path, &mut buffer)?;
+            }
+            // Leave failed and unvisited entries dirty for the next flush.
+            self.dirty.pop_first();
+        }
+        Ok(())
     }
 
     /// Writes dirty contexts to disk and logs any error.
@@ -760,18 +772,6 @@ impl<'a> VtpmCache<'a> {
                     }
                 }
             }
-        }
-        Ok(())
-    }
-
-    fn save(&mut self) -> Result<(), VtpmError> {
-        while let Some(&handle) = self.dirty.first() {
-            if let Some(context) = self.contexts.get(&handle) {
-                let path = self.cache_dir().join(format!("{handle:08x}.bin"));
-                context.save(&path)?;
-            }
-            // Leave failed and unvisited entries dirty for the next flush.
-            self.dirty.pop_first();
         }
         Ok(())
     }
