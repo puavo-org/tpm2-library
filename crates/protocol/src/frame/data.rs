@@ -10,13 +10,14 @@ use crate::{
         Tpm2bEccPoint, Tpm2bEncryptedSecret, Tpm2bEvent, Tpm2bIdObject, Tpm2bIv,
         Tpm2bKemCiphertext, Tpm2bMaxBuffer, Tpm2bMaxNvBuffer, Tpm2bName, Tpm2bNonce, Tpm2bNvPublic,
         Tpm2bPrivate, Tpm2bPublic, Tpm2bPublicKeyRsa, Tpm2bSensitive, Tpm2bSensitiveCreate,
-        Tpm2bSensitiveData, Tpm2bSharedSecret, Tpm2bTemplate, Tpm2bTimeout, TpmAlgId, TpmAt,
-        TpmCap, TpmCc, TpmClockAdjust, TpmEccCurve, TpmEo, TpmRh, TpmSe, TpmSu, TpmaLocality,
-        TpmiAlgCipherMode, TpmiAlgHash, TpmiDhPcr, TpmiEccKeyExchange, TpmiYesNo,
-        TpmlAcCapabilities, TpmlAlg, TpmlCc, TpmlDigest, TpmlDigestValues, TpmlPcrSelection,
-        TpmsAcOutput, TpmsAlgorithmDetailEcc, TpmsCapabilityData, TpmsContext, TpmsTimeInfo,
-        TpmtHa, TpmtKdfScheme, TpmtPublicParms, TpmtRsaDecrypt, TpmtSigScheme, TpmtSignature,
-        TpmtSymDef, TpmtSymDefObject, TpmtTkAuth, TpmtTkCreation, TpmtTkHashcheck, TpmtTkVerified,
+        Tpm2bSensitiveData, Tpm2bSharedSecret, Tpm2bSignatureCtx, Tpm2bSignatureHint,
+        Tpm2bTemplate, Tpm2bTimeout, TpmAlgId, TpmAt, TpmCap, TpmCc, TpmClockAdjust, TpmEccCurve,
+        TpmEo, TpmRh, TpmSe, TpmSu, TpmaLocality, TpmiAlgCipherMode, TpmiAlgHash, TpmiDhPcr,
+        TpmiEccKeyExchange, TpmiYesNo, TpmlAcCapabilities, TpmlAlg, TpmlCc, TpmlDigest,
+        TpmlDigestValues, TpmlPcrSelection, TpmsAcOutput, TpmsAlgorithmDetailEcc,
+        TpmsCapabilityData, TpmsContext, TpmsTimeInfo, TpmtHa, TpmtKdfScheme, TpmtPublicParms,
+        TpmtRsaDecrypt, TpmtSigScheme, TpmtSignature, TpmtSymDef, TpmtSymDefObject, TpmtTkAuth,
+        TpmtTkCreation, TpmtTkHashcheck, TpmtTkVerified,
     },
     frame::TpmHeader,
 };
@@ -2665,6 +2666,73 @@ tpm_struct! {
 tpm_struct! {
     #[derive(Debug, PartialEq, Eq, Clone)]
     kind: Command,
+    name: TpmSignDigestCommand,
+    cc: TpmCc::SignDigest,
+    handles: 1,
+    parameters: {
+        pub context: Tpm2bSignatureCtx,
+        pub digest: Tpm2bDigest,
+        pub validation: TpmtTkHashcheck,
+    }
+}
+
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone)]
+    kind: Response,
+    name: TpmSignDigestResponse,
+    cc: TpmCc::SignDigest,
+    handles: 0,
+    parameters: {
+        pub signature: TpmtSignature,
+    }
+}
+
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone)]
+    kind: Command,
+    name: TpmSignSequenceCompleteCommand,
+    cc: TpmCc::SignSequenceComplete,
+    handles: 2,
+    parameters: {
+        pub buffer: Tpm2bMaxBuffer,
+    }
+}
+
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone)]
+    kind: Response,
+    name: TpmSignSequenceCompleteResponse,
+    cc: TpmCc::SignSequenceComplete,
+    handles: 0,
+    parameters: {
+        pub signature: TpmtSignature,
+    }
+}
+
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone)]
+    kind: Command,
+    name: TpmSignSequenceStartCommand,
+    cc: TpmCc::SignSequenceStart,
+    handles: 1,
+    parameters: {
+        pub auth: Tpm2bAuth,
+        pub context: Tpm2bSignatureCtx,
+    }
+}
+
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+    kind: Response,
+    name: TpmSignSequenceStartResponse,
+    cc: TpmCc::SignSequenceStart,
+    handles: 1,
+    parameters: {}
+}
+
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone)]
+    kind: Command,
     name: TpmStartAuthSessionCommand,
     cc: TpmCc::StartAuthSession,
     handles: 2,
@@ -2790,6 +2858,73 @@ tpm_struct! {
     }
 }
 
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone)]
+    kind: Command,
+    name: TpmVerifyDigestSignatureCommand,
+    cc: TpmCc::VerifyDigestSignature,
+    handles: 1,
+    parameters: {
+        pub context: Tpm2bSignatureCtx,
+        pub digest: Tpm2bDigest,
+        pub signature: TpmtSignature,
+    }
+}
+
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+    kind: Response,
+    name: TpmVerifyDigestSignatureResponse,
+    cc: TpmCc::VerifyDigestSignature,
+    handles: 0,
+    parameters: {
+        pub validation: TpmtTkVerified,
+    }
+}
+
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone)]
+    kind: Command,
+    name: TpmVerifySequenceCompleteCommand,
+    cc: TpmCc::VerifySequenceComplete,
+    handles: 2,
+    parameters: {
+        pub signature: TpmtSignature,
+    }
+}
+
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+    kind: Response,
+    name: TpmVerifySequenceCompleteResponse,
+    cc: TpmCc::VerifySequenceComplete,
+    handles: 0,
+    parameters: {
+        pub validation: TpmtTkVerified,
+    }
+}
+
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone)]
+    kind: Command,
+    name: TpmVerifySequenceStartCommand,
+    cc: TpmCc::VerifySequenceStart,
+    handles: 1,
+    parameters: {
+        pub auth: Tpm2bAuth,
+        pub hint: Tpm2bSignatureHint,
+        pub context: Tpm2bSignatureCtx,
+    }
+}
+
+tpm_struct! {
+    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+    kind: Response,
+    name: TpmVerifySequenceStartResponse,
+    cc: TpmCc::VerifySequenceStart,
+    handles: 1,
+    parameters: {}
+}
 tpm_struct! {
     #[derive(Debug, PartialEq, Eq, Clone)]
     kind: Command,

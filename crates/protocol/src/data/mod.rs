@@ -17,7 +17,8 @@ use crate::{
     constant::{
         MAX_BUFFER_SIZE, MAX_DATA_SIZE, MAX_DIGEST_SIZE, MAX_ECC_KEY_BYTES, MAX_EVENT_SIZE,
         MAX_KEM_CIPHERTEXT_SIZE, MAX_NV_BUFFER_SIZE, MAX_PRIVATE_SIZE, MAX_RSA_KEY_BYTES,
-        MAX_SENSITIVE_DATA, MAX_SHARED_SECRET_SIZE, MAX_SYM_KEY_BYTES, TPM_MAX_COMMAND_SIZE,
+        MAX_SENSITIVE_DATA, MAX_SHARED_SECRET_SIZE, MAX_SIGNATURE_CTX_SIZE,
+        MAX_SIGNATURE_HINT_SIZE, MAX_SYM_KEY_BYTES, TPM_MAX_COMMAND_SIZE,
     },
     tpm2b, tpm2b_struct, tpml,
 };
@@ -104,6 +105,16 @@ tpm2b!(
     /// Sealed data or a keyed-hash key (`TPM2B_SENSITIVE_DATA`).
     Tpm2bSensitiveData,
     MAX_SENSITIVE_DATA
+);
+tpm2b!(
+    /// Scheme-specific signing or verification context (`TPM2B_SIGNATURE_CTX`).
+    Tpm2bSignatureCtx,
+    MAX_SIGNATURE_CTX_SIZE
+);
+tpm2b!(
+    /// Encoded `EdDSA` R value, empty for other schemes (`TPM2B_SIGNATURE_HINT`).
+    Tpm2bSignatureHint,
+    MAX_SIGNATURE_HINT_SIZE
 );
 tpm2b!(
     /// A symmetric key (`TPM2B_SYM_KEY`).

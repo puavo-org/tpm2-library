@@ -149,7 +149,7 @@ fn random_error_rc(rng: &mut Rng) -> TpmRc {
 /// Never infer these sizes by probing the production frame parser.
 fn command_model() -> Vec<Command> {
     (0x11f..=0x1a1)
-        .chain(0x1a7..=0x1a8)
+        .chain(0x1a3..=0x1aa)
         .chain([0x2000_0000])
         .filter_map(|raw| {
             let handles = match raw {
@@ -176,13 +176,15 @@ fn command_model() -> Vec<Command> {
                 | 0x160
                 | 0x176
                 | 0x185
-                | 0x197 => 2,
+                | 0x197
+                | 0x1a3
+                | 0x1a4 => 2,
                 0x149 | 0x14d | 0x184 | 0x192 | 0x195 => 3,
                 _ => 1,
             };
             let response_handles = usize::from(matches!(
                 raw,
-                0x131 | 0x157 | 0x15b | 0x161 | 0x167 | 0x176 | 0x186 | 0x191
+                0x131 | 0x157 | 0x15b | 0x161 | 0x167 | 0x176 | 0x186 | 0x191 | 0x1a9 | 0x1aa
             ));
             let cc = TpmCc::try_from(raw).unwrap();
             assert_eq!(cc.value(), raw);

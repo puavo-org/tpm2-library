@@ -131,7 +131,13 @@ tpm_dispatch! {
     (SetCapability, 0x0000_019F, "TPM_CC_SetCapability", TpmSetCapabilityCommand, TpmSetCapabilityResponse),
     (ReadOnlyControl, 0x0000_01A0, "TPM_CC_ReadOnlyControl", TpmReadOnlyControlCommand, TpmReadOnlyControlResponse),
     (PolicyTransportSpdm, 0x0000_01A1, "TPM_CC_PolicyTransportSPDM", TpmPolicyTransportSpdmCommand, TpmPolicyTransportSpdmResponse),
+    (VerifySequenceComplete, 0x0000_01A3, "TPM_CC_VerifySequenceComplete", TpmVerifySequenceCompleteCommand, TpmVerifySequenceCompleteResponse),
+    (SignSequenceComplete, 0x0000_01A4, "TPM_CC_SignSequenceComplete", TpmSignSequenceCompleteCommand, TpmSignSequenceCompleteResponse),
+    (VerifyDigestSignature, 0x0000_01A5, "TPM_CC_VerifyDigestSignature", TpmVerifyDigestSignatureCommand, TpmVerifyDigestSignatureResponse),
+    (SignDigest, 0x0000_01A6, "TPM_CC_SignDigest", TpmSignDigestCommand, TpmSignDigestResponse),
     (Encapsulate, 0x0000_01A7, "TPM_CC_Encapsulate", TpmEncapsulateCommand, TpmEncapsulateResponse),
     (Decapsulate, 0x0000_01A8, "TPM_CC_Decapsulate", TpmDecapsulateCommand, TpmDecapsulateResponse),
+    (VerifySequenceStart, 0x0000_01A9, "TPM_CC_VerifySequenceStart", TpmVerifySequenceStartCommand, TpmVerifySequenceStartResponse),
+    (SignSequenceStart, 0x0000_01AA, "TPM_CC_SignSequenceStart", TpmSignSequenceStartCommand, TpmSignSequenceStartResponse),
     (VendorTcgTest, 0x2000_0000, "TPM_CC_Vendor_TCG_Test", TpmVendorTcgTestCommand, TpmVendorTcgTestResponse),
 }

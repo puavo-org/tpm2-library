@@ -30,6 +30,10 @@ pub const MAX_SENSITIVE_DATA: usize = 256;
 pub const MAX_SESSIONS: usize = 8;
 /// Largest shared secret for DHKEM (RFC 9180, Table 2) or ML-KEM.
 pub const MAX_SHARED_SECRET_SIZE: usize = 64;
+/// Signature context capacity, including the 255-byte ML-DSA context.
+pub const MAX_SIGNATURE_CTX_SIZE: usize = 255;
+/// Largest encoded `EdDSA` R value (Ed448).
+pub const MAX_SIGNATURE_HINT_SIZE: usize = 57;
 /// Size of the largest supported symmetric key (AES-256).
 pub const MAX_SYM_KEY_BYTES: usize = 32;
 /// `TPM_GENERATED_VALUE`, the magic number that starts every structure the
