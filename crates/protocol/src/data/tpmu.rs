@@ -281,7 +281,7 @@ pub enum TpmuHaView<'a> {
 fn digest_size(tag: TpmAlgId) -> Option<usize> {
     match tag {
         TpmAlgId::Sha1 => Some(20),
-        TpmAlgId::Shake256_192 => Some(24),
+        TpmAlgId::Sha256_192 | TpmAlgId::Shake256_192 => Some(24),
         TpmAlgId::Sha256 | TpmAlgId::Sm3_256 | TpmAlgId::Sha3_256 | TpmAlgId::Shake256_256 => {
             Some(32)
         }

@@ -25,6 +25,7 @@ tpm_enum! {
         (Sha256, 0x000B, "TPM_ALG_SHA256"),
         (Sha384, 0x000C, "TPM_ALG_SHA384"),
         (Sha512, 0x000D, "TPM_ALG_SHA512"),
+        (Sha256_192, 0x000E, "TPM_ALG_SHA256_192"),
         #[default]
         (Null, 0x0010, "TPM_ALG_NULL"),
         (Sm3_256, 0x0012, "TPM_ALG_SM3_256"),
