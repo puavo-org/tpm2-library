@@ -811,12 +811,13 @@ impl TpmDevice {
     ///
     /// Propagates errors from [`Self::transmit`] and response decoding.
     pub fn load_context(&mut self, context: TpmsContext) -> Result<TpmHandle, TpmDeviceError> {
-        let cmd = TpmContextLoadCommand {
+        let mut cmd = TpmContextLoadCommand {
             context,
             handles: [],
         };
-        let response = self.transmit(&cmd, Self::NO_SESSIONS)?;
-        let body = response
+        let response = self.transmit(&cmd, Self::NO_SESSIONS);
+        cmd.context.context_blob.as_mut().zeroize();
+        let body = response?
             .unmarshal::<TpmContextLoadResponse>()
             .map_err(TpmDeviceError::Unmarshal)?;
         let [handle] = body.handles;
