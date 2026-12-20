@@ -2,8 +2,7 @@
 // Copyright (c) 2025 Opinsys Oy
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
-//! Compute TPM 2.0 Names, digests, HMACs, and derived keys on the host with
-//! OpenSSL.
+//! Compute TPM 2.0 Names, digests, HMACs and derived keys with OpenSSL or AWS-LC.
 //!
 //! # Digests
 //!

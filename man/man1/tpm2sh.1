@@ -181,7 +181,7 @@ Only
 is required and establishes trust.
 Use a PEM bundle or one DER object per file (1 MiB for certificates,
 16 MiB for CRLs).
-OpenSSL checks the chain in strict mode at authentication level 2.
+OpenSSL builds use strict chain verification at authentication level 2.
 .IP
 Fetch missing issuers from authority information access URLs.
 Require a current signed CRL or OCSP response for the EK and each intermediate.

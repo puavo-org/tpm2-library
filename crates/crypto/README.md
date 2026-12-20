@@ -1,7 +1,7 @@
 # tpm2-crypto
 
 `tpm2-crypto` computes TPM 2.0 object Names, digests, HMACs and session
-keys with OpenSSL.
+keys with OpenSSL or AWS-LC.
 
 [API documentation](https://docs.rs/tpm2-crypto)
 
