@@ -7,7 +7,7 @@ use super::{PARENT, PCR, Shell, catch_panic, rollback::Journal};
 use crate::{TEARDOWN, command::HandleClass};
 use anyhow::{Context, Result, anyhow, ensure};
 use rand::{RngExt, SeedableRng, rngs::Xoshiro256PlusPlus, seq::IndexedRandom};
-use std::{path::Path, sync::atomic::Ordering};
+use std::{path::Path, rc::Rc, sync::atomic::Ordering};
 use tpm2_protocol::data::TpmPt;
 
 /// The policy of sealed objects bound to the PCR.
@@ -73,7 +73,6 @@ impl Parent {
     }
 }
 
-#[derive(Clone, Debug)]
 struct Secret {
     data: Vec<u8>,
     password: Option<Vec<u8>>,
@@ -115,8 +114,8 @@ pub(super) struct Case<'a> {
     journal: &'a mut Journal,
     dir: &'a Path,
     rng: Xoshiro256PlusPlus,
-    files: [Option<Secret>; 2],
-    loaded: [Option<(String, Secret)>; 2],
+    files: [Option<Rc<Secret>>; 2],
+    loaded: [Option<(String, Rc<Secret>)>; 2],
     pcr_epoch: u32,
     baseline: Vec<Row>,
 }
@@ -293,7 +292,7 @@ impl<'a> Case<'a> {
             return Ok(());
         }
         result.context("seal")?;
-        *self.files.get_mut(slot).context("invalid slot")? = Some(secret);
+        *self.files.get_mut(slot).context("invalid slot")? = Some(Rc::new(secret));
         Ok(())
     }
 
@@ -316,8 +315,7 @@ impl<'a> Case<'a> {
             .files
             .get(file)
             .and_then(Option::as_ref)
-            .context("missing secret")?
-            .clone();
+            .context("missing secret")?;
         let path = self.path(file)?;
         let output = self
             .shell
@@ -331,7 +329,7 @@ impl<'a> Case<'a> {
                 .all(|(other, _)| *other != handle),
             "load reused {handle}"
         );
-        *self.loaded.get_mut(slot).context("invalid slot")? = Some((handle, secret));
+        *self.loaded.get_mut(slot).context("invalid slot")? = Some((handle, Rc::clone(secret)));
         Ok(())
     }
 
@@ -378,13 +376,11 @@ impl<'a> Case<'a> {
     }
 
     fn check_secrets(&mut self) -> Result<()> {
-        let loaded: Vec<_> = self.loaded.iter().flatten().cloned().collect();
         let expected_data = |secret: &Secret| format!("{}\n", hex::encode(&secret.data));
 
-        for (handle, secret) in &loaded {
-            let password = hex::encode(secret.password.as_deref().unwrap_or_default());
-
+        for (handle, secret) in self.loaded.iter().flatten() {
             if secret.user_with_auth() {
+                let password = hex::encode(secret.password.as_deref().unwrap_or_default());
                 let auth = format!("{handle}:{password}");
                 let data = self.shell.command(&["-A", &auth, "unseal", handle])?;
                 ensure!(
