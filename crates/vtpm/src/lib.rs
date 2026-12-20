@@ -82,7 +82,7 @@ use tpm2_protocol::{
     basic::{TpmBuffer, TpmHandle, TpmUint32, TpmUint64},
     data::{Tpm2bName, TpmAlgId, TpmHt, TpmRh, TpmsContext, TpmtPublic},
 };
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 const VERSION: u32 = 0x0000_0003;
 const TRANSIENT_START: u32 = 0x8000_0000;
@@ -110,6 +110,12 @@ pub struct VtpmKey {
     parent: TpmtPublic,
     context: TpmsContext,
     policy: Vec<VtpmPolicyCommand>,
+}
+
+impl Drop for VtpmKey {
+    fn drop(&mut self) {
+        self.context.context_blob.as_mut().zeroize();
+    }
 }
 
 impl VtpmKey {
