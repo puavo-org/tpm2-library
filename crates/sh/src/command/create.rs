@@ -6,12 +6,12 @@
 
 use crate::{
     cli::Task,
-    command::common::{Password, parse_creation_attributes, resolve_public_template},
+    command::common::{Password, create_child, parse_creation_attributes, resolve_public_template},
     command::credential::{AttestationKey, Enrollment},
     command::ek::EndorsementKey,
     command::policy::{self, ObjectPolicy, PolicyArg},
     error::device_err,
-    io::{write_binary, write_key_data, write_object},
+    io::{write_binary, write_key_data},
     task::{TaskContext, TaskState},
 };
 use anyhow::Result;
@@ -26,9 +26,9 @@ use tpm2_protocol::{
         Tpm2bAuth, Tpm2bData, Tpm2bPublic, Tpm2bSensitiveCreate, Tpm2bSensitiveData, TpmCc,
         TpmaObject, TpmlPcrSelection, TpmsSensitiveCreate,
     },
-    frame::{TpmCreateCommand, TpmCreateResponse},
+    frame::TpmCreateCommand,
 };
-use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
+use tpm2_tpmkey::TpmKeyType;
 
 /// Create a child object.
 #[derive(FromArgs, Debug)]
@@ -132,7 +132,6 @@ impl Create {
         device: &mut TpmDevice,
         parent_handle: TpmHandle,
     ) -> Result<(TpmCreateCommand, ObjectPolicy)> {
-        let user_auth = Tpm2bAuth::try_from(self.password.as_deref().unwrap_or_default())?;
         let mut object_attributes = parse_creation_attributes(
             self.password.is_some(),
             !self.policy.is_empty(),
@@ -151,7 +150,7 @@ impl Create {
         let create_cmd = TpmCreateCommand {
             in_sensitive: Tpm2bSensitiveCreate {
                 inner: TpmsSensitiveCreate {
-                    user_auth,
+                    user_auth: Tpm2bAuth::try_from(self.password.as_deref().unwrap_or_default())?,
                     data: Tpm2bSensitiveData::default(),
                 },
             },
@@ -181,27 +180,24 @@ impl Create {
             None => None,
         };
 
-        let (create_cmd, policy) =
+        let (mut create_cmd, policy) =
             self.build_create_command(task_state, device, parent_phys_handle)?;
 
-        let resp = task_state.execute(device, &create_cmd, Some(&auth))?;
-        let resp = resp.unmarshal::<TpmCreateResponse>()?;
-
-        let tpm_key = TpmKeyFile::from_parts(
+        let tpm_key = create_child(
+            task_state,
+            device,
+            &mut create_cmd,
+            &auth,
             TpmKeyType::Loadable,
             parent_phys_handle,
-            &resp.out_public,
-            &resp.out_private,
-            None,
         )?
-        .with_empty_auth(create_cmd.in_sensitive.inner.user_auth.is_empty())
         .with_description(self.description.clone())
         .with_policy(policy.common)
         .with_auth_policy(policy.paths);
 
         if let (Some(path), Some(certificate)) = (&self.enrollment, certificate) {
             let enrollment = Enrollment {
-                public: write_object(&resp.out_public)?,
+                public: tpm_key.public().to_vec(),
                 certificate,
             };
             write_binary(writer, Some(path), enrollment.encode().as_bytes())?;

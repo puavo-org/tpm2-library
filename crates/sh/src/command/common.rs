@@ -24,9 +24,12 @@ use tpm2_protocol::{
         TpmsEccParms, TpmsEccPoint, TpmtEccScheme, TpmtKdfScheme, TpmtPublic, TpmtSymDefObject,
         TpmuPublicId, TpmuPublicParms, TpmuSymKeyBits, TpmuSymMode,
     },
-    frame::{TpmCreatePrimaryCommand, TpmCreatePrimaryResponse},
+    frame::{
+        TpmCreateCommand, TpmCreatePrimaryCommand, TpmCreatePrimaryResponse, TpmCreateResponse,
+    },
 };
-use zeroize::Zeroizing;
+use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
+use zeroize::{Zeroize, Zeroizing};
 
 pub(super) fn check_digest_size(digest: &[u8], hash: TpmHash) -> Result<()> {
     let size = hash.size();
@@ -339,6 +342,34 @@ pub fn create_storage_primary(
     let [handle] = resp.unmarshal::<TpmCreatePrimaryResponse>()?.handles;
     task_state.track(device, handle)?;
     Ok(handle)
+}
+
+pub(crate) fn clear_sensitive(input: &mut Tpm2bSensitiveCreate) {
+    input.inner.user_auth.as_mut().zeroize();
+    input.inner.data.as_mut().zeroize();
+}
+
+/// Record the hierarchy rather than the temporary handle for a generated parent.
+pub(super) fn create_child(
+    state: &mut TaskState,
+    device: &mut TpmDevice,
+    command: &mut TpmCreateCommand,
+    auth: &Auth,
+    kind: TpmKeyType,
+    parent: TpmHandle,
+) -> Result<TpmKeyFile> {
+    let empty_auth = command.in_sensitive.user_auth.is_empty();
+    let result = state.execute(device, command, Some(auth));
+    clear_sensitive(&mut command.in_sensitive);
+    let response = result?.unmarshal::<TpmCreateResponse>()?;
+    Ok(TpmKeyFile::from_parts(
+        kind,
+        parent,
+        &response.out_public,
+        &response.out_private,
+        None,
+    )?
+    .with_empty_auth(empty_auth))
 }
 
 /// Constructs a `TpmtPublic` structure from a template, attributes, and policy.

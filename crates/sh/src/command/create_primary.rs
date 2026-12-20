@@ -5,7 +5,7 @@
 use crate::{
     cli::{Hierarchy, Task},
     command::{
-        common::{Password, parse_creation_attributes, resolve_public_template},
+        common::{Password, clear_sensitive, parse_creation_attributes, resolve_public_template},
         ek::EndorsementKey,
         load::replay_policy,
         policy::{self, ObjectPolicy, PolicyArg},
@@ -19,9 +19,8 @@ use tpm2_device::TpmDevice;
 use tpm2_policy_language::{TpmPolicyContext, TpmPolicyExpression};
 use tpm2_protocol::{
     data::{
-        Tpm2bAuth, Tpm2bData, Tpm2bPublic, Tpm2bSensitiveCreate, Tpm2bSensitiveData, TpmAlgId,
-        TpmEccCurve, TpmRh, TpmlPcrSelection, TpmsEccPoint, TpmsSensitiveCreate, TpmuPublicId,
-        TpmuPublicParms,
+        Tpm2bAuth, Tpm2bData, Tpm2bPublic, Tpm2bSensitiveCreate, TpmAlgId, TpmEccCurve, TpmRh,
+        TpmlPcrSelection, TpmsEccPoint, TpmuPublicId, TpmuPublicParms,
     },
     frame::{TpmCreatePrimaryCommand, TpmCreatePrimaryResponse},
 };
@@ -134,7 +133,6 @@ impl CreatePrimary {
             self.hierarchy.unwrap_or_default().into()
         };
 
-        let user_auth = Tpm2bAuth::try_from(self.password.as_deref().unwrap_or_default())?;
         let object_attributes = parse_creation_attributes(
             self.password.is_some(),
             self.ek || !self.policy.is_empty(),
@@ -154,16 +152,11 @@ impl CreatePrimary {
         }
 
         let cmd = TpmCreatePrimaryCommand {
-            in_sensitive: Tpm2bSensitiveCreate {
-                inner: TpmsSensitiveCreate {
-                    user_auth,
-                    data: Tpm2bSensitiveData::default(),
-                },
-            },
+            in_sensitive: Tpm2bSensitiveCreate::default(),
             in_public: Tpm2bPublic { inner: public_area },
             outside_info: Tpm2bData::default(),
             creation_pcr: TpmlPcrSelection::default(),
-            handles: [(primary_handle as u32).into()],
+            handles: [primary_handle.value().into()],
         };
 
         Ok((cmd, policy))
@@ -175,12 +168,14 @@ impl CreatePrimary {
         writer: &mut dyn std::io::Write,
         device: &mut TpmDevice,
     ) -> Result<()> {
-        let (cmd, policy) = self.build_command(task_state, device)?;
+        let (mut cmd, policy) = self.build_command(task_state, device)?;
         let policy_blob = replay_policy(&policy.common, &policy.paths)?;
         let auth = task_state.auth_for(cmd.handles[0]);
-
-        let resp = task_state.execute(device, &cmd, Some(&auth))?;
-        let resp = resp.unmarshal::<TpmCreatePrimaryResponse>()?;
+        cmd.in_sensitive.inner.user_auth =
+            Tpm2bAuth::try_from(self.password.as_deref().unwrap_or_default())?;
+        let result = task_state.execute(device, &cmd, Some(&auth));
+        clear_sensitive(&mut cmd.in_sensitive);
+        let resp = result?.unmarshal::<TpmCreatePrimaryResponse>()?;
 
         let object_handle = resp.handles[0];
         task_state.track(device, object_handle)?;

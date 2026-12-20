@@ -6,7 +6,7 @@ use crate::{
     cli::Task,
     command::{
         Load,
-        common::{SealedPassword, create_storage_primary, parse_auth_attributes},
+        common::{SealedPassword, create_child, create_storage_primary, parse_auth_attributes},
         policy::{self, ObjectPolicy, PolicyArg},
     },
     handle::Parent,
@@ -25,9 +25,9 @@ use tpm2_protocol::{
         Tpm2bAuth, Tpm2bData, Tpm2bPublic, Tpm2bSensitiveCreate, Tpm2bSensitiveData, TpmCc,
         TpmaObject, TpmlPcrSelection, TpmsSensitiveCreate,
     },
-    frame::{TpmCreateCommand, TpmCreateResponse},
+    frame::TpmCreateCommand,
 };
-use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
+use tpm2_tpmkey::TpmKeyType;
 
 /// Seal data in a TPMKey.
 #[derive(FromArgs, Debug)]
@@ -228,20 +228,17 @@ impl Seal {
             }
         };
 
-        let (create_cmd, policy) =
+        let (mut create_cmd, policy) =
             self.build_create_command(task_state, device, parent_phys_handle)?;
 
-        let resp = task_state.execute(device, &create_cmd, Some(&auth))?;
-        let resp = resp.unmarshal::<TpmCreateResponse>()?;
-
-        let tpm_key = TpmKeyFile::from_parts(
+        let tpm_key = create_child(
+            task_state,
+            device,
+            &mut create_cmd,
+            &auth,
             TpmKeyType::SealedData,
             key_parent,
-            &resp.out_public,
-            &resp.out_private,
-            None,
         )?
-        .with_empty_auth(create_cmd.in_sensitive.inner.user_auth.is_empty())
         .with_policy(policy.common)
         .with_auth_policy(policy.paths)
         .with_description(self.description.clone());
