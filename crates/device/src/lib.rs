@@ -365,7 +365,7 @@ impl TpmDevice {
 
     /// Number of items requested per paginated `GetCapability` query.
     #[allow(clippy::cast_possible_truncation)]
-    const CAPABILITY_PAGE_SIZE: u32 = MAX_HANDLES as u32;
+    const CAPABILITY_PAGE_SIZE: TpmUint32 = TpmUint32::new(MAX_HANDLES as u32);
 
     /// Creates a `TpmDevice` driving the given transport.
     #[must_use]
@@ -530,7 +530,6 @@ impl TpmDevice {
         &mut self,
         cap: TpmCap,
         property_start: u32,
-        count: u32,
         mut extract: F,
         next_prop: N,
     ) -> Result<Vec<T>, TpmDeviceError>
@@ -543,7 +542,7 @@ impl TpmDevice {
         let mut prop = property_start;
         loop {
             let (more_data, cap_data) =
-                self.get_capability_page(cap, TpmUint32::from(prop), TpmUint32::from(count))?;
+                self.get_capability_page(cap, TpmUint32::from(prop), Self::CAPABILITY_PAGE_SIZE)?;
             let items: &[T] = extract(&cap_data.data)?;
             results.extend_from_slice(items);
 
@@ -571,7 +570,6 @@ impl TpmDevice {
         self.get_capability(
             TpmCap::Algs,
             0,
-            Self::CAPABILITY_PAGE_SIZE,
             |caps| match caps {
                 TpmuCapabilities::Algs(algs) => Ok(algs),
                 _ => Err(TpmDeviceError::MissingCapability(TpmCap::Algs)),
@@ -592,7 +590,6 @@ impl TpmDevice {
         let mut handles = self.get_capability(
             TpmCap::Handles,
             class_prefix,
-            Self::CAPABILITY_PAGE_SIZE,
             |caps| match caps {
                 TpmuCapabilities::Handles(handles) => Ok(handles),
                 _ => Err(TpmDeviceError::MissingCapability(TpmCap::Handles)),
@@ -627,7 +624,6 @@ impl TpmDevice {
         self.get_capability(
             TpmCap::EccCurves,
             0,
-            Self::CAPABILITY_PAGE_SIZE,
             |caps| match caps {
                 TpmuCapabilities::EccCurves(curves) => Ok(curves),
                 _ => Err(TpmDeviceError::MissingCapability(TpmCap::EccCurves)),
@@ -650,7 +646,6 @@ impl TpmDevice {
         let pcrs: Vec<TpmsPcrSelection> = self.get_capability(
             TpmCap::Pcrs,
             0,
-            Self::CAPABILITY_PAGE_SIZE,
             |caps| match caps {
                 TpmuCapabilities::Pcrs(pcrs) => Ok(pcrs),
                 _ => Err(TpmDeviceError::MissingCapability(TpmCap::Pcrs)),
