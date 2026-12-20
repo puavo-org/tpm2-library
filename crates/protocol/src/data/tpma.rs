@@ -52,6 +52,17 @@ impl TpmaCc {
     pub const fn c_handles(self) -> u8 {
         ((self.bits() >> 25) & 0x7) as u8
     }
+
+    /// Returns a copy with the `cHandles` field set to `count`.
+    ///
+    /// Only the low three bits of `count` are kept, matching the field width.
+    #[must_use]
+    pub const fn with_c_handles(self, count: u8) -> Self {
+        const SHIFT: u32 = 25;
+        const MASK: u32 = 0x7 << SHIFT;
+        let handles = (count as u32) << SHIFT;
+        Self::from_bits_truncate((self.bits() & !MASK) | (handles & MASK))
+    }
 }
 
 tpm_bitflags! {
