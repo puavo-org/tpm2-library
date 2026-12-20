@@ -190,9 +190,7 @@ impl TpmDispatcher {
     }
 
     fn reject(reply: &mut Reply, rc: TpmRcBase) -> Phase {
-        let frame = TpmOutcome::status_frame(TpmRc::Fmt0(rc));
-        reply.buffer()[..frame.len()].copy_from_slice(&frame);
-        reply.truncate(frame.len());
+        reply.set_status(TpmRc::Fmt0(rc));
         Phase::WriteReply(0)
     }
 

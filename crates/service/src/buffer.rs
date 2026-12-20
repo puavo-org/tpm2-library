@@ -17,6 +17,13 @@ impl Reply {
         &self.0
     }
 
+    #[cfg(feature = "dispatcher")]
+    pub(crate) fn set_status(&mut self, rc: tpm2_protocol::data::TpmRc) {
+        debug_assert!(self.0.is_empty());
+        self.0
+            .extend_from_slice(&crate::TpmOutcome::status_frame(rc));
+    }
+
     pub(crate) fn buffer(&mut self) -> &mut [u8] {
         self.0.resize(TPM_MAX_COMMAND_SIZE, 0);
         &mut self.0
