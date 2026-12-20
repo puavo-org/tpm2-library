@@ -16,16 +16,19 @@ path = "src/main.rs"
 [features]
 default = ["openssl"]
 openssl = [
+    "ureq/rustls",
     "tpm2-crypto/openssl", "tpm2-device/openssl", "tpm2-policy-language/openssl",
     "tpm2-service/openssl", "tpm2-vtpm/openssl",
 ]
 aws-lc = [
     "dep:foreign-types",
+    "dep:rustls",
     "tpm2-crypto/aws-lc", "tpm2-device/aws-lc", "tpm2-policy-language/aws-lc",
     "tpm2-service/aws-lc", "tpm2-vtpm/aws-lc",
 ]
 aws-lc-fips = [
     "dep:foreign-types",
+    "dep:rustls", "rustls/fips",
     "tpm2-crypto/aws-lc-fips", "tpm2-device/aws-lc-fips", "tpm2-policy-language/aws-lc-fips",
     "tpm2-service/aws-lc-fips", "tpm2-vtpm/aws-lc-fips",
 ]
@@ -44,6 +47,7 @@ log.workspace = true
 openssl.workspace = true
 openssl-sys = "0.9"
 pem.workspace = true
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs"], optional = true }
 strum.workspace = true
 tabled = { version = "0.22", default-features = false, features = ["std", "derive", "ansi"] }
 tempfile.workspace = true
@@ -53,7 +57,7 @@ tpm2-policy-language.workspace = true
 tpm2-protocol.workspace = true
 tpm2-tpmkey.workspace = true
 tpm2-vtpm.workspace = true
-ureq = { version = "~3.5.2", default-features = false, features = ["rustls"] }
+ureq = { version = "~3.5.2", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 x509-cert = { version = "0.2.5", default-features = false, features = ["pem", "std"] }
 zeroize.workspace = true
 
