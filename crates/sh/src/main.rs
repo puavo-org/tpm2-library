@@ -30,13 +30,13 @@ mod serve;
 pub mod task;
 
 use crate::{
-    cli::{Task, TopLevel},
+    cli::{Task, TopLevel, UsageError},
     command::common::build_auth_map,
     error::device_err,
     task::{TaskContext, TaskStateProgress},
 };
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, ensure};
 
 use std::{
     collections::HashMap,
@@ -73,44 +73,26 @@ impl TaskStateProgress for CliProgress {
 }
 
 /// Runs one command and exits with status 130 on interruption.
-fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-
-    if ctrlc::set_handler(move || {
-        TEARDOWN.store(true, Ordering::Relaxed);
-    })
-    .is_err()
-    {
-        eprintln!("CTRL-C handler failed");
-        process::exit(1);
-    }
-
+fn main() -> process::ExitCode {
     let cli = parse_cli();
-
     if cli.version {
         println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
-        return;
+        return process::ExitCode::SUCCESS;
     }
 
-    if cli.command.is_none() {
-        eprintln!("Usage: {} [OPTIONS] <COMMAND>", env!("CARGO_PKG_NAME"));
-        eprintln!();
-        eprintln!("For more information, try '--help'.");
-        process::exit(2);
-    }
-
-    if let Err(err) = execute_cli(cli) {
-        if TEARDOWN.load(Ordering::Relaxed) {
-            process::exit(130);
-        }
-
-        eprintln!("{err:#}");
-        process::exit(if err.is::<cli::InvalidOption>() { 2 } else { 1 });
-    }
-
+    let result = execute_cli(cli);
     if TEARDOWN.load(Ordering::Relaxed) {
-        process::exit(130);
+        return 130.into();
     }
+    if let Err(err) = result {
+        eprintln!("{err:#}");
+        return if err.is::<UsageError>() {
+            2.into()
+        } else {
+            process::ExitCode::FAILURE
+        };
+    }
+    process::ExitCode::SUCCESS
 }
 
 fn parse_cli() -> TopLevel {
@@ -129,7 +111,7 @@ fn parse_cli() -> TopLevel {
             .collect::<Result<Vec<_>, _>>()
             .unwrap_or_else(|_| {
                 eprintln!("Invalid UTF-8 in command arguments");
-                process::exit(1);
+                process::exit(2);
             });
         let args: Vec<&str> = strings.iter().map(|arg| arg.as_str()).collect();
         TopLevel::from_args(&[&command_name], &args).map_err(|mut exit| {
@@ -186,24 +168,26 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     let command = cli
         .command
         .as_ref()
-        .ok_or_else(|| anyhow!("invalid input: missing command"))?;
+        .context(UsageError("missing command; try 'tpm2sh --help'"))?;
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    ctrlc::set_handler(|| TEARDOWN.store(true, Ordering::Relaxed))
+        .context("cannot install Ctrl-C handler")?;
 
     #[cfg(target_os = "linux")]
     if let cli::Command::Serve(serve) = command {
-        anyhow::ensure!(
+        ensure!(
             cli.vtpm.is_none() && cli.auth.is_empty(),
-            "invalid input: serve takes neither --vtpm nor --auth"
+            UsageError("serve takes neither --vtpm nor --auth")
         );
         return serve.run();
     }
 
     #[cfg(all(target_os = "linux", feature = "selftest"))]
     if let cli::Command::Selftest(selftest) = command {
-        if cli.vtpm.is_some() || !cli.auth.is_empty() {
-            return Err(anyhow!(
-                "invalid input: selftest manages its own vTPM cache and authorization"
-            ));
-        }
+        ensure!(
+            cli.vtpm.is_none() && cli.auth.is_empty(),
+            UsageError("selftest takes neither --vtpm nor --auth")
+        );
         return selftest.run();
     }
 
@@ -217,7 +201,7 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     command.dispatch(|command| {
         let mut stdout = std::io::stdout();
         let is_tty = stdout.is_terminal();
-        anyhow::ensure!(
+        ensure!(
             !is_tty || !command.requires_redirected_stdout(),
             "refusing to write binary data to a terminal; use -O or redirect stdout"
         );

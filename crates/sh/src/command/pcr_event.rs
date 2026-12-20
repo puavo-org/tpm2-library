@@ -47,7 +47,7 @@ impl Task for PcrEvent {
     fn validate(&self) -> Result<()> {
         ensure!(
             self.data.is_none() || self.input.is_none(),
-            "invalid input: --data and --input are mutually exclusive"
+            "--data and --input are mutually exclusive"
         );
         Ok(())
     }

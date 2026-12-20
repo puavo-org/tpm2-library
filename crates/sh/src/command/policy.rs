@@ -9,7 +9,6 @@ use super::{
     },
 };
 use crate::{
-    cli::InvalidOption,
     io::{read_key_input, write_object},
     task::{TaskState, policy_step},
 };
@@ -58,7 +57,7 @@ pub(super) struct SignedBranch {
 
 impl SignedBranch {
     fn load(&self) -> Result<Authority> {
-        Authority::new(&self.path, self.hash).context(InvalidOption("--policy"))
+        Authority::new(&self.path, self.hash).context("invalid --policy")
     }
     fn authority(&self) -> Result<&Authority> {
         if let Some(authority) = self.authority.get() {

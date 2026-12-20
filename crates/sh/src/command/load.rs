@@ -83,7 +83,7 @@ impl Task for Load {
     #[cfg(target_os = "linux")]
     fn validate(&self) -> Result<()> {
         if self.password.is_some() && self.kernel.is_none() {
-            return Err(anyhow!("invalid input: --password requires --kernel"));
+            return Err(anyhow!("--password requires --kernel"));
         }
         Ok(())
     }
