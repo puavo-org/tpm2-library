@@ -30,7 +30,7 @@ use tpm2_policy_language::TpmPolicyExpression;
 use tpm2_protocol::{
     basic::{TpmHandle, TpmUint16, TpmUint32},
     data::{TpmAlgId, TpmHt, TpmPt, TpmRcBase, TpmRh, TpmaNv, TpmtPublic},
-    frame::{TpmCommandValue as TpmCommand, TpmNvReadCommand, TpmNvReadResponse},
+    frame::{TpmNvReadCommand, TpmNvReadResponse},
 };
 use tpm2_vtpm::{VtpmCache, VtpmKey, VtpmPolicyCommand};
 
@@ -558,23 +558,20 @@ impl Read {
     }
 
     fn format_policy(policy: &[VtpmPolicyCommand]) -> Option<String> {
-        if policy.is_empty() {
+        if policy.is_empty()
+            || policy
+                .iter()
+                .any(|cmd| matches!(cmd, VtpmPolicyCommand::Authorize(_)))
+        {
             return None;
         }
 
-        let mut command_list: Vec<TpmCommand> = Vec::with_capacity(policy.len());
-
-        for vtpm_cmd in policy {
-            match vtpm_cmd.to_command() {
-                Ok(cmd) => command_list.push(cmd),
-                Err(_) => return None,
-            }
+        let mut commands = Vec::with_capacity(policy.len());
+        for step in policy {
+            commands.push(step.to_command().ok()?);
         }
-
-        match TpmPolicyExpression::from_commands(&command_list) {
-            Ok(expr) => Some(expr.to_string()),
-            Err(_) => None,
-        }
+        let expression = TpmPolicyExpression::from_commands(&commands).ok()?;
+        Some(expression.to_string())
     }
 }
 
