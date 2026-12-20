@@ -13,6 +13,7 @@ use tpm2_policy_language::TpmPolicyContext;
 
 use tpm2_device::TpmDevice;
 use tpm2_protocol::{
+    constant::MAX_DIGEST_SIZE,
     data::{Tpm2bDigest, TpmAlgId, TpmlPcrSelection, TpmsPcrSelection},
     frame::{TpmPcrReadCommand, TpmPcrReadResponse},
 };
@@ -74,7 +75,7 @@ impl FromStr for PcrValue {
             .ok()
             .filter(|index| *index < 24)
             .with_context(|| format!("invalid PCR index {index}"))?;
-        let mut bytes = [0; 64];
+        let mut bytes = [0; MAX_DIGEST_SIZE];
         let bytes = &mut bytes[..hash.size()];
         hex::decode_to_slice(digest, bytes)
             .with_context(|| format!("expected a {}-byte hexadecimal digest", hash.size()))?;
@@ -132,28 +133,30 @@ impl PcrValues {
     /// Returns the digest of the values in the order of `selection`, which
     /// must select exactly these PCRs.
     pub fn digest(&self, hash: TpmHash, selection: &TpmlPcrSelection) -> Result<Tpm2bDigest> {
-        let mut used = vec![false; self.0.len()];
-        let mut selected = Vec::with_capacity(self.0.len());
+        let mut remaining: HashMap<_, _> = self
+            .0
+            .iter()
+            .map(|value| ((value.hash, value.index), Some(&value.digest)))
+            .collect();
+        let mut hasher = hash.hasher()?;
         for bank in selection.iter() {
             let bank_hash = attestation_bank(bank.hash)?;
             for index in bank.pcr_select.indices() {
-                let position = self
-                    .0
-                    .iter()
-                    .position(|value| value.hash == bank_hash && value.index == index)
-                    .with_context(|| format!("PCR {bank_hash}:{index} is not in the baseline"))?;
-                ensure!(
-                    !std::mem::replace(&mut used[position], true),
-                    "duplicate PCR {bank_hash}:{index} in the selection"
-                );
-                selected.push(self.0[position].digest.as_ref());
+                let digest = remaining
+                    .get_mut(&(bank_hash, index))
+                    .with_context(|| format!("PCR {bank_hash}:{index} is not in the baseline"))?
+                    .take()
+                    .with_context(|| {
+                        format!("duplicate PCR {bank_hash}:{index} in the selection")
+                    })?;
+                hasher.update(digest)?;
             }
         }
         ensure!(
-            used.iter().all(|&used| used),
+            remaining.values().all(Option::is_none),
             "the quote omits baseline PCRs"
         );
-        Ok(hash.digest_tpm2b(&selected)?)
+        Ok(hasher.finish()?)
     }
 }
 
