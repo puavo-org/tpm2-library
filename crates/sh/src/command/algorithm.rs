@@ -73,72 +73,57 @@ impl Algorithm {
         device.transmit(&cmd, &[]).map(|_| ()).map_err(device_err)
     }
 
-    /// Identifies which RSA key sizes from the standard set are supported.
-    fn fetch_supported_rsa_sizes(device: &mut TpmDevice) -> Result<Vec<u16>> {
-        let mut supported = Vec::new();
-        for &bits in &RSA_KEY_SIZES {
-            match Self::test_rsa_parms(device, bits) {
-                Ok(()) => supported.push(bits),
-                Err(TpmDeviceError::TpmRc(rc)) if rc.base() == TpmRcBase::Value => {}
-                Err(e) => return Err(device_err(e)),
-            }
-        }
-        Ok(supported)
-    }
-
-    fn format_hash(hash: TpmAlgId) -> String {
-        TpmHash::try_from(hash).map_or_else(|_| format!("{hash:?}"), |hash| hash.to_string())
-    }
-
-    fn format_rsa_prefix(bits: u16, hash: TpmAlgId) -> String {
-        format!("rsa-{}:{}", bits, Self::format_hash(hash))
-    }
-
-    fn format_ecc_prefix(curve: TpmEllipticCurve, hash: TpmAlgId) -> String {
-        format!("ecc-{}:{}", curve, Self::format_hash(hash))
-    }
-
     fn push_asym_forms(
         results: &mut Vec<String>,
-        prefix: &str,
+        prefix: String,
         schemes: &[(&str, TpmAlgId)],
         all_algs: &HashSet<TpmAlgId>,
     ) {
-        results.push(prefix.to_string());
         results.push(format!("{prefix}:null"));
         for (name, alg) in schemes {
             if all_algs.contains(alg) {
                 results.push(format!("{prefix}:{name}"));
             }
         }
+        results.push(prefix);
     }
 
     fn fetch_rsa_algs(
         device: &mut TpmDevice,
-        name_algs: &[TpmAlgId],
+        name_algs: &[TpmHash],
         all_algs: &HashSet<TpmAlgId>,
-    ) -> Result<Vec<String>> {
+        results: &mut Vec<String>,
+    ) -> Result<()> {
         const RSA_SCHEMES: [(&str, TpmAlgId); 4] = [
             ("rsassa", TpmAlgId::Rsassa),
             ("rsapss", TpmAlgId::Rsapss),
             ("rsaes", TpmAlgId::Rsaes),
             ("oaep", TpmAlgId::Oaep),
         ];
-        let mut results = Vec::new();
-        for bits in Self::fetch_supported_rsa_sizes(device)? {
-            for &hash in name_algs {
-                let prefix = Self::format_rsa_prefix(bits, hash);
-                Self::push_asym_forms(&mut results, &prefix, &RSA_SCHEMES, all_algs);
+        for bits in RSA_KEY_SIZES {
+            match Self::test_rsa_parms(device, bits) {
+                Ok(()) => {}
+                Err(TpmDeviceError::TpmRc(rc)) if rc.base() == TpmRcBase::Value => continue,
+                Err(e) => return Err(device_err(e)),
+            }
+            for hash in name_algs {
+                Self::push_asym_forms(
+                    results,
+                    format!("rsa-{bits}:{hash}"),
+                    &RSA_SCHEMES,
+                    all_algs,
+                );
             }
         }
-        Ok(results)
+        Ok(())
     }
 
     fn fetch_ecc_algs(
         device: &mut TpmDevice,
-        name_algs: &[TpmAlgId],
+        name_algs: &[TpmHash],
         all_algs: &HashSet<TpmAlgId>,
-    ) -> Result<Vec<String>> {
+        results: &mut Vec<String>,
+    ) -> Result<()> {
         const ECC_SCHEMES: [(&str, TpmAlgId); 6] = [
             ("ecdsa", TpmAlgId::Ecdsa),
             ("ecdh", TpmAlgId::Ecdh),
@@ -147,36 +132,39 @@ impl Algorithm {
             ("sm2", TpmAlgId::Sm2),
             ("ecmqv", TpmAlgId::Ecmqv),
         ];
-        let mut results = Vec::new();
-        let supported_curves = device.fetch_ecc_curves().map_err(device_err)?;
-        for curve_id in supported_curves {
-            if let Ok(curve) = TpmEllipticCurve::try_from(curve_id) {
-                for &hash in name_algs {
-                    let prefix = Self::format_ecc_prefix(curve, hash);
-                    Self::push_asym_forms(&mut results, &prefix, &ECC_SCHEMES, all_algs);
+        for curve_id in device.fetch_ecc_curves().map_err(device_err)? {
+            let Ok(curve) = TpmEllipticCurve::try_from(curve_id) else {
+                continue;
+            };
+            for hash in name_algs {
+                Self::push_asym_forms(
+                    results,
+                    format!("ecc-{curve}:{hash}"),
+                    &ECC_SCHEMES,
+                    all_algs,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn fetch_keyedhash_algs(
+        device: &mut TpmDevice,
+        name_algs: &[TpmHash],
+        results: &mut Vec<String>,
+    ) {
+        if Self::test_keyedhash_parms(device, TpmAlgId::Null, TpmAlgId::Null).is_ok() {
+            for hash in name_algs {
+                results.push(format!("keyedhash-null:{hash}"));
+            }
+        }
+        for &hash in name_algs {
+            for (name, scheme) in [("hmac", TpmAlgId::Hmac), ("xor", TpmAlgId::Xor)] {
+                if Self::test_keyedhash_parms(device, scheme, hash.into()).is_ok() {
+                    results.push(format!("keyedhash-{name}:{hash}"));
                 }
             }
         }
-        Ok(results)
-    }
-
-    fn fetch_keyedhash_algs(device: &mut TpmDevice, name_algs: &[TpmAlgId]) -> Vec<String> {
-        let mut results = Vec::new();
-        if Self::test_keyedhash_parms(device, TpmAlgId::Null, TpmAlgId::Null).is_ok() {
-            for &hash in name_algs {
-                results.push(format!("keyedhash-null:{}", Self::format_hash(hash)));
-            }
-        }
-
-        for &hash in name_algs {
-            if Self::test_keyedhash_parms(device, TpmAlgId::Hmac, hash).is_ok() {
-                results.push(format!("keyedhash-hmac:{}", Self::format_hash(hash)));
-            }
-            if Self::test_keyedhash_parms(device, TpmAlgId::Xor, hash).is_ok() {
-                results.push(format!("keyedhash-xor:{}", Self::format_hash(hash)));
-            }
-        }
-        results
     }
 
     fn fetch_key_algorithms(device: &mut TpmDevice) -> Result<Vec<String>> {
@@ -184,21 +172,21 @@ impl Algorithm {
         let all_alg_props = device.fetch_algorithm_properties().map_err(device_err)?;
         let all_algs: HashSet<TpmAlgId> = all_alg_props.into_iter().map(|p| p.alg).collect();
 
-        let name_algs: Vec<TpmAlgId> = [TpmAlgId::Sha256, TpmAlgId::Sha384, TpmAlgId::Sha512]
+        let name_algs: Vec<_> = [TpmHash::Sha256, TpmHash::Sha384, TpmHash::Sha512]
             .into_iter()
-            .filter(|alg| all_algs.contains(alg))
+            .filter(|&hash| all_algs.contains(&hash.into()))
             .collect();
 
         if all_algs.contains(&TpmAlgId::Rsa) {
-            results.extend(Self::fetch_rsa_algs(device, &name_algs, &all_algs)?);
+            Self::fetch_rsa_algs(device, &name_algs, &all_algs, &mut results)?;
         }
 
         if all_algs.contains(&TpmAlgId::Ecc) {
-            results.extend(Self::fetch_ecc_algs(device, &name_algs, &all_algs)?);
+            Self::fetch_ecc_algs(device, &name_algs, &all_algs, &mut results)?;
         }
 
         if all_algs.contains(&TpmAlgId::KeyedHash) {
-            results.extend(Self::fetch_keyedhash_algs(device, &name_algs));
+            Self::fetch_keyedhash_algs(device, &name_algs, &mut results);
         }
         Ok(results)
     }
@@ -213,7 +201,7 @@ impl Task for Algorithm {
     ) -> Result<()> {
         let (device, _) = context.parts()?;
         let mut results = Self::fetch_key_algorithms(device)?;
-        results.sort();
+        results.sort_unstable();
         for alg in results {
             writeln!(writer, "{alg}")?;
         }
