@@ -4,7 +4,10 @@
 
 //! Abstractions and logic for handling Platform Configuration Registers (PCRs).
 
-use crate::{error::device_err, io::read_public_file};
+use crate::{
+    error::device_err,
+    io::{parse_u32, read_public_file},
+};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use std::{collections::HashMap, fmt::Write, path::Path, str::FromStr};
@@ -13,12 +16,32 @@ use tpm2_policy_language::TpmPolicyContext;
 
 use tpm2_device::TpmDevice;
 use tpm2_protocol::{
-    constant::MAX_DIGEST_SIZE,
+    constant::{MAX_DIGEST_SIZE, TPM_PCR_SELECT_MAX},
     data::{Tpm2bDigest, TpmAlgId, TpmlPcrSelection, TpmsPcrSelection},
     frame::{TpmPcrReadCommand, TpmPcrReadResponse},
 };
 
 type Banks = HashMap<TpmAlgId, HashMap<u32, Tpm2bDigest>>;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PcrIndex(u32);
+
+impl FromStr for PcrIndex {
+    type Err = anyhow::Error;
+
+    fn from_str(input: &str) -> Result<Self> {
+        let index = parse_u32(input).context("invalid PCR index")?;
+        let limit = u32::from(TPM_PCR_SELECT_MAX) * 8;
+        ensure!(index < limit, "expected a PCR index below {limit}");
+        Ok(Self(index))
+    }
+}
+
+impl PcrIndex {
+    pub(crate) fn value(self) -> u32 {
+        self.0
+    }
+}
 
 /// Returns the hash of a PCR bank supported for attestation.
 fn attestation_bank(alg: TpmAlgId) -> Result<TpmHash> {
