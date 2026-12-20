@@ -262,38 +262,43 @@ impl TaskState<'_> {
         command: TpmCc,
         prepare: impl FnOnce(&TpmtPublic) -> Result<T>,
     ) -> Result<(TpmHandle, T, Auth)> {
-        let phys_handle = self.load_key_by_handle(device, handle)?;
         let auth = self.auth_map.get(&handle).cloned();
         let hmac = matches!(auth, Some(Auth::Hmac(_)));
-        let device_public;
-        let (public, policy) = if let Some(cache) = &self.cache
-            && TpmHt::from_handle(handle.value()) == Some(TpmHt::Transient)
-        {
-            let key = cache
-                .find_by_handle(handle)
-                .ok_or_else(|| anyhow!("handle not found: {handle:08x}"))?;
-            if hmac {
-                self.names.insert(phys_handle, tpm_make_name(key.public())?);
-            }
-            (key.public(), key.policy())
-        } else {
+        let (Some(cache), Some(TpmHt::Transient)) =
+            (&self.cache, TpmHt::from_handle(handle.value()))
+        else {
+            let phys_handle = self.load_key_by_handle(device, handle)?;
             let (public, name) = device.read_public(phys_handle).map_err(device_err)?;
             if hmac {
                 self.remember_object_name(phys_handle, &public, name)?;
             }
-            device_public = public;
-            (&device_public, &[][..])
+            return Ok((phys_handle, prepare(&public)?, auth.unwrap_or_default()));
         };
-        let prepared = prepare(public)?;
 
+        let key = cache
+            .find_by_handle(handle)
+            .ok_or_else(|| anyhow!("handle not found: {handle:08x}"))?;
+        let public = key.public();
+        let prepared = prepare(public)?;
+        let name_alg = public.name_alg;
+        let name = hmac.then(|| tpm_make_name(public)).transpose()?;
+        let policy = if auth.is_none() {
+            key.policy().to_vec()
+        } else {
+            Vec::new()
+        };
+
+        let phys_handle = self.load_key_by_handle(device, handle)?;
+        if let Some(name) = name {
+            self.names.insert(phys_handle, name);
+        }
         if let Some(auth) = auth {
             return Ok((phys_handle, prepared, auth));
         }
 
         if !policy.is_empty() {
-            let policy = policy.to_vec();
             let session = TpmPolicySession::builder()
-                .with_auth_hash(public.name_alg)
+                .with_auth_hash(name_alg)
                 .open(device)
                 .map_err(device_err)?;
             if let Err(e) = self.run_policy(device, &session, &policy, command) {
