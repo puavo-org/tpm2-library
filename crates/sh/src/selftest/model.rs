@@ -4,7 +4,7 @@
 //! The model of key files, loaded objects and PCR 16.
 
 use super::{PARENT, PCR, Shell, catch_panic, rollback::Journal};
-use crate::TEARDOWN;
+use crate::{TEARDOWN, command::HandleClass};
 use anyhow::{Context, Result, anyhow, ensure};
 use rand::{RngExt, SeedableRng, rngs::Xoshiro256PlusPlus, seq::IndexedRandom};
 use std::{path::Path, sync::atomic::Ordering};
@@ -19,7 +19,7 @@ const OWNER: &str = "40000001";
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Row {
     handle: String,
-    class: String,
+    class: HandleClass,
     details: String,
 }
 
@@ -29,13 +29,16 @@ pub(super) fn handle_rows(output: &str) -> Vec<Row> {
         .lines()
         .filter_map(|line| {
             let mut words = line.split_whitespace();
-            let handle = words.next()?.to_owned();
-            let class = words.next()?.to_owned();
-            let details = words.collect::<Vec<_>>().join(" ");
-            matches!(class.as_str(), "persistent" | "transient").then_some(Row {
-                handle,
+            let handle = words.next()?;
+            let class = match words.next()? {
+                "persistent" => HandleClass::Persistent,
+                "transient" => HandleClass::Transient,
+                _ => return None,
+            };
+            Some(Row {
+                handle: handle.to_owned(),
                 class,
-                details,
+                details: words.collect::<Vec<_>>().join(" "),
             })
         })
         .collect();
@@ -351,7 +354,7 @@ impl<'a> Case<'a> {
             };
             expected.push(Row {
                 handle: handle.clone(),
-                class: "transient".to_owned(),
+                class: HandleClass::Transient,
                 details,
             });
         }

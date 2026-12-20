@@ -38,7 +38,7 @@ use zeroize::Zeroizing;
 
 #[derive(Debug, Display, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[strum(serialize_all = "kebab-case")]
-enum HandleClass {
+pub(crate) enum HandleClass {
     Transient,
     Persistent,
     Session,
@@ -47,8 +47,8 @@ enum HandleClass {
 
 #[derive(Tabled)]
 struct HandleRow {
-    #[tabled(rename = "HANDLE")]
-    handle: String,
+    #[tabled(rename = "HANDLE", format = "{:08x}")]
+    handle: TpmHandle,
     #[tabled(rename = "CLASS")]
     class: HandleClass,
     #[tabled(rename = "DETAILS")]
@@ -150,12 +150,12 @@ impl Read {
         }
     }
 
-    fn resolve_hierarchy_str(rh: Option<TpmRh>, handle_val: u32) -> &'static str {
+    fn resolve_hierarchy_str(rh: Option<TpmRh>, handle: TpmHandle) -> &'static str {
         if let Some(h) = rh {
             Self::hierarchy_name(h)
-        } else if handle_val >= 0x8180_0000 {
+        } else if handle.value() >= 0x8180_0000 {
             "platform"
-        } else if handle_val >= 0x8100_0000 {
+        } else if handle.value() >= 0x8100_0000 {
             "owner"
         } else {
             "unknown"
@@ -188,7 +188,6 @@ impl Read {
         writer: &mut dyn std::io::Write,
         handle: TpmHandle,
     ) -> Result<()> {
-        let handle_val = handle.value();
         let device_public;
         let cached = session
             .cache
@@ -202,7 +201,7 @@ impl Read {
                     if self.public {
                         anyhow::ensure!(
                             tpm_make_name(&public)? == name,
-                            "object Name mismatch: {handle_val:08x}"
+                            "object Name mismatch: {handle:08x}"
                         );
                     }
                     device_public = public;
@@ -211,7 +210,7 @@ impl Read {
                 Err(TpmDeviceError::TpmRc(rc))
                     if rc.base() == TpmRcBase::Handle || rc.base() == TpmRcBase::ReferenceH0 =>
                 {
-                    return Err(anyhow!("unknown handle: {handle_val:08x}"));
+                    return Err(anyhow!("unknown handle: {handle:08x}"));
                 }
                 Err(e) => return Err(device_err(e)),
             }
@@ -220,7 +219,7 @@ impl Read {
             let key: PKey<Public> = match public.object_type {
                 TpmAlgId::Rsa => PKey::try_from(&TpmRsaExternalKey::try_from(public)?)?,
                 TpmAlgId::Ecc => PKey::try_from(&TpmEccExternalKey::try_from(public)?)?,
-                _ => anyhow::bail!("expected an RSA or ECC key: {handle_val:08x}"),
+                _ => anyhow::bail!("expected an RSA or ECC key: {handle:08x}"),
             };
             let bytes = if self.der {
                 key.public_key_to_der()?
@@ -232,7 +231,7 @@ impl Read {
 
         let alg_str = Self::format_algorithm(public);
         let hierarchy_str =
-            Self::resolve_hierarchy_str(cached.map(|(_, key)| key.context().hierarchy), handle_val);
+            Self::resolve_hierarchy_str(cached.map(|(_, key)| key.context().hierarchy), handle);
         let parent_str = cached.map_or_else(
             || "unknown".to_string(),
             |(cache, key)| Self::resolve_parent_str(cache, key),
@@ -274,13 +273,10 @@ impl Read {
         }
 
         Self::fetch_session_rows(device, &mut rows)?;
-        Self::fetch_saved_session_rows(device, &mut rows)?;
         Self::fetch_nv_rows(session, device, &mut rows)?;
 
-        rows.sort_unstable_by(|a, b| a.handle.cmp(&b.handle));
-        print_table(&rows, writer, is_tty)?;
-
-        Ok(())
+        rows.sort_unstable_by_key(|row| row.handle);
+        print_table(&rows, writer, is_tty)
     }
 
     fn fetch_persistent_rows(device: &mut TpmDevice, rows: &mut Vec<HandleRow>) -> Result<()> {
@@ -288,18 +284,13 @@ impl Read {
             .fetch_handles(TpmHt::Persistent)
             .map_err(device_err)?
         {
-            let handle_val = handle.value();
             let (public, _) = device.read_public(handle).map_err(device_err)?;
             let details: String = (&public_to_template(&public)?).try_into()?;
 
-            let hierarchy = if handle_val >= 0x8180_0000 {
-                "platform"
-            } else {
-                "owner"
-            };
+            let hierarchy = Self::resolve_hierarchy_str(None, handle);
 
             rows.push(HandleRow {
-                handle: format!("{handle_val:08x}"),
+                handle,
                 class: HandleClass::Persistent,
                 details: format!("{hierarchy}:{details}"),
             });
@@ -312,12 +303,11 @@ impl Read {
         rows: &mut Vec<HandleRow>,
     ) -> Result<()> {
         for handle in device.fetch_handles(TpmHt::Transient).map_err(device_err)? {
-            let handle_val = handle.value();
             let (public, _) = device.read_public(handle).map_err(device_err)?;
             let details: String = (&public_to_template(&public)?).try_into()?;
 
             rows.push(HandleRow {
-                handle: format!("{handle_val:08x}"),
+                handle,
                 class: HandleClass::Transient,
                 details,
             });
@@ -349,7 +339,7 @@ impl Read {
             )?;
 
             rows.push(HandleRow {
-                handle: format!("{:08x}", key.handle().value()),
+                handle: vhandle,
                 class: HandleClass::Transient,
                 details: format!("{parent_str}:{details}"),
             });
@@ -358,38 +348,21 @@ impl Read {
     }
 
     fn fetch_session_rows(device: &mut TpmDevice, rows: &mut Vec<HandleRow>) -> Result<()> {
-        for handle in device
-            .fetch_handles(TpmHt::LOADED_SESSION)
-            .map_err(device_err)?
-        {
-            let handle_val = handle.value();
-
-            let detail = if TpmHt::from_handle(handle_val) == Some(TpmHt::HmacSession) {
-                "hmac"
-            } else {
-                "policy"
-            };
-
-            rows.push(HandleRow {
-                handle: format!("{handle_val:08x}"),
-                class: HandleClass::Session,
-                details: detail.to_string(),
-            });
-        }
-        Ok(())
-    }
-
-    fn fetch_saved_session_rows(device: &mut TpmDevice, rows: &mut Vec<HandleRow>) -> Result<()> {
-        for handle in device
-            .fetch_handles(TpmHt::SAVED_SESSION)
-            .map_err(device_err)?
-        {
-            let handle_val = handle.value();
-            rows.push(HandleRow {
-                handle: format!("{handle_val:08x}"),
-                class: HandleClass::Session,
-                details: "saved".to_string(),
-            });
+        for class in [TpmHt::LOADED_SESSION, TpmHt::SAVED_SESSION] {
+            for handle in device.fetch_handles(class).map_err(device_err)? {
+                let kind = if class == TpmHt::SAVED_SESSION {
+                    "saved"
+                } else if TpmHt::from_handle(handle.value()) == Some(TpmHt::HmacSession) {
+                    "hmac"
+                } else {
+                    "policy"
+                };
+                rows.push(HandleRow {
+                    handle,
+                    class: HandleClass::Session,
+                    details: kind.to_owned(),
+                });
+            }
         }
         Ok(())
     }
@@ -400,9 +373,8 @@ impl Read {
         rows: &mut Vec<HandleRow>,
     ) -> Result<()> {
         for handle in device.fetch_handles(TpmHt::NvIndex).map_err(device_err)? {
-            let handle_val = handle.value();
             rows.push(HandleRow {
-                handle: format!("{handle_val:08x}"),
+                handle,
                 class: HandleClass::NvIndex,
                 details: Self::fetch_nv_details(session, device, handle).unwrap_or_default(),
             });
