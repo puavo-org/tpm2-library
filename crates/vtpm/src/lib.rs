@@ -328,7 +328,8 @@ pub enum VtpmError {
 #[derive(Debug)]
 pub struct VtpmCache<'a> {
     /// Map from virtual handles to cached keys.
-    contexts: HashMap<TpmHandle, VtpmKey>,
+    // Keep multi-kilobyte contexts out of spare buckets and table relocations.
+    contexts: HashMap<TpmHandle, Box<VtpmKey>>,
 
     /// Map from `Tpm2bName` to live handles.
     handles: HashMap<Tpm2bName, TpmHandle>,
@@ -476,7 +477,7 @@ impl<'a> VtpmCache<'a> {
     /// Finds a VTPM key corresponding to a virtual handle.
     #[must_use]
     pub fn find_by_handle(&self, handle: TpmHandle) -> Option<&VtpmKey> {
-        self.contexts.get(&handle)
+        self.contexts.get(&handle).map(Box::as_ref)
     }
 
     /// Finds the ancestor chain for a given VTPM handle.
@@ -635,7 +636,7 @@ impl<'a> VtpmCache<'a> {
             let virtual_handle = TpmHandle::new(value);
             if let Entry::Vacant(e) = self.contexts.entry(virtual_handle) {
                 key.handle = virtual_handle;
-                e.insert(key);
+                e.insert(Box::new(key));
                 self.publish_name(virtual_handle, name);
                 self.dirty.insert(virtual_handle);
                 self.next_virtual_handle = next_transient(virtual_handle);
@@ -683,7 +684,7 @@ impl<'a> VtpmCache<'a> {
 
         let name = tpm_make_name(&key.public)?;
 
-        self.contexts.insert(handle, key);
+        self.contexts.insert(handle, Box::new(key));
         self.publish_name(handle, name);
         self.dirty.insert(handle);
 
@@ -697,7 +698,7 @@ impl<'a> VtpmCache<'a> {
 
     /// Returns an iterator over the key contexts.
     pub fn key_iter(&self) -> impl Iterator<Item = (TpmHandle, &VtpmKey)> {
-        self.contexts.iter().map(|(&handle, key)| (handle, key))
+        self.contexts.values().map(|key| (key.handle, key.as_ref()))
     }
 
     fn load(&mut self) -> Result<(), VtpmError> {
@@ -721,36 +722,37 @@ impl<'a> VtpmCache<'a> {
                 continue;
             };
 
-            let ht = TpmHt::from_handle(virtual_handle);
-            if matches!(ht, Some(TpmHt::Transient | TpmHt::Persistent)) {
-                match VtpmKey::load(&path, TpmHandle::new(virtual_handle), &mut buffer) {
-                    Ok(key) => {
-                        let name = tpm_make_name(&key.public)?;
-                        self.publish_name(key.handle, name);
-                        self.contexts.insert(key.handle, key);
+            match TpmHt::from_handle(virtual_handle) {
+                Some(TpmHt::Transient | TpmHt::Persistent) => {}
+                Some(TpmHt::HmacSession | TpmHt::PolicySession) => {
+                    log::debug!("removing stale session file: {}", path.display());
+                    if let Err(e) = fs::remove_file(&path) {
+                        log::warn!("failed to remove stale session {}: {}", path.display(), e);
                     }
-                    Err(err @ VtpmError::Io(_)) => return Err(err),
-                    Err(e) => {
-                        // Self-heal: a record that fails to load (stale,
-                        // corrupt, trailing bytes or oversized) is unusable
-                        // and would keep failing on every start, so remove it.
-                        log::warn!("{}: {}", path.display(), e);
-                        if let Err(remove_err) = fs::remove_file(&path) {
-                            log::warn!(
-                                "failed to remove invalid vtpm file {}: {}",
-                                path.display(),
-                                remove_err
-                            );
-                        }
+                    continue;
+                }
+                _ => {
+                    log::warn!("invalid type prefix: {}", path.display());
+                    continue;
+                }
+            }
+            match VtpmKey::load(&path, TpmHandle::new(virtual_handle), &mut buffer) {
+                Ok(key) => {
+                    let name = tpm_make_name(&key.public)?;
+                    self.publish_name(key.handle, name);
+                    self.contexts.insert(key.handle, Box::new(key));
+                }
+                Err(err @ VtpmError::Io(_)) => return Err(err),
+                Err(e) => {
+                    // Discard unusable records so they don't fail on every startup.
+                    log::warn!("{}: {}", path.display(), e);
+                    if let Err(err) = fs::remove_file(&path) {
+                        log::warn!(
+                            "failed to remove invalid vtpm file {}: {err}",
+                            path.display()
+                        );
                     }
                 }
-            } else if matches!(ht, Some(TpmHt::HmacSession | TpmHt::PolicySession)) {
-                log::debug!("removing stale session file: {}", path.display());
-                if let Err(e) = fs::remove_file(&path) {
-                    log::warn!("failed to remove stale session {}: {}", path.display(), e);
-                }
-            } else {
-                log::warn!("invalid type prefix: {}", path.display());
             }
         }
         Ok(())
