@@ -95,9 +95,9 @@
 //!
 //! # Host interfaces
 //!
-//! Both adapters require `std`. The `in-process` adapter connects an
-//! engine to `tpm2_device::TpmDevice` at locality zero. The `qemu` adapter
-//! also requires Linux.
+//! All three adapters require `std`. The `in-process` adapter connects an
+//! engine to `tpm2_device::TpmDevice` at locality zero. The `qemu` and
+//! `vtpm-proxy` adapters also require Linux.
 //!
 //! - **Windows virtual driver:** Keep the [WDF request] alive through dispatch.
 //!   `METHOD_BUFFERED` uses one system buffer for both directions. Use separate
@@ -108,6 +108,10 @@
 //!   response buffer (CRB) device must handle guest memory, registers and VM
 //!   lifecycle. Copy commands out of guest memory before dispatch. Drain work
 //!   before saving engine state with the VM.
+//! - **Linux vTPM proxy:** `vtpm_proxy::VtpmProxy` creates a TPM 2.0 device
+//!   through `/dev/vtpmx` or takes ownership of a [server descriptor]. It
+//!   handles `TPM2_CC_SET_LOCALITY` before dispatch and writes each reply in
+//!   one transaction. The kernel starts probing the new TPM immediately.
 //! - **QEMU:** `qemu::Qemu` receives a data socket over the [control channel].
 //!   Control messages select locality, stop or reset the service. The data
 //!   socket carries TPM commands and replies. The adapter does not implement
@@ -122,6 +126,7 @@
 //!
 //! [WDF request]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdfrequest/nf-wdfrequest-wdfrequestretrieveinputbuffer
 //! [Enable-VMTPM]: https://learn.microsoft.com/en-us/powershell/module/hyper-v/enable-vmtpm
+//! [server descriptor]: https://docs.kernel.org/security/tpm/tpm_vtpm_proxy.html
 //! [control channel]: https://www.qemu.org/docs/master/specs/tpm.html
 
 #![no_std]
@@ -138,12 +143,14 @@ mod buffer;
 mod dispatcher;
 #[cfg(feature = "in-process")]
 pub mod in_process;
-#[cfg(all(target_os = "linux", feature = "qemu"))]
+#[cfg(all(target_os = "linux", any(feature = "qemu", feature = "vtpm-proxy")))]
 mod linux;
 #[cfg(all(target_os = "linux", feature = "qemu"))]
 pub mod qemu;
 mod reply;
 mod service;
+#[cfg(all(target_os = "linux", feature = "vtpm-proxy"))]
+pub mod vtpm_proxy;
 
 #[cfg(feature = "dispatcher")]
 pub use dispatcher::{Action, OperationId, TpmDispatcher, TpmDispatcherError};

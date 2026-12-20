@@ -10,12 +10,13 @@ rust-version.workspace = true
 version.workspace = true
 
 [package.metadata.docs.rs]
-features = ["dispatcher", "in-process", "qemu"]
+features = ["dispatcher", "in-process", "qemu", "vtpm-proxy"]
 
 [features]
 dispatcher = ["zeroize/alloc"]
 in-process = ["dep:tpm2-device", "zeroize/alloc"]
 qemu = ["dep:log", "rustix/fs", "rustix/net", "dep:thiserror", "dep:tpm2-device", "zeroize/alloc"]
+vtpm-proxy = ["dep:rustix", "dep:thiserror", "zeroize/alloc"]
 
 [dependencies]
 tpm2-device = { workspace = true, optional = true }
