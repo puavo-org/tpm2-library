@@ -58,6 +58,13 @@ pub trait Task {
     }
 }
 
+fn parse_path(value: &str) -> Result<PathBuf, String> {
+    if value.is_empty() {
+        return Err("empty path".into());
+    }
+    Ok(value.into())
+}
+
 /// TPM 2.0 command-line interface.
 #[derive(FromArgs, Debug)]
 #[cfg_attr(
@@ -75,11 +82,16 @@ pub trait Task {
 pub struct TopLevel {
     #[cfg(unix)]
     /// device file (default: /dev/tpmrm0)
-    #[argh(option, short = 'd', default = "PathBuf::from(\"/dev/tpmrm0\")")]
+    #[argh(
+        option,
+        short = 'd',
+        from_str_fn(parse_path),
+        default = "PathBuf::from(\"/dev/tpmrm0\")"
+    )]
     pub device: PathBuf,
 
     /// directory for saved object contexts (default: TPM2SH_VTPM)
-    #[argh(option, arg_name = "directory")]
+    #[argh(option, arg_name = "directory", from_str_fn(parse_path))]
     pub vtpm: Option<PathBuf>,
 
     /// handle:hex or handle:hmac:hex (repeat for each handle)
