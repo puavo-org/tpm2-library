@@ -145,16 +145,22 @@ fn parse_cli() -> TopLevel {
 // argh echoes rejected option values, including duplicate arguments.
 fn redact_arguments(args: &[&str], message: &mut String) {
     for (index, arg) in args.iter().enumerate() {
-        let option = arg.split_once('=').map_or(*arg, |(name, _)| name);
+        let option = if arg.starts_with("-A") {
+            "-A"
+        } else {
+            arg.split_once('=').map_or(*arg, |(name, _)| name)
+        };
         if !matches!(
             option,
             "-A" | "--auth" | "--password" | "--data" | "--digest"
         ) {
             continue;
         }
-        if option != *arg && message.contains(*arg) {
-            let original = Zeroizing::new(std::mem::take(message));
-            *message = original.replace(*arg, &format!("{option}=<redacted>"));
+        if option != *arg {
+            if message.contains(*arg) {
+                let original = Zeroizing::new(std::mem::take(message));
+                *message = original.replace(*arg, &format!("{option}=<redacted>"));
+            }
         } else if let Some(value) = args.get(index + 1) {
             let quoted = Zeroizing::new(format!("'{value}'"));
             if message.contains(quoted.as_str()) {
