@@ -48,11 +48,6 @@
 //! count fields. Wrap a slice of that size in a [`TpmWriter`], call
 //! [`TpmMarshal::marshal`] and send [`TpmWriter::as_bytes`]. [`TpmUnmarshal`]
 //! decodes an owned value.
-//!
-//! # Tests
-//!
-//! `make test` in `crates/protocol` builds and runs the wire tests in `tests/`
-//! with `rustc` and GNU Make, without Cargo.
 
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
