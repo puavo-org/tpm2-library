@@ -71,8 +71,8 @@ impl ObjectStore {
     pub(in crate::service) const MAX_CONTEXT: usize = 2048;
     fn context_binding(context: &TpmsContext) -> [u8; 16] {
         let mut binding = [0; 16];
-        binding[..8].copy_from_slice(&context.sequence.value().to_be_bytes());
-        binding[8..12].copy_from_slice(&context.saved_handle.value().to_be_bytes());
+        binding[..8].copy_from_slice(context.sequence.as_bytes());
+        binding[8..12].copy_from_slice(context.saved_handle.as_bytes());
         binding[12..].copy_from_slice(&context.hierarchy.value().to_be_bytes());
         binding
     }
