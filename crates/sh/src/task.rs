@@ -163,8 +163,9 @@ impl TaskState<'_> {
     /// Returns an error if the handle is already being tracked.
     pub fn track(&mut self, device: &mut TpmDevice, phys_handle: TpmHandle) -> Result<()> {
         if !self.phys_handles.insert(phys_handle) {
-            let _ = device.flush_context(phys_handle);
-            return Err(anyhow!("handle already tracked: {phys_handle}"));
+            device.flush_context(phys_handle).map_err(device_err)?;
+            self.untrack(phys_handle);
+            return Err(anyhow!("handle already tracked: {phys_handle:08x}"));
         }
         Ok(())
     }
