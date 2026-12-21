@@ -45,6 +45,7 @@ use tpm2_protocol::{
         TpmReadPublicCommand, TpmReadPublicResponse, TpmUnsealCommand, TpmUnsealResponse,
     },
 };
+use tpm2_service::TpmLocality;
 use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -359,7 +360,7 @@ impl ObjectStore {
         &mut self,
         request: &TpmCreatePrimaryCommand,
         pcrs: &PcrBank,
-        locality: u8,
+        locality: TpmLocality,
     ) -> Result<TpmCreatePrimaryResponse, TpmRc> {
         let Ok(hierarchy @ (TpmRh::Owner | TpmRh::Endorsement | TpmRh::Platform | TpmRh::Null)) =
             TpmRh::try_from(request.handles[0].value())
@@ -376,7 +377,7 @@ impl ObjectStore {
         let creation = TpmsCreationData {
             pcr_select: request.creation_pcr,
             pcr_digest: pcrs.digest(&request.creation_pcr, 4, id.hash)?,
-            locality: TpmaLocality::from_bits_truncate(1 << locality),
+            locality: TpmaLocality::from_bits_truncate(1 << u8::from(locality)),
             parent_name_alg: TpmAlgId::Null,
             parent_name: parent,
             parent_qualified_name: parent,
@@ -409,7 +410,7 @@ impl ObjectStore {
         &self,
         request: &mut TpmCreateCommand,
         pcrs: &PcrBank,
-        locality: u8,
+        locality: TpmLocality,
     ) -> Result<TpmCreateResponse, TpmRc> {
         let parent = self.parent(request.handles[0])?;
         self.vacant_handle()?;

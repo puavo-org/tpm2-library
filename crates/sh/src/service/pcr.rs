@@ -15,6 +15,7 @@ use tpm2_protocol::{
         TpmPcrReadCommand, TpmPcrReadResponse, TpmPcrResetCommand, TpmPcrResetResponse,
     },
 };
+use tpm2_service::TpmLocality;
 
 #[derive(Default)]
 pub(super) struct PcrBank {
@@ -30,10 +31,10 @@ impl PcrBank {
     const HASH: TpmRc = Service::indexed(TpmRcBase::Hash, TpmRcIndex::Parameter(1));
     const HANDLE: TpmRc = Service::indexed(TpmRcBase::Value, TpmRcIndex::Handle(1));
 
-    pub(super) fn startup(&mut self, startup: TpmSu, locality: u8) {
+    pub(super) fn startup(&mut self, startup: TpmSu, locality: TpmLocality) {
         if startup == TpmSu::Clear {
             *self = Self::default();
-            self.values[0][Service::DIGEST_SIZE - 1] = locality;
+            self.values[0][Service::DIGEST_SIZE - 1] = locality.into();
         }
         self.values[16].fill(0);
         self.values[17..=22].fill([0xff; Service::DIGEST_SIZE]);
@@ -116,7 +117,7 @@ impl PcrBank {
     fn extend_digest(
         &mut self,
         handle: TpmHandle,
-        locality: u8,
+        locality: TpmLocality,
         digest: &[u8],
     ) -> Result<(), TpmRc> {
         let index = handle.value();
@@ -124,12 +125,13 @@ impl PcrBank {
             return Ok(());
         }
         let value = self.values.get_mut(index as usize).ok_or(Self::HANDLE)?;
+        let locality = u8::from(locality);
         let allowed = match index {
             17 | 18 => matches!(locality, 2..=4),
             19 => matches!(locality, 2 | 3),
             20 => matches!(locality, 1..=3),
             21 | 22 => locality == 2,
-            _ => locality <= 4,
+            _ => true,
         };
         if !allowed {
             return Err(Self::LOCALITY);
@@ -145,7 +147,7 @@ impl PcrBank {
     pub(super) fn extend(
         &mut self,
         request: &TpmPcrExtendCommand,
-        locality: u8,
+        locality: TpmLocality,
     ) -> Result<TpmPcrExtendResponse, TpmRc> {
         let [entry] = &request.digests[..] else {
             return Err(Service::SIZE);
@@ -164,7 +166,7 @@ impl PcrBank {
     pub(super) fn event(
         &mut self,
         request: &TpmPcrEventCommand,
-        locality: u8,
+        locality: TpmLocality,
     ) -> Result<TpmPcrEventResponse, TpmRc> {
         let digest = sha256(&request.event_data);
         let mut response = TpmPcrEventResponse::default();
@@ -182,10 +184,11 @@ impl PcrBank {
     pub(super) fn reset(
         &mut self,
         request: TpmPcrResetCommand,
-        locality: u8,
+        locality: TpmLocality,
     ) -> Result<TpmPcrResetResponse, TpmRc> {
         let index = request.handles[0].value();
         let value = self.values.get_mut(index as usize).ok_or(Self::HANDLE)?;
+        let locality = u8::from(locality);
         let allowed = match index {
             16 | 23 => locality <= 3,
             17..=19 => locality == 4,

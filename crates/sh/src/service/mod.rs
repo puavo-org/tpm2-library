@@ -59,7 +59,7 @@ impl TpmEngine for Service {
         command: &TpmCommand,
         response: &mut [u8],
     ) -> Result<TpmOutcome, Self::Error> {
-        Ok(match self.dispatch(locality.into(), command, response) {
+        Ok(match self.dispatch(locality, command, response) {
             Ok(len) => TpmOutcome::Written(len),
             Err(rc) => TpmOutcome::Rejected(rc),
         })
@@ -119,7 +119,7 @@ impl Service {
                 handles: [],
                 startup_type: TpmSu::Clear,
             };
-            self.startup(request, 0)?;
+            self.startup(request, TpmLocality::default())?;
         }
         Ok(())
     }
@@ -135,7 +135,12 @@ impl Service {
         }
     }
 
-    fn dispatch(&mut self, locality: u8, cmd: &TpmCommand, buf: &mut [u8]) -> Result<usize, TpmRc> {
+    fn dispatch(
+        &mut self,
+        locality: TpmLocality,
+        cmd: &TpmCommand,
+        buf: &mut [u8],
+    ) -> Result<usize, TpmRc> {
         let cc = cmd.cc().map_err(|_| TpmRc::Fmt0(TpmRcBase::CommandCode))?;
         if !self.profile.commands.contains_key(&cc) {
             return Err(TpmRc::Fmt0(TpmRcBase::CommandCode));
@@ -169,12 +174,12 @@ impl Service {
     fn startup(
         &mut self,
         request: TpmStartupCommand,
-        locality: u8,
+        locality: TpmLocality,
     ) -> Result<TpmStartupResponse, TpmRc> {
         if matches!(self.power, Power::Started) {
             return Err(TpmRc::Fmt0(TpmRcBase::Initialize));
         }
-        if !matches!(locality, 0 | 3) {
+        if !matches!(u8::from(locality), 0 | 3) {
             return Err(TpmRc::Warn(TpmRcBase::Locality));
         }
         if request.startup_type == TpmSu::State && !matches!(self.power, Power::Resume) {
@@ -204,7 +209,7 @@ impl Service {
         &mut self,
         cmd: &TpmCommand,
         cc: TpmCc,
-        locality: u8,
+        locality: TpmLocality,
     ) -> Result<TpmResponseValue, TpmRc> {
         match cc {
             TpmCc::Startup => self
@@ -298,7 +303,7 @@ impl Service {
         &mut self,
         cmd: &TpmCommand,
         cc: TpmCc,
-        locality: u8,
+        locality: TpmLocality,
     ) -> Result<TpmResponseValue, TpmRc> {
         match cc {
             TpmCc::FlushContext => self

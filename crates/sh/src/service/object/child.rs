@@ -24,6 +24,7 @@ use tpm2_protocol::{
     },
     frame::{TpmCreateCommand, TpmCreateResponse, TpmReadPublicResponse, TpmUnsealResponse},
 };
+use tpm2_service::TpmLocality;
 use zeroize::{Zeroize, Zeroizing};
 
 pub(super) struct Child {
@@ -206,7 +207,7 @@ impl Primary {
         &self,
         request: &mut TpmCreateCommand,
         pcrs: &PcrBank,
-        locality: u8,
+        locality: TpmLocality,
     ) -> Result<TpmCreateResponse, TpmRc> {
         let template = Template::validate(&request.in_public)?;
         let hash = template.hash();
@@ -214,7 +215,7 @@ impl Primary {
         let creation = TpmsCreationData {
             pcr_select: request.creation_pcr,
             pcr_digest: pcrs.digest(&request.creation_pcr, 4, hash)?,
-            locality: TpmaLocality::from_bits_truncate(1 << locality),
+            locality: TpmaLocality::from_bits_truncate(1 << u8::from(locality)),
             parent_name_alg: parent.out_public.name_alg,
             parent_name: parent.name,
             parent_qualified_name: parent.qualified_name,
