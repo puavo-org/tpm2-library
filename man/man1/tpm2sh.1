@@ -1,4 +1,4 @@
-.TH TPM2SH 1 "2026-12-20" "tpm2sh 1.8.0" "User Commands"
+.TH TPM2SH 1 "2026-12-21" "tpm2sh 1.8.0" "User Commands"
 .SH NAME
 tpm2sh \- manage TPM 2.0 objects and measurements or serve a software TPM
 .SH SYNOPSIS
@@ -112,7 +112,8 @@ Use the same parent to seal and load an object.
 List the algorithms supported by the TPM.
 .TP
 .B read \fR[\fB\-\-no\-cache\fR | \fIhandle\fR]
-List objects, sessions, and NV indices.
+Read memory and non-volatile storage.
+Without a handle, list objects, sessions, and NV indices.
 With an object handle, show its properties.
 With an NV index, print its contents in hexadecimal or, for an X.509
 certificate, in PEM format.

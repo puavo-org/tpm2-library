@@ -55,7 +55,7 @@ struct HandleRow {
     details: String,
 }
 
-/// List handles or read an object, NV index or PCRs.
+/// Read memory and non-volatile storage.
 #[derive(FromArgs, Debug)]
 #[argh(
     subcommand,
