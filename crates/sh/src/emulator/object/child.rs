@@ -5,7 +5,7 @@ use super::{
     Emulator, KeyKind, Object, ObjectStore, PcrBank, Primary, PrimaryId, wrapping::WrappingKey,
 };
 use crate::{
-    command::{AttestationKey, Scheme},
+    command::{AttestationKey, Scheme, SensitiveArea},
     emulator::session::AuthValue,
     io::write_object,
 };
@@ -24,7 +24,7 @@ use tpm2_protocol::{
     },
     frame::{TpmCreateCommand, TpmCreateResponse, TpmReadPublicResponse, TpmUnsealResponse},
 };
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 pub(super) struct Child {
     pub(super) parent: PrimaryId,
@@ -130,15 +130,15 @@ impl Template {
                     .digest_tpm2b(&[seed, &input.data])
                     .map_err(|_| Emulator::FAILURE)?;
                 public.unique = TpmuPublicId::KeyedHash(unique);
-                let sensitive = Tpm2bSensitive {
+                let sensitive = SensitiveArea(Tpm2bSensitive {
                     inner: TpmtSensitive {
                         sensitive_type: TpmAlgId::KeyedHash,
                         auth_value: input.user_auth,
                         seed_value: Tpm2bDigest::try_from(&*seed).map_err(|_| Emulator::FAILURE)?,
                         sensitive: TpmuSensitiveComposite::Bits(input.data),
                     },
-                };
-                write_object(&sensitive)
+                });
+                write_object(&sensitive.0)
                     .map(Zeroizing::new)
                     .map_err(|_| Emulator::FAILURE)
             }
@@ -148,22 +148,22 @@ impl Template {
     fn load(self, unique: &TpmuPublicId, plaintext: &[u8]) -> Result<(AuthValue, Material), TpmRc> {
         match self {
             Self::Attestation(kind, scheme) => {
-                let (auth, der) =
+                let (mut auth, der) =
                     Tpm2bAuth::unmarshal(plaintext).map_err(|_| WrappingKey::INTEGRITY)?;
+                let value = AuthValue::from(&auth);
+                auth.as_mut().zeroize();
                 let key = PKey::private_key_from_der(der).map_err(|_| WrappingKey::INTEGRITY)?;
                 if auth.len() > scheme.hash().size() || kind.unique(&key)? != *unique {
                     return Err(WrappingKey::INTEGRITY);
                 }
-                Ok((
-                    AuthValue::from(&auth),
-                    Material::Attestation { key, scheme },
-                ))
+                Ok((value, Material::Attestation { key, scheme }))
             }
             Self::Sealed(hash) => {
                 let (sensitive, rest) =
                     Tpm2bSensitive::unmarshal(plaintext).map_err(|_| WrappingKey::INTEGRITY)?;
-                let sensitive = sensitive.inner;
-                let TpmuSensitiveComposite::Bits(data) = sensitive.sensitive else {
+                let area = SensitiveArea(sensitive);
+                let sensitive = &area.0.inner;
+                let TpmuSensitiveComposite::Bits(data) = &sensitive.sensitive else {
                     return Err(WrappingKey::INTEGRITY);
                 };
                 if !rest.is_empty()
@@ -173,7 +173,7 @@ impl Template {
                     return Err(WrappingKey::INTEGRITY);
                 }
                 let digest = hash
-                    .digest_tpm2b(&[&sensitive.seed_value, &data])
+                    .digest_tpm2b(&[&sensitive.seed_value, data])
                     .map_err(|_| Emulator::FAILURE)?;
                 if *unique != TpmuPublicId::KeyedHash(digest) {
                     return Err(WrappingKey::INTEGRITY);
