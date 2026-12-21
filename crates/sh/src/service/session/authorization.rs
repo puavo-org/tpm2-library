@@ -58,27 +58,29 @@ impl Authorization {
         let area = cmd.auth_area().map_err(|_| size)?;
         let (first, rest) = TpmsAuthCommand::unmarshal(area).map_err(|_| size)?;
         result.add(service, cmd, cc, &first)?;
-        let requires_second = cc == TpmCc::ActivateCredential;
-        if requires_second && rest.is_empty() {
-            return Err(TpmRc::Fmt0(TpmRcBase::AuthMissing));
+        if rest.is_empty() {
+            return if cc == TpmCc::ActivateCredential {
+                Err(TpmRc::Fmt0(TpmRcBase::AuthMissing))
+            } else {
+                Ok(result)
+            };
         }
-        if !rest.is_empty() {
-            let allows_auxiliary =
-                matches!(cc, TpmCc::Unseal | TpmCc::Quote) && result.protection.is_none();
-            if !requires_second && !allows_auxiliary {
-                return Err(Self::CONTEXT);
-            }
-            let (second, tail) = TpmsAuthCommand::unmarshal(rest).map_err(|_| size)?;
-            if !tail.is_empty() {
-                return Err(Self::CONTEXT);
-            }
-            if first.session_handle == second.session_handle
-                && first.session_handle.value() != TpmRh::Pw.value()
-            {
-                return Err(Service::indexed(TpmRcBase::Handle, TpmRcIndex::Session(2)));
-            }
-            result.add(service, cmd, cc, &second)?;
+
+        let allows_auxiliary =
+            matches!(cc, TpmCc::Unseal | TpmCc::Quote) && result.protection.is_none();
+        if cc != TpmCc::ActivateCredential && !allows_auxiliary {
+            return Err(Self::CONTEXT);
         }
+        let (second, tail) = TpmsAuthCommand::unmarshal(rest).map_err(|_| size)?;
+        if !tail.is_empty() {
+            return Err(Self::CONTEXT);
+        }
+        if first.session_handle == second.session_handle
+            && first.session_handle.value() != TpmRh::Pw.value()
+        {
+            return Err(Service::indexed(TpmRcBase::Handle, TpmRcIndex::Session(2)));
+        }
+        result.add(service, cmd, cc, &second)?;
         Ok(result)
     }
 
@@ -208,18 +210,18 @@ impl Authorization {
         for (slot, auth) in self.slots.into_iter().zip(self.responses.iter()) {
             let Some(slot) = slot else { continue };
             let entry = &mut sessions.loaded[slot];
-            if auth
+            if !auth
                 .session_attributes
                 .contains(TpmaSession::CONTINUE_SESSION)
             {
-                let session = entry.as_mut().ok_or(Service::FAILURE)?;
-                if let SessionKind::Policy(policy) = &mut session.kind {
-                    policy.restart()?;
-                }
-                session.nonce_tpm = auth.nonce;
-            } else {
                 *entry = None;
+                continue;
             }
+            let session = entry.as_mut().ok_or(Service::FAILURE)?;
+            if let SessionKind::Policy(policy) = &mut session.kind {
+                policy.restart()?;
+            }
+            session.nonce_tpm = auth.nonce;
         }
         Ok(())
     }

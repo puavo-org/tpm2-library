@@ -22,17 +22,18 @@ pub(super) struct Protection {
 
 impl Protection {
     pub(super) fn new(session: &Session, auth: &TpmsAuthCommand, auth_value: &[u8]) -> Self {
+        let hash = session.hash();
         let mut value = Zeroizing::new([0; 2 * MAX_DIGEST_SIZE]);
         let key = session
             .key
             .as_ref()
-            .map_or(&[][..], |key| &key[..session.hash().size()]);
+            .map_or(&[][..], |key| &key[..hash.size()]);
         let split = key.len();
         let len = split + auth_value.len();
         value[..split].copy_from_slice(key);
         value[split..len].copy_from_slice(auth_value);
         Self {
-            hash: session.hash(),
+            hash,
             value,
             len,
             caller: auth.nonce,
