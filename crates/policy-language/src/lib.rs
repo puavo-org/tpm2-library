@@ -524,14 +524,14 @@ impl TpmPolicySession {
     }
 
     fn policy_auth_value(&mut self) -> Result<(), TpmPolicyError> {
-        let cc = (TpmCc::PolicyAuthValue as u32).to_be_bytes();
+        let cc = TpmCc::PolicyAuthValue.value().to_be_bytes();
         self.digest = self.hash_alg.digest_tpm2b(&[self.digest.as_ref(), &cc])?;
         Ok(())
     }
 
     fn policy_command_code(&mut self, code: TpmCc) -> Result<(), TpmPolicyError> {
-        let cc = (TpmCc::PolicyCommandCode as u32).to_be_bytes();
-        let code = (code as u32).to_be_bytes();
+        let cc = TpmCc::PolicyCommandCode.value().to_be_bytes();
+        let code = code.value().to_be_bytes();
         self.digest = self
             .hash_alg
             .digest_tpm2b(&[self.digest.as_ref(), &cc, &code])?;
@@ -542,7 +542,7 @@ impl TpmPolicySession {
         let mut bytes = [0; TpmlPcrSelection::SIZE];
         let mut writer = TpmWriter::new(&mut bytes);
         cmd.pcrs.marshal(&mut writer)?;
-        let cc = (TpmCc::PolicyPcr as u32).to_be_bytes();
+        let cc = TpmCc::PolicyPcr.value().to_be_bytes();
         self.digest = self.hash_alg.digest_tpm2b(&[
             self.digest.as_ref(),
             &cc,

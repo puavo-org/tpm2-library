@@ -447,7 +447,7 @@ impl TpmKeyFile {
             .chain(branches.flat_map(TpmKeyAuthPolicy::policy))
         {
             if !tpm_is_policy_cc(command.cc()) {
-                return Err(TpmKeyError::InvalidCc(command.cc() as u32));
+                return Err(TpmKeyError::InvalidCc(command.cc().value()));
             }
         }
 

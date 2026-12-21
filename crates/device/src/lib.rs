@@ -538,7 +538,7 @@ impl TpmDevice {
                 TpmuCapabilities::Pcrs(pcrs) => Ok(pcrs),
                 _ => Err(TpmDeviceError::MissingCapability(TpmCap::Pcrs)),
             },
-            |last| last.hash as u32 + 1,
+            |last| u32::from(last.hash.value()) + 1,
         )?;
 
         let mut common_select: Option<TpmsPcrSelect> = None;
@@ -601,7 +601,7 @@ impl TpmDevice {
     pub fn fetch_tpm_property(&mut self, property: TpmPt) -> Result<u32, TpmDeviceError> {
         let (_, cap_data) = self.get_capability_page(
             TpmCap::TpmProperties,
-            TpmUint32::from(property as u32),
+            TpmUint32::from(property.value()),
             TpmUint32::from(1),
         )?;
 
@@ -893,7 +893,7 @@ pub struct TpmPassword<'a>(pub &'a [u8]);
 impl TpmAuthorization for TpmPassword<'_> {
     fn prepare(&mut self, _: &impl TpmFrame, (): &()) -> Result<TpmsAuthCommand, TpmDeviceError> {
         Ok(TpmsAuthCommand {
-            session_handle: (TpmRh::Pw as u32).into(),
+            session_handle: TpmRh::Pw.value().into(),
             hmac: Tpm2bAuth::try_from(self.0).map_err(TpmDeviceError::Marshal)?,
             ..Default::default()
         })
@@ -935,8 +935,8 @@ pub struct TpmSessionBuilder<S> {
 impl<S> Default for TpmSessionBuilder<S> {
     fn default() -> Self {
         Self {
-            bind: (TpmRh::Null as u32).into(),
-            tpm_key: (TpmRh::Null as u32).into(),
+            bind: TpmRh::Null.value().into(),
+            tpm_key: TpmRh::Null.value().into(),
             nonce_caller: None,
             encrypted_salt: None,
             session: PhantomData,
@@ -1055,8 +1055,8 @@ impl TpmHmacSessionBuilder {
     /// # Errors
     /// Returns an error for binding or salt inputs, or if session creation fails.
     pub fn open(self, device: &mut TpmDevice) -> Result<TpmHmacSession, TpmDeviceError> {
-        if self.bind.value() != TpmRh::Null as u32
-            || self.tpm_key.value() != TpmRh::Null as u32
+        if self.bind.value() != TpmRh::Null.value()
+            || self.tpm_key.value() != TpmRh::Null.value()
             || self.encrypted_salt.is_some_and(|salt| !salt.is_empty())
         {
             return Err(TpmDeviceError::UnsupportedHmacSession);
@@ -1234,7 +1234,7 @@ impl TpmPolicySession {
             }
             let response = device.transmit(&command_body, &auth_sessions)?;
             if let [auth] = &auth_sessions[..]
-                && auth.session_handle.value() == TpmRh::Pw as u32
+                && auth.session_handle.value() == TpmRh::Pw.value()
             {
                 let reply =
                     TpmAuthorizationResponse::new(command_body.cc(), response, &auth.nonce)?;

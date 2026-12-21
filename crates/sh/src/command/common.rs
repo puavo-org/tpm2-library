@@ -327,7 +327,7 @@ pub fn create_storage_primary(
     device: &mut TpmDevice,
     hierarchy: TpmRh,
 ) -> Result<TpmHandle> {
-    let hierarchy_handle = TpmUint32::new(hierarchy as u32);
+    let hierarchy_handle = TpmUint32::new(hierarchy.value());
     let cmd = TpmCreatePrimaryCommand {
         in_sensitive: Tpm2bSensitiveCreate::default(),
         in_public: Tpm2bPublic {

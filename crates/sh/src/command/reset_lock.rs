@@ -23,7 +23,7 @@ impl Task for ResetLock {
         _is_tty: bool,
     ) -> Result<()> {
         let (device, task_state) = context.parts()?;
-        let lock_handle = (TpmRh::Lockout as u32).into();
+        let lock_handle = TpmRh::Lockout.value().into();
         let command = TpmDictionaryAttackLockResetCommand {
             handles: [lock_handle],
         };

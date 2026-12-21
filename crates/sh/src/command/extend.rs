@@ -129,8 +129,8 @@ impl Task for Extend {
                 );
                 let handle = [
                     (TpmaNv::AUTHWRITE, index),
-                    (TpmaNv::OWNERWRITE, (TpmRh::Owner as u32).into()),
-                    (TpmaNv::PPWRITE, (TpmRh::Platform as u32).into()),
+                    (TpmaNv::OWNERWRITE, TpmRh::Owner.value().into()),
+                    (TpmaNv::PPWRITE, TpmRh::Platform.value().into()),
                 ]
                 .into_iter()
                 .filter(|(flag, _)| attributes.contains(*flag))

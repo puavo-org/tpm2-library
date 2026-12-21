@@ -43,7 +43,7 @@ impl Task for Random {
         let (device, state) = context.parts()?;
         let bind = if let Some(hierarchy) = self.bind {
             let rh = TpmRh::from(hierarchy);
-            let Some(Auth::Hmac(auth)) = state.auth_map.get(&(rh as u32).into()) else {
+            let Some(Auth::Hmac(auth)) = state.auth_map.get(&rh.value().into()) else {
                 bail!(
                     "--bind {hierarchy} requires -A {hierarchy}:hmac:<hex> or equivalent TPM2SH_AUTH"
                 );

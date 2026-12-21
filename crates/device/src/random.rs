@@ -97,7 +97,7 @@ impl TpmDevice {
         TpmHmacSession::check_auth_value(auth)?;
         let nonce = TpmSessionState::generate_nonce(TpmAlgId::Sha256)?;
         let mut state = TpmHmacSession::builder()
-            .with_bind((hierarchy as u32).into())
+            .with_bind(hierarchy.value().into())
             .with_auth_hash(TpmAlgId::Sha256)
             .with_nonce_caller(nonce)
             .with_symmetric(TpmtSymDefObject {

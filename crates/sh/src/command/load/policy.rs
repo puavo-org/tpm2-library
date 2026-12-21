@@ -209,7 +209,7 @@ impl KernelPolicy {
 
     fn step(&mut self, previous: &Tpm2bDigest, cc: TpmCc, body: &[u8]) -> Result<Tpm2bDigest> {
         let malformed = || anyhow::anyhow!("malformed {cc:?} in the embedded policy");
-        let code = (cc as u32).to_be_bytes();
+        let code = cc.value().to_be_bytes();
         match cc {
             TpmCc::PolicyPcr => {
                 let (selection, digest) = self.pcr(body).ok_or_else(malformed)?;

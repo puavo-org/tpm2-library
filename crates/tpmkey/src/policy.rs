@@ -123,7 +123,7 @@ pub(crate) fn tpm_is_policy_cc(cc: TpmCc) -> bool {
 impl From<&TpmKeyPolicyCommand> for TpmKeyCommandAsn1 {
     fn from(c: &TpmKeyPolicyCommand) -> Self {
         Self {
-            command_code: c.cc as u32,
+            command_code: c.cc.value(),
             command_policy: rasn::types::OctetString::from_slice(&c.body),
         }
     }
