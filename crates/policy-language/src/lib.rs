@@ -233,9 +233,8 @@ fn parse_tpml_pcr_selection_str(
         let mut pcr_select_bytes = [0; TPM_PCR_SELECT_MAX as usize];
         for index in indices_str.split(',') {
             let pcr_index = index
-                .parse::<u32>()
-                .map_err(|_| TpmPolicyError::InvalidPcrSelection)?
-                as usize;
+                .parse::<usize>()
+                .map_err(|_| TpmPolicyError::InvalidPcrSelection)?;
             if pcr_index >= context.pcr_count {
                 return Err(TpmPolicyError::PcrIndexTooLarge);
             }
