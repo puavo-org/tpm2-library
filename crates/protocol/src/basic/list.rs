@@ -328,6 +328,9 @@ pub struct TpmList<T: Copy, const CAPACITY: usize> {
 }
 
 impl<T: Copy, const CAPACITY: usize> TpmList<T, CAPACITY> {
+    /// The maximum number of items the list can hold.
+    pub const CAPACITY: usize = CAPACITY;
+
     /// Creates a new, empty `TpmList`.
     #[must_use]
     pub const fn new() -> Self {
