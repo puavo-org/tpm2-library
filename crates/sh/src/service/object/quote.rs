@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{ObjectStore, PcrBank, Service, child::Material};
+use super::{ObjectStore, Pcrs, Service, child::Material};
 use crate::command::Scheme;
 use openssl::{
     ecdsa::EcdsaSig,
@@ -52,7 +52,7 @@ impl ObjectStore {
     pub(in crate::service) fn quote(
         &mut self,
         request: &TpmQuoteCommand,
-        pcrs: &PcrBank,
+        pcrs: &Pcrs,
         firmware: [u32; 2],
     ) -> Result<TpmQuoteResponse, TpmRc> {
         let child = self.child(request.handles[0])?;

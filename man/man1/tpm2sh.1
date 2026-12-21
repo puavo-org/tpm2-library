@@ -561,12 +561,19 @@ block and the TPM_CC_ prefix in the
 block. Entries in both blocks take no arguments.
 .IP
 The software TPM always enables HMAC, KEYEDHASH, AES with 128-bit keys, CFB
-and SHA256, with one SHA256 PCR bank.
+and SHA256.
 It also enables Startup, Shutdown, SelfTest, GetCapability, GetRandom,
 PCR_Read and PCR_Extend.
 Listing any of these algorithms or commands is an error.
 .IP
 Optional hashes are SHA1, SHA384 and SHA512.
+.IP
+The optional
+.B pcrs
+block (TPM_CAP_PCRS) lists the allocated banks. Use one enabled hash name per
+node, without the TPM_ALG_ prefix or arguments. Each bank has 24 PCRs.
+Omit the block to allocate only SHA256.
+.IP
 Enable RSA with RSASSA and RSAPSS, ECC with ECDSA and ECDH, or both.
 RSA uses 2048-bit keys and ECC uses the NIST P-256 curve.
 .IP
@@ -645,7 +652,8 @@ writes the server PID before the command exits and removes the file when
 the server stops.
 SIGINT, SIGTERM and SIGHUP stop the server after the command in progress.
 .IP
-The software TPM has 24 SHA-256 PCRs.
+PCR_Event extends every allocated bank; PCR_Extend targets the banks named
+in the command.
 PCR_Reset accepts PCRs 16 and 23 at localities 0 to 3, PCRs 17 to 19 at
 locality 4 and PCRs 20 to 22 at localities 2 to 4.
 CreatePrimary supports ECC P-256 and RSA-2048 storage templates with

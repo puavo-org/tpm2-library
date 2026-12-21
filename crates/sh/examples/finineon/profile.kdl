@@ -10,6 +10,9 @@ algorithms {
     RSA; RSASSA; RSAPSS
     ECC; ECDSA; ECDH
 }
+pcrs {
+    SHA1; SHA256
+}
 commands {
     PCR_Event; PCR_Reset
     CreatePrimary; ReadPublic; EvictControl; FlushContext

@@ -5,7 +5,7 @@ mod auth_value;
 mod authorization;
 mod protection;
 
-use super::{ObjectStore, PcrBank, Profile, Service};
+use super::{ObjectStore, Pcrs, Profile, Service};
 use crate::command::{default_symmetric, policy_or_digest};
 pub(super) use auth_value::AuthValue;
 pub(super) use authorization::Authorization;
@@ -92,7 +92,7 @@ impl PolicySession {
         Ok(())
     }
 
-    fn check_pcrs(&self, pcrs: &PcrBank) -> Result<(), TpmRc> {
+    fn check_pcrs(&self, pcrs: &Pcrs) -> Result<(), TpmRc> {
         if self
             .pcr_counter
             .is_some_and(|counter| counter != pcrs.counter())
@@ -268,7 +268,7 @@ impl SessionStore {
     pub(super) fn policy_pcr(
         &mut self,
         request: &TpmPolicyPcrCommand,
-        pcrs: &PcrBank,
+        pcrs: &Pcrs,
     ) -> Result<TpmPolicyPcrResponse, TpmRc> {
         let session = self.policy_mut(request.handles[0])?;
         session.check_pcrs(pcrs)?;

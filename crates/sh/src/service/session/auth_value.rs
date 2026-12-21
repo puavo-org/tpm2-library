@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{PcrBank, PolicyAuth, Service, Session, SessionKind};
+use super::{Pcrs, PolicyAuth, Service, Session, SessionKind};
 use openssl::memcmp;
 use tpm2_protocol::{
     constant::MAX_DIGEST_SIZE,
@@ -40,7 +40,7 @@ impl AuthValue {
         public: &TpmReadPublicResponse,
         cc: TpmCc,
         number: u8,
-        pcrs: &PcrBank,
+        pcrs: &Pcrs,
         session: Option<&Session>,
         hmac: &Tpm2bAuth,
     ) -> Result<Proof<'a>, TpmRc> {

@@ -14,7 +14,7 @@ mod wrapping;
 
 use self::{child::Child, quote::Clock, signer::Signer};
 
-use super::{PcrBank, Service, session::AuthValue};
+use super::{Pcrs, Service, session::AuthValue};
 use crate::{
     command::{CreatePrimary, default_symmetric, storage_primary_template},
     handle::persistent_hierarchy,
@@ -359,7 +359,7 @@ impl ObjectStore {
     pub(super) fn create_primary(
         &mut self,
         request: &TpmCreatePrimaryCommand,
-        pcrs: &PcrBank,
+        pcrs: &Pcrs,
         locality: TpmLocality,
     ) -> Result<TpmCreatePrimaryResponse, TpmRc> {
         let Ok(hierarchy @ (TpmRh::Owner | TpmRh::Endorsement | TpmRh::Platform | TpmRh::Null)) =
@@ -409,7 +409,7 @@ impl ObjectStore {
     pub(super) fn create(
         &self,
         request: &mut TpmCreateCommand,
-        pcrs: &PcrBank,
+        pcrs: &Pcrs,
         locality: TpmLocality,
     ) -> Result<TpmCreateResponse, TpmRc> {
         let parent = self.parent(request.handles[0])?;

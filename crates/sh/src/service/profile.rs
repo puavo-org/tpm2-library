@@ -38,6 +38,7 @@ pub(crate) struct Profile {
     pub(super) properties: Properties,
     pub(super) algorithms: BTreeMap<TpmAlgId, TpmaAlgorithm>,
     pub(super) commands: BTreeMap<TpmCc, TpmaCc>,
+    pub(super) pcr_banks: Vec<TpmHash>,
     pub(super) max_digest: usize,
 }
 
@@ -337,12 +338,50 @@ impl Parser<'_> {
         Ok(commands)
     }
 
+    fn pcr_banks(
+        &self,
+        node: &KdlNode,
+        algorithms: &BTreeMap<TpmAlgId, TpmaAlgorithm>,
+    ) -> Result<Vec<TpmHash>> {
+        let children = self.within(node, || {
+            let children = Self::section(node)?;
+            ensure!(!children.is_empty(), "pcrs requires at least one bank");
+            Ok(children)
+        })?;
+        let mut banks = Vec::new();
+        for child in children {
+            let hash = self.within(child, || {
+                let id = Self::identifier(child, "TPM_ALG_", TpmAlgId::ALL, TpmAlgId::as_str)?;
+                let hash = TpmHash::try_from(id)?;
+                ensure!(
+                    algorithms.contains_key(&id),
+                    "PCR bank {id} requires {id} in algorithms"
+                );
+                ensure!(
+                    Self::arguments(child)?.is_empty(),
+                    "{id} takes no arguments"
+                );
+                ensure!(!banks.contains(&hash), "duplicate PCR bank {id}");
+                Ok(hash)
+            })?;
+            banks.push(hash);
+        }
+        banks.sort_unstable_by_key(|&hash| TpmAlgId::from(hash));
+        Ok(banks)
+    }
+
     fn profile(&self, document: &KdlDocument) -> Result<Profile> {
-        let [properties, algorithms, commands] =
-            self.select(document.nodes(), ["properties", "algorithms", "commands"])?;
+        let [properties, algorithms, commands, pcrs] = self.select(
+            document.nodes(),
+            ["properties", "algorithms", "commands", "pcrs"],
+        )?;
         let properties = self.properties(properties.context("missing properties")?)?;
         let algorithms = self.algorithms(algorithms.context("missing algorithms")?)?;
         let commands = self.commands(commands.context("missing commands")?)?;
+        let pcr_banks = match pcrs {
+            Some(node) => self.pcr_banks(node, &algorithms)?,
+            None => vec![TpmHash::Sha256],
+        };
         let max_digest = algorithms
             .keys()
             .filter_map(|&id| TpmHash::try_from(id).ok())
@@ -353,6 +392,7 @@ impl Parser<'_> {
             properties,
             algorithms,
             commands,
+            pcr_banks,
             max_digest,
         })
     }
@@ -460,6 +500,12 @@ impl Profile {
         hasher.update(&(self.commands.len() as u64).to_be_bytes());
         for cc in self.commands.keys() {
             hasher.update(&cc.value().to_be_bytes());
+        }
+        if self.pcr_banks != [TpmHash::Sha256] {
+            hasher.update(&(self.pcr_banks.len() as u64).to_be_bytes());
+            for &hash in &self.pcr_banks {
+                hasher.update(&TpmAlgId::from(hash).value().to_be_bytes());
+            }
         }
         hasher.finish()
     }

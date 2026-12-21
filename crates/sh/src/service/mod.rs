@@ -13,7 +13,7 @@ pub(crate) use storage::PersistentService;
 
 use self::{
     object::ObjectStore,
-    pcr::PcrBank,
+    pcr::Pcrs,
     session::{Authorization, SessionStore},
 };
 use crate::command::clear_sensitive;
@@ -45,7 +45,7 @@ enum Power {
 pub(crate) struct Service {
     profile: Profile,
     power: Power,
-    pcrs: PcrBank,
+    pcrs: Pcrs,
     objects: ObjectStore,
     sessions: SessionStore,
 }
@@ -74,11 +74,12 @@ impl Service {
     const SIZE: TpmRc = Self::indexed(TpmRcBase::Size, TpmRcIndex::Parameter(1));
 
     fn new(profile: Profile, objects: ObjectStore) -> Self {
+        let pcrs = Pcrs::new(&profile.pcr_banks);
         Self {
             profile,
             objects,
             power: Power::Cold,
-            pcrs: PcrBank::default(),
+            pcrs,
             sessions: SessionStore::default(),
         }
     }

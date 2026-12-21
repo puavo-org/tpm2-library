@@ -5,10 +5,10 @@ certificates under this root. Keep it out of production trust stores.
 The root and its signed, empty CRL expire on 1 January 2041.
 
 `profile.kdl` models a subset of the Infineon OPTIGA TPM SLB 9672 with
-24 SHA-256 PCRs. It reports TPM Library 1.59 and PC Client PTP 1.05. These are
-profile values, not a hardware capability dump. The software TPM provisions
-RSA-2048 and P-256 EK certificates at NV indices `0x01C00002` and `0x01C0000A`,
-respectively.
+24 PCRs per bank (SHA-1 and SHA-256). It reports TPM Library 1.59 and PC Client
+PTP 1.05. These are profile values, not a hardware capability dump. The software
+TPM provisions RSA-2048 and P-256 EK certificates at NV indices `0x01C00002`
+and `0x01C0000A`, respectively.
 
 ## Provision the software TPM
 

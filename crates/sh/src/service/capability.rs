@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{ObjectStore, PcrBank, Service, SessionStore};
+use super::{ObjectStore, Pcrs, Service, SessionStore};
 use tpm2_protocol::{
     basic::TpmList,
     constant::{MAX_BUFFER_SIZE, MAX_NV_BUFFER_SIZE, TPM_MAX_COMMAND_SIZE},
@@ -116,8 +116,8 @@ impl Service {
             (TpmPt::HrPersistentMin, ObjectStore::PERSISTENT_LIMIT),
             (TpmPt::HrLoadedMin, SessionStore::LIMIT),
             (TpmPt::ActiveSessionsMax, SessionStore::LIMIT),
-            (TpmPt::PcrCount, PcrBank::COUNT),
-            (TpmPt::PcrSelectMin, PcrBank::WIDTH),
+            (TpmPt::PcrCount, Pcrs::COUNT),
+            (TpmPt::PcrSelectMin, Pcrs::WIDTH),
             (TpmPt::NvIndexMax, u32::from(ObjectStore::NV_INDEX_MAX)),
             (TpmPt::ContextHash, u32::from(TpmAlgId::Sha256.value())),
             (TpmPt::ContextSym, u32::from(TpmAlgId::Aes.value())),
@@ -221,19 +221,13 @@ impl Service {
             }
             TpmCap::Handles => {
                 let start = request.property.value();
-                let entries = (start..PcrBank::COUNT)
+                let entries = (start..Pcrs::COUNT)
                     .chain(self.objects.handles(start))
                     .map(|index| (index, index.into()));
                 let (list, more) = Self::page(request, entries)?;
                 (TpmuCapabilities::Handles(list), more)
             }
-            TpmCap::Pcrs => {
-                let mut banks = TpmList::new();
-                banks
-                    .try_push(PcrBank::selection()?)
-                    .map_err(|_| Self::FAILURE)?;
-                (TpmuCapabilities::Pcrs(banks), false)
-            }
+            TpmCap::Pcrs => (TpmuCapabilities::Pcrs(self.pcrs.selections()?), false),
             TpmCap::EccCurves => {
                 let entries = self
                     .profile

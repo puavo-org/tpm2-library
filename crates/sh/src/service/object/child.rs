@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jarkko Sakkinen
 
 use super::{
-    KeyKind, Object, ObjectStore, PcrBank, Primary, PrimaryId, Service, wrapping::WrappingKey,
+    KeyKind, Object, ObjectStore, Pcrs, Primary, PrimaryId, Service, wrapping::WrappingKey,
 };
 use crate::{
     command::{AttestationKey, Scheme, SensitiveArea},
@@ -206,7 +206,7 @@ impl Primary {
     pub(super) fn create(
         &self,
         request: &mut TpmCreateCommand,
-        pcrs: &PcrBank,
+        pcrs: &Pcrs,
         locality: TpmLocality,
     ) -> Result<TpmCreateResponse, TpmRc> {
         let template = Template::validate(&request.in_public)?;
