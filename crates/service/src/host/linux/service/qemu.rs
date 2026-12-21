@@ -26,6 +26,8 @@
 //!
 //! Choose an unused path in a private directory. [`Qemu::serve`] creates an
 //! owner-only Unix socket, accepts one guest and removes the listening socket.
+//! To finish setup before accepting, for example to detach from a terminal,
+//! call [`Qemu::listen`] and later [`QemuListener::serve`].
 //! For an existing control connection, use [`Qemu::from_stream`] followed by
 //! [`Qemu::run`]. QEMU passes a second socket over the control stream for
 //! commands and replies.
@@ -60,7 +62,7 @@ use std::{
             net::{UnixListener, UnixStream},
         },
     },
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::AtomicBool,
     time::Duration,
     vec::Vec,
@@ -120,59 +122,111 @@ pub struct Qemu {
     data: Option<UnixStream>,
 }
 
+/// An owner-only Unix socket listening for one QEMU control connection.
+///
+/// The listener resolves its path at creation and removes it on accept or
+/// drop, unless the path no longer refers to the same socket.
+pub struct QemuListener {
+    listener: UnixListener,
+    path: PathBuf,
+    socket_id: Option<(u64, u64)>,
+}
+
 impl Qemu {
     /// Listen for one guest on an owner-only Unix socket, then [`run`](Self::run).
     ///
-    /// Use a private directory. The listener is removed after accepting the
-    /// guest or when `shutdown` is set while waiting for a connection.
-    /// The peer passes the command socket over the control connection. The
-    /// adapter drives a fresh [`TpmService`] for the caller's engine.
+    /// Equivalent to [`Qemu::listen`] followed by [`QemuListener::serve`].
     ///
     /// # Errors
     ///
-    /// Returns [`QemuError::Io`] on listener or cleanup failure, or an error
-    /// from [`Self::run`]. An existing socket is never overwritten.
+    /// Returns an error from [`Qemu::listen`] or [`QemuListener::serve`].
     pub fn serve<E: TpmReset>(path: &Path, engine: &mut E, shutdown: &AtomicBool) -> Result<()>
     where
         E::Error: Into<Box<dyn Error + Send + Sync>>,
     {
-        let listener = socket_with(
+        Self::listen(path)?.serve(engine, shutdown)
+    }
+
+    /// Bind an owner-only Unix socket at `path` and start listening.
+    ///
+    /// Use a private directory. QEMU can connect as soon as this returns.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QemuError::Io`] if creating, binding or listening on the
+    /// socket fails. An existing socket is never overwritten.
+    pub fn listen(path: &Path) -> Result<QemuListener> {
+        let absolute = std::path::absolute(path)?;
+        let fd = socket_with(
             AddressFamily::UNIX,
             SocketType::STREAM,
             SocketFlags::CLOEXEC,
             None,
         )?;
-        fchmod(&listener, Mode::RUSR | Mode::WUSR)?;
-        bind(&listener, &SocketAddrUnix::new(path)?)?;
-        let listener = UnixListener::from(listener);
-        let socket = fs::symlink_metadata(path)?;
-        let connection = Self::accept(&listener, path, shutdown);
-        let current = fs::symlink_metadata(path)?;
-        if !current.file_type().is_socket()
-            || (socket.dev(), socket.ino()) != (current.dev(), current.ino())
-        {
-            return Err(io::Error::other("control socket was replaced").into());
-        }
-        fs::remove_file(path)?;
-        drop(listener);
+        fchmod(&fd, Mode::RUSR | Mode::WUSR)?;
+        bind(&fd, &SocketAddrUnix::new(path)?)?;
+        let socket = fs::symlink_metadata(&absolute)?;
+        let listener = QemuListener {
+            listener: UnixListener::from(fd),
+            path: absolute,
+            socket_id: Some((socket.dev(), socket.ino())),
+        };
+        listen(&listener.listener, 1)?;
+        log::info!("listening on {}", listener.path.display());
+        Ok(listener)
+    }
+}
+
+impl QemuListener {
+    /// Accept one guest, remove the socket path, then [`Qemu::run`].
+    ///
+    /// The peer passes the command socket over the control connection. The
+    /// adapter drives a fresh [`TpmService`] for the caller's engine. Return
+    /// without serving if `shutdown` is set while waiting for a connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QemuError::Io`] on accept or cleanup failure, or an error
+    /// from [`Qemu::run`].
+    pub fn serve<E: TpmReset>(mut self, engine: &mut E, shutdown: &AtomicBool) -> Result<()>
+    where
+        E::Error: Into<Box<dyn Error + Send + Sync>>,
+    {
+        let connection = self.accept(shutdown);
+        self.unlink()?;
+        drop(self);
         if let Some(control) = connection? {
-            Self::from_stream(control)?.run(engine, shutdown)?;
+            Qemu::from_stream(control)?.run(engine, shutdown)?;
         }
         Ok(())
     }
 
-    fn accept(
-        listener: &UnixListener,
-        path: &Path,
-        shutdown: &AtomicBool,
-    ) -> Result<Option<UnixStream>> {
-        listen(listener, 1)?;
-        log::info!("listening on {}", path.display());
-        let mut fds = [PollFd::new(listener, PollFlags::IN)];
+    fn accept(&self, shutdown: &AtomicBool) -> Result<Option<UnixStream>> {
+        let mut fds = [PollFd::new(&self.listener, PollFlags::IN)];
         if super::wait(&mut fds, shutdown)? {
-            return Ok(Some(listener.accept()?.0));
+            return Ok(Some(self.listener.accept()?.0));
         }
         Ok(None)
+    }
+
+    fn unlink(&mut self) -> Result<()> {
+        let Some(socket_id) = self.socket_id.take() else {
+            return Ok(());
+        };
+        let current = fs::symlink_metadata(&self.path)?;
+        if !current.file_type().is_socket() || socket_id != (current.dev(), current.ino()) {
+            return Err(io::Error::other("control socket was replaced").into());
+        }
+        fs::remove_file(&self.path)?;
+        Ok(())
+    }
+}
+
+impl Drop for QemuListener {
+    fn drop(&mut self) {
+        if let Err(err) = self.unlink() {
+            log::warn!("cannot remove {}: {err}", self.path.display());
+        }
     }
 }
 
