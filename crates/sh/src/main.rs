@@ -2,10 +2,10 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 // Copyright (c) 2025 Opinsys Oy
 
-//! Manage TPM 2.0 objects, policies, and measurements on Linux and Windows.
+//! Manage TPM 2.0 objects, policies, and measurements on Linux, macOS and Windows.
 //!
-//! Device commands use the Linux resource manager or Windows TPM Base
-//! Services. A context directory lets later invocations reuse a virtual handle.
+//! Device commands use a Unix character device or Windows TPM Base Services.
+//! A context directory lets later invocations reuse a virtual handle.
 //!
 //! On Linux, `serve` connects the software TPM to QEMU or the kernel vTPM
 //! proxy through `tpm2-service`. Its state directory holds persistent TPM keys.
@@ -228,9 +228,21 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from)
         });
+        #[cfg(unix)]
+        let device_path = cli.device.or_else(|| {
+            std::env::var_os("TPM2SH_DEVICE")
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from)
+        });
+        #[cfg(target_os = "linux")]
+        let device_path = device_path.as_deref().unwrap_or(Path::new("/dev/tpmrm0"));
+        #[cfg(all(unix, not(target_os = "linux")))]
+        let device_path = device_path.as_deref().context(UsageError(
+            "specify a TPM device with --device or TPM2SH_DEVICE",
+        ))?;
         let transport = host::io::open_transport(
             #[cfg(unix)]
-            &cli.device,
+            device_path,
         )
         .map_err(device_err)?;
         let mut device = TpmDevice::new(Box::new(transport));

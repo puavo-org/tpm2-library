@@ -32,6 +32,11 @@ tpm2sh \- manage TPM 2.0 objects and measurements or serve a software TPM
 manages TPM 2.0 keys, signs messages, seals data and verifies attestations.
 On Linux the default device is the resource manager,
 .IR /dev/tpmrm0 .
+For TPM access on other Unix systems, including macOS, specify a compatible
+character device with
+.B \-\-device
+or
+.BR TPM2SH_DEVICE .
 On Windows,
 .B tpm2sh
 opens a TPM 2.0 context through TPM Base Services (TBS).
@@ -64,8 +69,10 @@ Keep the TPMKey file and the information needed to restore its parent.
 Global options precede the command.
 .TP
 .BI "\-d, \-\-device " device
-On Linux, open the TPM device at
+On Unix, open the TPM character device at
 .IR device .
+Overrides
+.BR TPM2SH_DEVICE .
 .TP
 .BI "\-\-vtpm " directory
 Save contexts in
@@ -918,7 +925,8 @@ Interrupted by SIGINT, SIGTERM or SIGHUP.
 exits with status 0 when a signal stops it.
 .SH ENVIRONMENT
 Commands that run without a TPM ignore
-.B TPM2SH_AUTH
+.BR TPM2SH_AUTH ,
+.BR TPM2SH_DEVICE ,
 and
 .BR TPM2SH_VTPM .
 .TP
@@ -932,6 +940,13 @@ CA directory for
 .B challenge
 unless overridden by
 .BR \-\-ca .
+.TP
+.B TPM2SH_DEVICE
+TPM character device path on Unix. Ignored if empty or if
+.B \-\-device
+is set.
+On Linux, the fallback is
+.IR /dev/tpmrm0 .
 .TP
 .B TPM2SH_VTPM
 Context directory to use when the command line omits

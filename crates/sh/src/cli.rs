@@ -73,14 +73,11 @@ fn parse_path(value: &str) -> Result<PathBuf, String> {
 )]
 pub struct TopLevel {
     #[cfg(unix)]
-    /// TPM device (default: /dev/tpmrm0)
-    #[argh(
-        option,
-        short = 'd',
-        from_str_fn(parse_path),
-        default = "PathBuf::from(\"/dev/tpmrm0\")"
-    )]
-    pub device: PathBuf,
+    /// TPM device path (overrides TPM2SH_DEVICE; Linux fallback: /dev/tpmrm0).
+    /// On other Unix systems, device commands require --device or
+    /// TPM2SH_DEVICE.
+    #[argh(option, short = 'd', from_str_fn(parse_path))]
+    pub device: Option<PathBuf>,
 
     /// context directory (default: TPM2SH_VTPM)
     #[argh(option, arg_name = "directory", from_str_fn(parse_path))]
