@@ -9,8 +9,9 @@
 //!
 //! On Linux, `serve` connects the software TPM to QEMU or the kernel vTPM
 //! proxy through `tpm2-service`. Its state directory holds persistent TPM keys.
-//! The optional `selftest` command runs the same software TPM in process
-//! without opening a socket or device.
+//! With `--daemon`, it detaches from the terminal once it is ready and logs to
+//! syslog. The optional `selftest` command runs the same software TPM in
+//! process without opening a socket or device.
 
 #![deny(clippy::all)]
 #![deny(clippy::pedantic)]
@@ -187,9 +188,6 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
         .command
         .as_ref()
         .context(UsageError("missing command; try 'tpm2sh --help'"))?;
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    ctrlc::set_handler(|| TEARDOWN.store(true, Ordering::Relaxed))
-        .context("cannot install the signal handler")?;
 
     #[cfg(target_os = "linux")]
     if let cli::Command::Serve(serve) = command {
@@ -199,6 +197,11 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
         );
         return serve.run();
     }
+
+    log_builder()
+        .try_init()
+        .context("cannot install the logger")?;
+    handle_signals()?;
 
     #[cfg(all(target_os = "linux", feature = "selftest"))]
     if let cli::Command::Selftest(selftest) = command {
@@ -240,6 +243,20 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
             is_tty,
         )
     })
+}
+
+/// A logger configured by `RUST_LOG` with `info` as the default level.
+fn log_builder() -> env_logger::Builder {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+}
+
+/// Set [`TEARDOWN`] on SIGINT, SIGTERM or SIGHUP.
+///
+/// The handler runs on its own thread, so `serve` installs it only after
+/// detaching from the terminal.
+fn handle_signals() -> Result<()> {
+    ctrlc::set_handler(|| TEARDOWN.store(true, Ordering::Relaxed))
+        .context("cannot install the signal handler")
 }
 
 fn run_task(

@@ -15,6 +15,9 @@ tpm2sh \- manage TPM 2.0 objects and measurements or serve a software TPM
 .BI "\-\-state " directory
 .BI "(\-\-socket " path " [\-\-startup\-clear] | \-\-vtpm\-proxy)"
 .BI "[\-\-ca\-cert " file " \-\-ca\-key " file "]"
+.RB [ \-\-daemon
+.RB [ \-\-pid\-file
+.IR file ]]
 .I profile
 .YS
 .SY tpm2sh
@@ -46,7 +49,9 @@ On Linux,
 .B serve
 runs the internal software TPM for QEMU or the kernel vTPM proxy without
 opening the host TPM.
-It runs in the foreground.
+It runs in the foreground unless
+.B \-\-daemon
+is given.
 .P
 The resource manager releases transient objects when the device closes.
 To use a transient handle across invocations, give each command the same
@@ -496,7 +501,8 @@ and
 .TP
 .BI "serve \-\-state " directory " (\-\-socket " path " [\-\-startup\-clear]" \
 " | \-\-vtpm\-proxy) " \
-"[\-\-ca\-cert " file " \-\-ca\-key " file "] " profile
+"[\-\-ca\-cert " file " \-\-ca\-key " file "] " \
+"[\-\-daemon [\-\-pid\-file " file "]] " profile
 Run the internal software TPM on Linux with either a QEMU socket or the
 kernel vTPM proxy.
 Read a KDL profile of up to 16 KiB. For the full command set, use
@@ -596,6 +602,23 @@ The kernel starts the TPM, so
 is valid only with
 .BR \-\-socket .
 Stopping the server removes both device nodes.
+.IP
+With
+.BR \-d " or " \-\-daemon ,
+the server opens its state and starts listening on the socket or creates
+the device before it detaches from the terminal.
+The detached server runs in a new session with
+.I /
+as its working directory and standard streams on
+.IR /dev/null .
+It logs to syslog with the daemon facility as
+.BR tpm2sh .
+The command exits with status 0 once the server is ready, so QEMU can
+start immediately, and reports setup failures on standard error.
+.B \-\-pid\-file
+writes the server PID before the command exits and removes the file when
+the server stops.
+SIGINT, SIGTERM and SIGHUP stop the server after the command in progress.
 .IP
 The software TPM has 24 SHA-256 PCRs.
 PCR_Reset accepts PCRs 16 and 23 at localities 0 to 3, PCRs 17 to 19 at
@@ -1040,18 +1063,13 @@ If the server prints /dev/tpm1, wait for /dev/tpmrm1 to appear, then run
 .B tpm2sh \-d /dev/tpmrm1 read \-\-pcrs sha256:0
 in another terminal.
 .SS Serve a TPM to a QEMU guest
-From the source tree on the Linux host:
+From the source tree on the Linux host, start the server in the background
+and then the guest:
 .P
 .EX
 socket="${XDG_RUNTIME_DIR:?}/guest\-tpm.sock"
-tpm2sh serve \-\-state ./guest\-state \-s "$socket" \e
+tpm2sh serve \-\-state ./guest\-state \-s "$socket" \-\-daemon \e
     crates/sh/examples/serve.kdl
-.EE
-.P
-In another terminal, wait for the listener and start the guest:
-.P
-.EX
-socket="${XDG_RUNTIME_DIR:?}/guest\-tpm.sock"
 qemu\-system\-x86_64 \-machine q35 \-m 2G \e
     \-drive file=guest.qcow2,format=qcow2,if=virtio \e
     \-chardev socket,id=chrtpm,path="$socket" \e

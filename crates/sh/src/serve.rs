@@ -3,7 +3,10 @@
 
 use crate::{
     cli::UsageError,
-    host::serve::Endpoint,
+    host::{
+        daemon::{self, Daemon},
+        serve::Endpoint,
+    },
     service::{PersistentService, Profile},
 };
 use anyhow::{Context, Result};
@@ -15,7 +18,7 @@ use std::path::PathBuf;
 #[argh(
     subcommand,
     name = "serve",
-    usage = "[options] --state <dir> (-s <path> | --vtpm-proxy) <profile>",
+    usage = "[options] --state <dir> (-s <path> | --vtpm-proxy) [-d [--pid-file <file>]] <profile>",
     help_triggers("-h", "--help", "help")
 )]
 pub struct Serve {
@@ -40,6 +43,12 @@ pub struct Serve {
     /// issue Startup(CLEAR) on QEMU cold boot
     #[argh(switch)]
     startup_clear: bool,
+    /// detach from the terminal and log to syslog
+    #[argh(switch, short = 'd')]
+    daemon: bool,
+    /// write the daemon PID to a file
+    #[argh(option, arg_name = "file")]
+    pid_file: Option<PathBuf>,
 }
 
 impl Serve {
@@ -60,17 +69,34 @@ impl Serve {
             self.ca_cert.is_some() == self.ca_key.is_some(),
             "supply --ca-cert and --ca-key together"
         );
+        anyhow::ensure!(
+            self.daemon || self.pid_file.is_none(),
+            "--pid-file requires --daemon"
+        );
         Profile::read(&self.profile)
     }
 
+    /// Run in the foreground or as a daemon. A stop requested by a signal
+    /// is a successful exit.
     pub(crate) fn run(&self) -> Result<()> {
         let profile = self.validate().context(UsageError("invalid arguments"))?;
+        daemon::init_logger()?;
+        if !self.daemon {
+            crate::handle_signals()?;
+        }
         let directory = &self.state;
         let issuer = self.ca_cert.as_deref().zip(self.ca_key.as_deref());
         let mut service =
             PersistentService::open(directory, self.startup_clear, profile, issuer)
                 .with_context(|| format!("cannot open TPM state in {}", directory.display()))?;
         let endpoint = Endpoint::open(self.socket.as_deref())?;
-        endpoint.run(&mut service)
+        if !self.daemon {
+            return endpoint.run(&mut service);
+        }
+        let _daemon = Daemon::detach(self.pid_file.as_deref())?;
+        crate::handle_signals()?;
+        endpoint
+            .run(&mut service)
+            .inspect_err(|err| log::error!("{err:#}"))
     }
 }

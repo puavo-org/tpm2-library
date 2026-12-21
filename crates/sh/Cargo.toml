@@ -65,7 +65,7 @@ zeroize.workspace = true
 kdl = { version = "6.7", default-features = false, features = ["span"] }
 libc = "0.2.177"
 rand = { version = "0.10", default-features = false, optional = true }
-rustix = { version = "1.1", features = ["fs", "process"] }
+rustix = { version = "1.1", features = ["fs", "process", "stdio"] }
 tpm2-service = { workspace = true, features = ["qemu", "vtpm-proxy"] }
 
 [target.'cfg(windows)'.dependencies]
