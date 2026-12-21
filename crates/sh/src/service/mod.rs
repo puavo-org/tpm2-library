@@ -85,7 +85,7 @@ impl Service {
 
     #[cfg(feature = "selftest")]
     pub(crate) fn selftest() -> anyhow::Result<Self> {
-        let profile = include_str!("../examples/serve.kdl").parse()?;
+        let profile = include_str!("../../examples/serve.kdl").parse()?;
         Ok(Self::new(profile, ObjectStore::default()))
     }
 
