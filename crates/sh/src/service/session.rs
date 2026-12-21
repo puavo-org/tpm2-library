@@ -155,7 +155,7 @@ impl Session {
             SessionKind::Hmac(_) => TpmHt::HmacSession,
             SessionKind::Policy(_) => TpmHt::PolicySession,
         };
-        (class as u32) << 24 | slot
+        class.first_handle() | slot
     }
 
     fn nonce(len: usize) -> Result<Tpm2bNonce, TpmRc> {
@@ -180,7 +180,7 @@ impl SessionStore {
     }
 
     pub(super) fn handles(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
-        let selector = (TpmHt::LOADED_SESSION as u32) << 24;
+        let selector = TpmHt::LOADED_SESSION.first_handle();
         (0..Self::LIMIT)
             .zip(&self.loaded)
             .filter_map(move |(slot, entry)| {

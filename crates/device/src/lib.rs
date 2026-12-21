@@ -471,16 +471,15 @@ impl TpmDevice {
     /// Returns [`TpmDeviceError::MissingCapability`] if the TPM does not
     /// return a handle list. Propagates command and decoding errors.
     pub fn fetch_handles(&mut self, class: TpmHt) -> Result<Vec<TpmHandle>, TpmDeviceError> {
-        let class_prefix = (class as u32) << 24;
-
+        let first = class.first_handle();
         let mut handles = self.get_capability(
             TpmCap::Handles,
-            class_prefix,
+            first,
             |caps| match caps {
                 TpmuCapabilities::Handles(handles) => Ok(handles),
                 _ => Err(TpmDeviceError::MissingCapability(TpmCap::Handles)),
             },
-            |last| (class_prefix | (last.value() & 0x00ff_ffff)).saturating_add(1),
+            |last| (first | (last.value() & 0x00ff_ffff)).saturating_add(1),
         )?;
         if class == TpmHt::Persistent {
             if handles

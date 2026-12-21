@@ -85,8 +85,8 @@ use tpm2_protocol::{
 use zeroize::{Zeroize, Zeroizing};
 
 const VERSION: u32 = 0x0000_0003;
-const TRANSIENT_START: u32 = 0x8000_0000;
-const TRANSIENT_END: u32 = 0x80FF_FFFF;
+const TRANSIENT_START: u32 = TpmHt::Transient.first_handle();
+const TRANSIENT_END: u32 = TRANSIENT_START | 0x00ff_ffff;
 
 fn next_transient(handle: TpmHandle) -> u32 {
     if handle.value() >= TRANSIENT_END {
@@ -437,8 +437,8 @@ impl<'a> VtpmCache<'a> {
     }
 
     fn check_persistent(handle: TpmHandle) -> Result<(), VtpmError> {
-        let ht = (handle.value() >> 24) as u8;
-        if ht != TpmHt::Persistent as u8 {
+        let ht = handle.as_bytes()[0];
+        if ht != TpmHt::Persistent.value() {
             return Err(VtpmError::InvalidHandleType(ht));
         }
         Ok(())

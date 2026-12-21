@@ -282,7 +282,7 @@ pub(super) struct ObjectStore {
 impl ObjectStore {
     pub(super) const TRANSIENT_LIMIT: u32 = 3;
     pub(super) const PERSISTENT_LIMIT: u32 = 7;
-    const TRANSIENT_BASE: u32 = (TpmHt::Transient as u32) << 24;
+    const TRANSIENT_BASE: u32 = TpmHt::Transient.first_handle();
     const HIERARCHY: TpmRc = Service::indexed(TpmRcBase::Hierarchy, TpmRcIndex::Handle(1));
 
     pub(super) fn startup(&mut self, startup: TpmSu) -> Result<(), TpmRc> {

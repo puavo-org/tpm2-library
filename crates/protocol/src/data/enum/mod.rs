@@ -194,7 +194,14 @@ impl TpmHt {
     /// Returns the type encoded in the most significant octet of `handle`.
     #[must_use]
     pub fn from_handle(handle: u32) -> Option<Self> {
-        Self::try_from((handle >> 24) as u8).ok()
+        Self::try_from(handle.to_be_bytes()[0]).ok()
+    }
+
+    /// Returns the first handle of this type, such as `TRANSIENT_FIRST` for
+    /// [`TpmHt::Transient`].
+    #[must_use]
+    pub const fn first_handle(self) -> u32 {
+        u32::from_be_bytes([self.value(), 0, 0, 0])
     }
 }
 
