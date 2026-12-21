@@ -491,10 +491,12 @@ impl TpmDevice {
                 return Err(TpmDeviceError::MissingCapability(TpmCap::Handles));
             }
         } else {
+            // Loaded sessions have either session type, and the reference
+            // implementation reports all saved sessions as HMAC sessions.
+            let is_session = |kind| matches!(kind, TpmHt::HmacSession | TpmHt::PolicySession);
             handles.retain(|handle| {
-                let kind = TpmHt::from_handle(handle.value());
-                kind == Some(class)
-                    || (class == TpmHt::LOADED_SESSION && kind == Some(TpmHt::PolicySession))
+                TpmHt::from_handle(handle.value())
+                    .is_some_and(|kind| kind == class || (is_session(kind) && is_session(class)))
             });
         }
         Ok(handles)
