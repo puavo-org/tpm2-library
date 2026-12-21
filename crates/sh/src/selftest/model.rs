@@ -4,7 +4,7 @@
 //! The model of key files, loaded objects and PCR 16.
 
 use super::{PARENT, PCR, Shell, catch_panic, rollback::Journal};
-use crate::{TEARDOWN, command::HandleClass};
+use crate::{TEARDOWN, command::HandleClass, handle::TransientHandle};
 use anyhow::{Context, Result, anyhow, ensure};
 use rand::{RngExt, SeedableRng, rngs::Xoshiro256PlusPlus, seq::IndexedRandom};
 use std::{path::Path, rc::Rc, sync::atomic::Ordering};
@@ -52,7 +52,7 @@ pub(super) fn transient_handle(output: &str) -> Result<String> {
         .strip_suffix('\n')
         .context("missing handle terminator")?;
     ensure!(
-        handle.len() == 8 && u32::from_str_radix(handle, 16)? & 0xFF00_0000 == 0x8000_0000,
+        handle.parse::<TransientHandle>().is_ok(),
         "invalid transient handle: {handle}"
     );
     Ok(handle.to_owned())
