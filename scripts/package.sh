@@ -77,13 +77,24 @@ package_mac() {
 			install_name_tool -change "$dep" "@loader_path/${dep##*/}" "$binary"
 		done <<< "$deps"
 		codesign --force --sign - "$binary"
+	done
+	COPYFILE_DISABLE=1 tar -czf "$out/$artifact" -C "$work" tpm2sh
+	mkdir "$work/extracted"
+	tar -xzf "$out/$artifact" -C "$work/extracted"
+	bundle=$work/extracted/tpm2sh
+	for binary in "$bundle/libcrypto.3.dylib" "$bundle/libssl.3.dylib" "$bundle/tpm2sh"; do
 		codesign --verify "$binary"
+		otool -L "$binary" | awk '
+			NR == 1 || $1 ~ /^\/(usr\/lib|System\/Library)\// { next }
+			$1 ~ /^@loader_path\/lib(crypto|ssl)\.3\.dylib$/ { next }
+			{ print "Unexpected dependency: " $0 > "/dev/stderr"; exit 1 }
+		'
 	done
 	for lib in libcrypto.3.dylib libssl.3.dylib; do
 		otool -L "$bundle/tpm2sh" | grep -F "@loader_path/$lib"
 	done
 	"$bundle/tpm2sh" --version
-	COPYFILE_DISABLE=1 tar -czf "$out/$artifact" -C "$work" tpm2sh
+	test "$("$bundle/tpm2sh" return-code 0x101)" = TPM_RC_FAILURE
 }
 
 for i in "${!platforms[@]}"; do
