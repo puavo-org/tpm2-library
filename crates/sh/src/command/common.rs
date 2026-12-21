@@ -443,10 +443,11 @@ fn fetch_handle_names(
     let mut map = fetch_device_names(device, TpmHt::Persistent)?;
 
     if let Some(cache) = &state.cache {
-        for (vhandle, key) in cache.key_iter() {
-            let name = tpm_make_name(key.public())?;
-            map.insert(vhandle, name);
-        }
+        map.extend(
+            cache
+                .name_iter()
+                .filter(|(handle, _)| TpmHt::from_handle(handle.value()) == Some(TpmHt::Transient)),
+        );
     } else {
         map.extend(fetch_device_names(device, TpmHt::Transient)?);
     }

@@ -717,6 +717,12 @@ impl<'a> VtpmCache<'a> {
         self.contexts.values().map(|key| (key.handle, key.as_ref()))
     }
 
+    /// Returns each cached record's handle and Name, including duplicate Names.
+    /// Persistent handles without a cache record are not included.
+    pub fn name_iter(&self) -> impl Iterator<Item = (TpmHandle, Tpm2bName)> {
+        self.names.iter().map(|(&handle, &name)| (handle, name))
+    }
+
     fn load(&mut self) -> Result<(), VtpmError> {
         let entries = match fs::read_dir(self.cache_dir) {
             Ok(entries) => entries,
