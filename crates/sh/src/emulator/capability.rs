@@ -81,10 +81,8 @@ impl Emulator {
     ) -> Result<(TpmList<T, N>, bool), TpmRc> {
         let mut list = TpmList::new();
         let mut entries = entries.skip_while(|(key, _)| *key < request.property.value());
-        for (_, value) in entries
-            .by_ref()
-            .take(request.property_count.value() as usize)
-        {
+        let count = (request.property_count.value() as usize).min(N);
+        for (_, value) in entries.by_ref().take(count) {
             list.try_push(value).map_err(|_| Self::FAILURE)?;
         }
         Ok((list, entries.next().is_some()))
@@ -211,8 +209,9 @@ impl Emulator {
                 (TpmuCapabilities::Handles(list), more)
             }
             TpmCap::Handles => {
-                let entries = (0..PcrBank::COUNT)
-                    .chain(self.objects.handles(request.property.value()))
+                let start = request.property.value();
+                let entries = (start..PcrBank::COUNT)
+                    .chain(self.objects.handles(start))
                     .map(|index| (index, index.into()));
                 let (list, more) = Self::page(request, entries)?;
                 (TpmuCapabilities::Handles(list), more)
