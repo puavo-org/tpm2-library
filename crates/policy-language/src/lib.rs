@@ -80,6 +80,8 @@ pub use expression::{TpmCompiledPolicy, TpmPolicyExpression};
 
 use std::{collections::HashMap, fmt, iter::Peekable};
 
+use hex::FromHex;
+
 use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
     TpmMarshal, TpmSized, TpmWriter,
@@ -394,17 +396,9 @@ fn parse_primary(
 }
 
 fn parse_handle(s: &str) -> Result<TpmHandle, TpmPolicyError> {
-    if s.len() != 8 {
-        return Err(TpmPolicyError::InvalidToken(s.to_string()));
-    }
-
-    let raw =
-        u32::from_str_radix(s, 16).map_err(|_| TpmPolicyError::InvalidToken(s.to_string()))?;
-
-    let ht_byte = (raw >> 24) as u8;
-    TpmHt::try_from(ht_byte).map_err(|_| TpmPolicyError::InvalidHandleType(ht_byte))?;
-
-    Ok(TpmHandle::from(raw))
+    let bytes = <[u8; 4]>::from_hex(s).map_err(|_| TpmPolicyError::InvalidToken(s.to_owned()))?;
+    TpmHt::try_from(bytes[0]).map_err(|_| TpmPolicyError::InvalidHandleType(bytes[0]))?;
+    Ok(TpmHandle::from_be_bytes(bytes))
 }
 
 fn parse_digest(value: &str) -> Option<Tpm2bDigest> {
