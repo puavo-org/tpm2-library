@@ -3,7 +3,11 @@
 # shellcheck shell=bash
 
 # Keep the package and publish manifests in the same order.
-read -r -a platforms <<< "${PLATFORMS:-linux-arm64 linux-x64 win32-arm64 win32-x64}"
+defaults='linux-arm64 linux-x64 win32-arm64 win32-x64'
+if [[ ${1:-} == publish || $(uname -sm) == 'Darwin arm64' ]]; then
+	defaults="darwin-arm64 $defaults"
+fi
+read -r -a platforms <<< "${PLATFORMS:-$defaults}"
 if [[ ${#platforms[@]} == 0 || ${PLATFORMS:-} == *$'\n'* ]]; then
 	echo 'Expected a space-separated list of platforms.' >&2
 	exit 1

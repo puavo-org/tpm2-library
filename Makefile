@@ -32,7 +32,7 @@ clippy: ## Lint with clippy
 
 export CARGO CARGO_ZIGBUILD ZIG CONTAINER PLATFORMS CI_PACKAGE
 
-package: ## Build Linux and Windows x64 and ARM64 artifacts from HEAD
+package: ## Build Linux and Windows packages, plus macOS on Apple Silicon
 	./scripts/package.sh
 
 publish: ## Build missing packages and publish verified artifacts to GitHub

@@ -23,7 +23,7 @@ case $(uname -s) in
 	Darwin|Linux) ;;
 	*) echo 'Packaging requires macOS or Linux.' >&2; exit 1 ;;
 esac
-source scripts/platforms.sh
+source scripts/platforms.sh package
 for platform in "${platforms[@]}"; do
 	case $platform in
 		darwin-arm64)
@@ -35,8 +35,15 @@ for platform in "${platforms[@]}"; do
 			fi ;;
 		linux-*) require "$CONTAINER" ;;
 		win32-*)
+			if [[ -z ${LLVM_READOBJ:-} ]]; then
+				LLVM_READOBJ=llvm-readobj
+				if [[ $(uname -s) == Darwin ]] && ! command -v llvm-readobj >/dev/null \
+					&& command -v brew >/dev/null; then
+					LLVM_READOBJ=$(brew --prefix llvm)/bin/llvm-readobj
+				fi
+			fi
 			for tool in "$CARGO" "${CARGO_ZIGBUILD:-cargo-zigbuild}" "${ZIG:-zig}" \
-				curl gpg gpgv zstd llvm-readobj zip unzip; do
+				curl gpg gpgv zstd "$LLVM_READOBJ" zip unzip; do
 				require "$tool"
 			done ;;
 	esac
@@ -62,7 +69,7 @@ package_mac() {
 	(cd "$src" && OPENSSL_STATIC=0 OPENSSL_DIR="$OPENSSL_DIR" \
 		"$CARGO" build --locked --release -p tpm2sh --target-dir "$work/mac")
 	cp "$work/mac/release/tpm2sh" "$bundle/"
-	cp "$src/README.md" "$src/crates/sh/LICENSE" "$src/man/man1/tpm2sh.1" \
+	cp "$src/crates/sh/README.md" "$src/crates/sh/LICENSE" "$src/man/man1/tpm2sh.1" \
 		"$src"/crates/protocol/LICENSE-{Apache-2.0,MIT} "$bundle/"
 	cp "$OPENSSL_DIR/LICENSE.txt" "$bundle/LICENSE-OpenSSL.txt"
 	for lib in libcrypto.3.dylib libssl.3.dylib; do
@@ -104,7 +111,7 @@ for i in "${!platforms[@]}"; do
 	case $platform in
 		darwin-arm64) package_mac ;;
 		linux-*) "$src/scripts/package-linux.sh" "$platform" "$src" "$out" ;;
-		win32-*) "$src/scripts/package-windows.sh" "$platform" "$src" "$out" ;;
+		win32-*) LLVM_READOBJ="$LLVM_READOBJ" "$src/scripts/package-windows.sh" "$platform" "$src" "$out" ;;
 	esac
 	(
 		cd "$out"

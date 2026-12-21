@@ -81,7 +81,7 @@ sed 's|../../man/man1/tpm2sh\.1|tpm2sh.1|' crates/sh/README.md > "$bundle/README
 
 cd "$work"
 for binary in tpm2sh.exe "$crypto" "$ssl"; do
-	llvm-readobj --file-headers --coff-imports "tpm2sh/$binary" > "$binary.headers"
+	"${LLVM_READOBJ:-llvm-readobj}" --file-headers --coff-imports "tpm2sh/$binary" > "$binary.headers"
 	grep -q "Machine: IMAGE_FILE_MACHINE_$machine " "$binary.headers"
 	awk '$1 == "Name:" {print tolower($2)}' "$binary.headers" > "$binary.imports"
 	if grep -Ei 'Name: (lib(gcc|winpthread|stdc\+\+)|zlib)' "$binary.headers"; then

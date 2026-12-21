@@ -31,13 +31,16 @@ tag=$(git rev-parse "$ref")
 commit=$(git rev-parse "$ref^{commit}")
 [[ $commit == "$(git rev-parse HEAD)" ]] || die "Check out tag $version first."
 
-source scripts/platforms.sh
+source scripts/platforms.sh publish
 # Preserve already inspected packages and draft assets when resuming an upload.
 missing_platforms=()
 for i in "${!platforms[@]}"; do
 	path=target/artifacts/${artifacts[i]}
 	if [[ ! -e $path && ! -L $path && ! -e $path.commit && ! -L $path.commit &&
 		! -e $path.sha256 && ! -L $path.sha256 ]]; then
+		if [[ ${platforms[i]} == darwin-arm64 && $(uname -sm) != 'Darwin arm64' ]]; then
+			die "Build $path on Apple Silicon and copy it, its .sha256 and its .commit here."
+		fi
 		missing_platforms+=("${platforms[i]}")
 	fi
 done

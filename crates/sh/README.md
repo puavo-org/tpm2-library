@@ -16,6 +16,23 @@ make install PREFIX="$HOME/.local"
 
 `make install` includes the man page. `cargo install tpm2sh` does not.
 
+### macOS (Apple Silicon)
+
+Download `tpm2sh-darwin-arm64.tar.gz` and its `.sha256` file from the same
+[GitHub Releases] entry. Extract into a trusted directory and keep the two
+OpenSSL libraries beside the executable. The binaries are ad hoc signed,
+not notarized.
+
+```sh
+shasum -a 256 -c tpm2sh-darwin-arm64.tar.gz.sha256 &&
+  tar -xzf tpm2sh-darwin-arm64.tar.gz &&
+  ./tpm2sh/tpm2sh return-code 0x101
+```
+
+Quote verification needs no local TPM. To access a TPM, use `--device` or
+`TPM2SH_DEVICE` to select a compatible character device. The archive does
+not include a driver.
+
 ### Windows
 
 Use the ZIP and `.sha256` file from the same release. For ARM64, replace

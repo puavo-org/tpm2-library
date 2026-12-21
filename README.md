@@ -36,6 +36,17 @@ cargo build --locked -p tpm2sh --no-default-features --features aws-lc
 Use `aws-lc-fips` for FIPS mode. Neither AWS-LC build supports SM2, SM3,
 P-192 or Brainpool. FIPS mode does not certify the application.
 
+## Release packages
+
+From a clean checkout, `make package` builds Linux and Windows packages for
+ARM64 and x64. On Apple Silicon it also builds the macOS ARM64 archive using
+OpenSSL 3 from `OPENSSL_DIR` or Homebrew `openssl@3`. To build only that
+archive, run `make package PLATFORMS=darwin-arm64`.
+
+By default, `make publish` requires all five packages. To publish from
+Linux, first copy the macOS archive and its `.sha256` and `.commit` files for
+the same release commit into `target/artifacts/`.
+
 ## Contributing
 
 Run `make ci` before submitting [pull requests][prs] against `main`.

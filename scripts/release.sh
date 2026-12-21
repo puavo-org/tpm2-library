@@ -48,8 +48,6 @@ cleanup() {
 	return "$status"
 }
 
-trap cleanup EXIT
-
 next_ver="${1:-}"
 [[ -n "$next_ver" ]] || die "usage: scripts/release.sh <next-version>"
 version_parts "$next_ver"
@@ -72,6 +70,7 @@ branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null)" \
 signing_check_tag="tpm2-library-signing-check-$next_ver-$$"
 [[ -z "$(git tag -l "$signing_check_tag")" ]] \
 	|| die "temporary signing-check tag already exists: $signing_check_tag"
+trap cleanup EXIT
 git tag -s "$signing_check_tag" -m "tpm2-library release signing check" \
 	|| die "cannot sign release tags; renew or configure the Git signing key"
 git tag -d "$signing_check_tag" >/dev/null
@@ -91,6 +90,7 @@ fi
 
 python3 - "$cur_ver" "$next_ver" <<'PY'
 import pathlib, re, sys
+from datetime import date
 
 cur_ver, next_ver = sys.argv[1], sys.argv[2]
 path = pathlib.Path("Cargo.toml")
@@ -110,22 +110,27 @@ new, n = re.subn(
 )
 if n < 1:
     raise SystemExit("failed to update workspace.dependencies versions")
+
+man_page = pathlib.Path("man/man1/tpm2sh.1")
+if not man_page.is_file():
+    raise SystemExit(f"missing man page: {man_page}")
+header = r'^\.TH[ \t]+TPM2SH[ \t]+1[ \t]+"[^"]*"[ \t]+"tpm2sh [^"]*"'
+updated_man, n = re.subn(
+    header,
+    f'.TH TPM2SH 1 "{date.today()}" "tpm2sh {next_ver}"',
+    man_page.read_text(),
+    count=1,
+    flags=re.MULTILINE,
+)
+if n != 1:
+    raise SystemExit(f"failed to update {man_page}")
+
 path.write_text(new)
+man_page.write_text(updated_man)
 PY
 
-grep -q "^version = \"$next_ver\"" Cargo.toml \
-	|| die "failed to update version in Cargo.toml"
-
-man_page="man/man1/tpm2sh.1"
-[[ -f "$man_page" ]] || die "missing man page: $man_page"
-date="$(date +%Y-%m-%d)"
-sed -i -E "s/^\.TH[[:space:]]+TPM2SH[[:space:]]+1[[:space:]]+\"[^\"]*\"[[:space:]]+\"tpm2sh [^\"]*\"/.TH TPM2SH 1 \"$date\" \"tpm2sh $next_ver\"/" \
-	"$man_page"
-grep -Eq "^\.TH[[:space:]]+TPM2SH[[:space:]]+1[[:space:]]+\"$date\"[[:space:]]+\"tpm2sh $next_ver\"" "$man_page" \
-	|| die "failed to update $man_page"
-
 cargo metadata --format-version 1 >/dev/null
-grep -A2 '^name = "tpm2-protocol"' Cargo.lock | grep -q "^version = \"$next_ver\"" \
+grep -A2 '^name = "tpm2-protocol"' Cargo.lock | grep -Fx "version = \"$next_ver\"" >/dev/null \
 	|| die "failed to update version in Cargo.lock"
 
 CARGO="${CARGO:-cargo}" ./scripts/ci.sh
