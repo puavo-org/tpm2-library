@@ -283,24 +283,23 @@ impl TryFrom<&TpmPublicTemplate> for String {
     type Error = TpmCryptoError;
 
     fn try_from(template: &TpmPublicTemplate) -> Result<Self, TpmCryptoError> {
-        let name_alg_str = TpmHash::try_from(template.name_alg)?.to_string();
+        let name_alg = TpmHash::try_from(template.name_alg)?;
         match &template.public_parms {
             TpmuPublicParms::Rsa(parms) => {
                 let key_bits = parms.key_bits;
                 if key_bits.value() == 0 {
                     return Err(TpmCryptoError::InvalidKeyBits(0));
                 }
-                format_asym("rsa", &key_bits.to_string(), &name_alg_str, template)
+                format_asym("rsa", key_bits, name_alg, template)
             }
             TpmuPublicParms::Ecc(parms) => {
-                let curve = parms.curve_id;
-                let curve_str = TpmEllipticCurve::try_from(curve)?.to_string();
-                format_asym("ecc", &curve_str, &name_alg_str, template)
+                let curve = TpmEllipticCurve::try_from(parms.curve_id)?;
+                format_asym("ecc", curve, name_alg, template)
             }
             TpmuPublicParms::KeyedHash(parms) => match parms.scheme.scheme {
-                TpmAlgId::Null => Ok(format!("keyedhash-null:{name_alg_str}")),
-                TpmAlgId::Xor => Ok(format!("keyedhash-xor:{name_alg_str}")),
-                TpmAlgId::Hmac => Ok(format!("keyedhash-hmac:{name_alg_str}")),
+                TpmAlgId::Null => Ok(format!("keyedhash-null:{name_alg}")),
+                TpmAlgId::Xor => Ok(format!("keyedhash-xor:{name_alg}")),
+                TpmAlgId::Hmac => Ok(format!("keyedhash-hmac:{name_alg}")),
                 _ => Err(TpmCryptoError::InvalidObjectType),
             },
             _ => Err(TpmCryptoError::InvalidObjectType),
@@ -485,16 +484,16 @@ fn scheme_name(scheme: TpmAlgId) -> Result<&'static str, TpmCryptoError> {
 
 fn format_asym(
     kind: &str,
-    selector: &str,
-    name_alg_str: &str,
+    selector: impl std::fmt::Display,
+    name_alg: TpmHash,
     template: &TpmPublicTemplate,
 ) -> Result<String, TpmCryptoError> {
     if template.is_storage_parent() {
-        return Ok(format!("{kind}-{selector}:{name_alg_str}"));
+        return Ok(format!("{kind}-{selector}:{name_alg}"));
     }
     let scheme = template.scheme().ok_or(TpmCryptoError::InvalidObjectType)?;
     let scheme_str = scheme_name(scheme)?;
-    Ok(format!("{kind}-{selector}:{name_alg_str}:{scheme_str}"))
+    Ok(format!("{kind}-{selector}:{name_alg}:{scheme_str}"))
 }
 
 const fn is_sign_scheme(scheme: TpmAlgId) -> bool {
