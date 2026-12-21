@@ -164,9 +164,10 @@ impl VtpmKey {
     fn load(
         path: &Path,
         expected_handle: TpmHandle,
-        buffer: &mut Vec<u8>,
+        buffer: &mut Zeroizing<Vec<u8>>,
     ) -> Result<Self, VtpmError> {
         let file = File::open(path)?;
+        buffer.as_mut_slice().zeroize();
         buffer.clear();
         buffer.reserve_exact(MAX_RECORD_SIZE + 2);
         file.take(MAX_RECORD_SIZE as u64 + 1).read_to_end(buffer)?;
