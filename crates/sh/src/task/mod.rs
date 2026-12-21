@@ -563,17 +563,19 @@ impl TaskState<'_> {
     ) -> Result<bool, TpmDeviceError> {
         match device.load_context(context) {
             Ok(handle) => device.flush_context(handle).map(|()| true),
-            Err(TpmDeviceError::TpmRc(rc)) => match rc.base() {
-                TpmRcBase::ReferenceH0
-                | TpmRcBase::Integrity
-                | TpmRcBase::Hierarchy
-                | TpmRcBase::Value
-                | TpmRcBase::Handle => {
-                    log::debug!("{vhandle:08x}: {rc}");
-                    Ok(false)
-                }
-                _ => Err(TpmDeviceError::TpmRc(rc)),
-            },
+            Err(TpmDeviceError::TpmRc(rc))
+                if matches!(
+                    rc.base(),
+                    TpmRcBase::ReferenceH0
+                        | TpmRcBase::Integrity
+                        | TpmRcBase::Hierarchy
+                        | TpmRcBase::Value
+                        | TpmRcBase::Handle
+                ) =>
+            {
+                log::debug!("{vhandle:08x}: {rc}");
+                Ok(false)
+            }
             Err(e) => Err(e),
         }
     }
