@@ -125,7 +125,7 @@ impl Task for Read {
         let (device, session) = context.parts()?;
         if let Some(selection) = &self.pcrs {
             let values = selection.values(device)?;
-            return write_binary(writer, self.output.as_deref(), values.encode().as_bytes());
+            return write_binary(writer, self.output.as_deref(), &values.encode()?);
         }
         match self.handle {
             Some(ReadHandle::Object(handle)) => {

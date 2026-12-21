@@ -6,11 +6,11 @@
 
 use crate::{
     error::device_err,
-    io::{parse_u32, read_public_file},
+    io::{parse_u32, read_public_file, write_hex},
 };
 
 use anyhow::{Context, Result, anyhow, ensure};
-use std::{collections::HashMap, fmt::Write, path::Path, str::FromStr};
+use std::{collections::HashMap, io::Write, path::Path, str::FromStr};
 use tpm2_crypto::TpmHash;
 use tpm2_policy_language::TpmPolicyContext;
 
@@ -136,17 +136,14 @@ impl PcrValues {
         Ok(Self(values))
     }
 
-    pub fn encode(&self) -> String {
-        self.0.iter().fold(String::new(), |mut text, value| {
-            let _ = writeln!(
-                text,
-                "{}:{} {}",
-                value.hash,
-                value.index,
-                hex::encode(value.digest.as_ref())
-            );
-            text
-        })
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        let mut text = Vec::new();
+        for value in &self.0 {
+            write!(text, "{}:{} ", value.hash, value.index)?;
+            write_hex(&mut text, &value.digest)?;
+            text.push(b'\n');
+        }
+        Ok(text)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &PcrValue> {

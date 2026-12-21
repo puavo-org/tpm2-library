@@ -143,7 +143,7 @@ impl Task for Quote {
         let values = self.pcrs.values(device)?;
         key.verify_quote(&quote, &self.nonce, &values)?;
         if let Some(path) = &self.pcr_values {
-            write_binary(writer, Some(path), values.encode().as_bytes())?;
+            write_binary(writer, Some(path), &values.encode()?)?;
         }
         write_binary(writer, self.output.as_deref(), &quote)
     }
