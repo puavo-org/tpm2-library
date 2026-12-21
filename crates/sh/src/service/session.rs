@@ -13,6 +13,7 @@ use openssl::rand::rand_bytes;
 use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
     TpmMarshal, TpmUnmarshal, TpmWriter,
+    basic::TpmHandle,
     data::{
         Tpm2bDigest, Tpm2bNonce, TpmAlgId, TpmCc, TpmHt, TpmRc, TpmRcBase, TpmRcIndex, TpmRh,
         TpmSe, TpmSt, TpmlPcrSelection, TpmtTkAuth,
@@ -204,9 +205,10 @@ impl SessionStore {
         true
     }
 
-    fn session_mut(&mut self, handle: u32) -> Result<&mut PolicySession, TpmRc> {
-        let slot = self.slot(handle).ok_or(Self::HANDLE)?;
-        match &mut self.loaded[slot].as_mut().ok_or(Self::HANDLE)?.kind {
+    fn policy_mut(&mut self, handle: TpmHandle) -> Result<&mut PolicySession, TpmRc> {
+        let slot = self.slot(handle.value()).ok_or(Self::HANDLE)?;
+        let session = self.loaded[slot].as_mut().ok_or(Self::HANDLE)?;
+        match &mut session.kind {
             SessionKind::Policy(policy) => Ok(policy),
             SessionKind::Hmac(_) => Err(Self::HANDLE),
         }
@@ -268,7 +270,7 @@ impl SessionStore {
         request: &TpmPolicyPcrCommand,
         pcrs: &PcrBank,
     ) -> Result<TpmPolicyPcrResponse, TpmRc> {
-        let session = self.session_mut(request.handles[0].value())?;
+        let session = self.policy_mut(request.handles[0])?;
         session.check_pcrs(pcrs)?;
         let current = pcrs.digest(&request.pcrs, 2, session.hash)?;
         let expected = if request.pcr_digest.is_empty() {
@@ -307,7 +309,7 @@ impl SessionStore {
         &mut self,
         request: TpmPolicyPasswordCommand,
     ) -> Result<TpmPolicyPasswordResponse, TpmRc> {
-        self.session_mut(request.handles[0].value())?
+        self.policy_mut(request.handles[0])?
             .set_auth(PolicyAuth::Password)?;
         Ok(TpmPolicyPasswordResponse::default())
     }
@@ -316,7 +318,7 @@ impl SessionStore {
         &mut self,
         request: &TpmPolicyGetDigestCommand,
     ) -> Result<TpmPolicyGetDigestResponse, TpmRc> {
-        let session = self.session_mut(request.handles[0].value())?;
+        let session = self.policy_mut(request.handles[0])?;
         Ok(TpmPolicyGetDigestResponse {
             handles: [],
             policy_digest: session.digest,
@@ -327,7 +329,7 @@ impl SessionStore {
         &mut self,
         request: TpmPolicyAuthValueCommand,
     ) -> Result<TpmPolicyAuthValueResponse, TpmRc> {
-        self.session_mut(request.handles[0].value())?
+        self.policy_mut(request.handles[0])?
             .set_auth(PolicyAuth::Hmac)?;
         Ok(TpmPolicyAuthValueResponse::default())
     }
@@ -336,7 +338,7 @@ impl SessionStore {
         &mut self,
         request: TpmPolicyCommandCodeCommand,
     ) -> Result<TpmPolicyCommandCodeResponse, TpmRc> {
-        let session = self.session_mut(request.handles[0].value())?;
+        let session = self.policy_mut(request.handles[0])?;
         if session.command.is_some_and(|code| code != request.code) {
             return Err(Service::VALUE);
         }
@@ -393,7 +395,7 @@ impl SessionStore {
         objects: &ObjectStore,
         profile: &Profile,
     ) -> Result<TpmPolicyAuthorizeResponse, TpmRc> {
-        let session = self.session_mut(request.handles[0].value())?;
+        let session = self.policy_mut(request.handles[0])?;
         let (alg, name) = TpmAlgId::unmarshal(&request.key_sign)
             .map_err(|_| Service::indexed(TpmRcBase::Value, TpmRcIndex::Parameter(3)))?;
         let signer_hash = profile.hash(alg, 3)?;
@@ -428,7 +430,7 @@ impl SessionStore {
         &mut self,
         request: TpmPolicyRestartCommand,
     ) -> Result<TpmPolicyRestartResponse, TpmRc> {
-        self.session_mut(request.handles[0].value())?.restart()?;
+        self.policy_mut(request.handles[0])?.restart()?;
         Ok(TpmPolicyRestartResponse::default())
     }
 
@@ -436,7 +438,7 @@ impl SessionStore {
         &mut self,
         request: &TpmPolicyOrCommand,
     ) -> Result<TpmPolicyOrResponse, TpmRc> {
-        let session = self.session_mut(request.handles[0].value())?;
+        let session = self.policy_mut(request.handles[0])?;
         let list = &request.p_hash_list;
         let size = session.hash.size();
         if list.len() < 2 || list.iter().any(|digest| digest.len() != size) {
