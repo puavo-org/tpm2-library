@@ -186,8 +186,8 @@ impl ObjectStore {
             let mut word = [0; 4];
             input.read_exact(&mut word)?;
             let handle = u32::from_be_bytes(word);
-            let authority =
-                Self::authority(handle).map_err(|rc| anyhow!("invalid persistent handle: {rc}"))?;
+            let authority = crate::handle::persistent_hierarchy(handle)
+                .with_context(|| format!("invalid persistent handle: {handle:08x}"))?;
             let (hierarchy, rest) = TpmRh::unmarshal(input)?;
             input = rest;
             let payload = Self::record(&mut input)?;

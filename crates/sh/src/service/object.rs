@@ -15,7 +15,10 @@ mod wrapping;
 use self::{child::Child, quote::Clock, signer::Signer};
 
 use super::{PcrBank, Service, session::AuthValue};
-use crate::command::{CreatePrimary, default_symmetric, storage_primary_template};
+use crate::{
+    command::{CreatePrimary, default_symmetric, storage_primary_template},
+    handle::persistent_hierarchy,
+};
 use openssl::{
     ec::{EcGroup, EcKey},
     nid::Nid,
@@ -471,23 +474,14 @@ impl ObjectStore {
         Ok(self.get(request.handles[0])?.public().clone())
     }
 
-    fn authority(target: u32) -> Result<TpmRh, TpmRc> {
-        Ok(match target {
-            0x8100_0000..=0x817f_ffff => TpmRh::Owner,
-            0x8180_0000..=0x81ff_ffff => TpmRh::Platform,
-            _ => {
-                return Err(Service::indexed(TpmRcBase::Range, TpmRcIndex::Parameter(1)));
-            }
-        })
-    }
-
     pub(super) fn evict_control(
         &mut self,
         request: &TpmEvictControlCommand,
     ) -> Result<TpmEvictControlResponse, TpmRc> {
         let [auth, object] = request.handles.map(TpmHandle::value);
         let target = request.persistent_handle.value();
-        let authority = Self::authority(target)?;
+        let authority = persistent_hierarchy(target)
+            .ok_or(Service::indexed(TpmRcBase::Range, TpmRcIndex::Parameter(1)))?;
         if auth != authority.value() {
             return Err(Self::HIERARCHY);
         }

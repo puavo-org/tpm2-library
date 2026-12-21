@@ -16,6 +16,15 @@ pub(crate) fn parse_handle(input: &str) -> Result<u32> {
     Ok(u32::from_be_bytes(bytes))
 }
 
+/// Returns the hierarchy whose persistent handle range contains `handle`.
+pub(crate) fn persistent_hierarchy(handle: u32) -> Option<TpmRh> {
+    match handle {
+        0x8100_0000..=0x817f_ffff => Some(TpmRh::Owner),
+        0x8180_0000..=0x81ff_ffff => Some(TpmRh::Platform),
+        _ => None,
+    }
+}
+
 /// Parses a concrete handle whose type is one of `types`.
 fn parse_typed(input: &str, types: &[TpmHt], expected: &str) -> Result<TpmHandle> {
     let handle = parse_handle(input)?;

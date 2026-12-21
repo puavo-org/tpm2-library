@@ -9,7 +9,7 @@ use std::{
     path::Path,
 };
 
-use crate::{command::common::fetch_device_names, error::device_err};
+use crate::{command::common::fetch_device_names, error::device_err, handle::persistent_hierarchy};
 
 use anyhow::{Result, anyhow};
 use tpm2_crypto::tpm_make_name;
@@ -530,19 +530,18 @@ impl TaskState<'_> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the transmission fails or the TPM returns an
-    /// unexpected response.
+    /// Returns an error if `persistent_handle` is not a persistent handle, the
+    /// transmission fails or the TPM returns an unexpected response.
     pub fn evict_control(
         &mut self,
         device: &mut TpmDevice,
         object_to_evict: TpmHandle,
         persistent_handle: TpmHandle,
     ) -> Result<()> {
-        let auth_handle: TpmHandle = if (persistent_handle.value() & 0x00FF_FFFF) <= 0x007F_FFFF {
-            (TpmRh::Owner as u32).into()
-        } else {
-            (TpmRh::Platform as u32).into()
-        };
+        let auth_handle = persistent_hierarchy(persistent_handle.value())
+            .ok_or_else(|| anyhow!("expected a persistent handle: {persistent_handle:08x}"))?
+            .value()
+            .into();
 
         let auth = self.auth_for(auth_handle);
 

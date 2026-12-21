@@ -6,7 +6,7 @@ use crate::{
     cli::Task,
     command::print_table,
     error::device_err,
-    handle::ReadHandle,
+    handle::{ReadHandle, persistent_hierarchy},
     io::{KeyOutput, write_binary, write_hex},
     pcr::PcrSelection,
     task::{TaskContext, TaskState},
@@ -151,15 +151,8 @@ impl Read {
     }
 
     fn resolve_hierarchy_str(rh: Option<TpmRh>, handle: TpmHandle) -> &'static str {
-        if let Some(h) = rh {
-            Self::hierarchy_name(h)
-        } else if handle.value() >= 0x8180_0000 {
-            "platform"
-        } else if handle.value() >= 0x8100_0000 {
-            "owner"
-        } else {
-            "unknown"
-        }
+        rh.or_else(|| persistent_hierarchy(handle.value()))
+            .map_or("unknown", Self::hierarchy_name)
     }
 
     fn format_algorithm(public: &TpmtPublic) -> String {
