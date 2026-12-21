@@ -5,7 +5,10 @@ FROM docker.io/library/rust:1.100
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends cmake golang-go libclang-dev \
-        libssl-dev pkg-config \
+        libssl-dev mold pkg-config \
     && rm -rf /var/lib/apt/lists/* \
     && rustup component add clippy rustfmt \
     && git config --system --add safe.directory /src
+
+ENV CARGO_BUILD_RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
+    CARGO_BUILD_RUSTDOCFLAGS="-C link-arg=-fuse-ld=mold"

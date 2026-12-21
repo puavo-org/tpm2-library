@@ -5,9 +5,10 @@ FROM docker.io/library/rust:1.95.0-slim-bookworm
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        build-essential ca-certificates curl libssl-dev pkg-config \
+        build-essential ca-certificates curl libssl-dev mold pkg-config \
         squashfs-tools \
     && rm -rf /var/lib/apt/lists/*
 
-ENV RUSTUP_TOOLCHAIN=1.95.0 HOME=/tmp CARGO_HOME=/tmp/cargo
+ENV RUSTUP_TOOLCHAIN=1.95.0 HOME=/tmp CARGO_HOME=/tmp/cargo \
+    CARGO_BUILD_RUSTFLAGS="-C link-arg=-fuse-ld=mold"
 WORKDIR /src

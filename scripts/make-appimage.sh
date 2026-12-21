@@ -40,6 +40,10 @@ install -m 755 "$work/target/release/tpm2sh" "$bin"
 ln -s usr/bin/tpm2sh "$app/AppRun"
 mkdir -p "$app/usr/share/man/man1"
 install -m 644 man/man1/tpm2sh.1 "$app/usr/share/man/man1/"
+if ! readelf -p .comment "$bin" | grep -Fq ' mold '; then
+	echo 'tpm2sh was not linked with mold' >&2
+	exit 1
+fi
 needed=$(readelf -d "$bin" | awk '/\(NEEDED\)/ {print $NF}')
 for lib in libcrypto.so.3 libssl.so.3 libgcc_s.so.1; do
 	if ! grep -Fxq "[$lib]" <<<"$needed"; then
