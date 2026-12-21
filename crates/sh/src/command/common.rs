@@ -269,11 +269,8 @@ pub(super) fn policy_context(
     state: &TaskState,
     device: &mut TpmDevice,
 ) -> Result<TpmPolicyContext> {
-    let mut builder = TpmPolicyContext::builder().with_names(fetch_handle_names(state, device)?);
-    for (alg, bank) in read_all_pcrs(device)? {
-        builder = builder.with_pcr_bank(alg, bank);
-    }
-    builder.build().context("policy")
+    let names = fetch_handle_names(state, device)?;
+    TpmPolicyContext::new(names, read_all_pcrs(device)?).context("policy")
 }
 
 /// Returns the default symmetric parameters (AES-128-CFB) used to wrap the

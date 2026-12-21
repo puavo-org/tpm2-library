@@ -136,7 +136,13 @@ impl TpmPolicyContext {
     pub fn builder() -> TpmPolicyContextBuilder {
         TpmPolicyContextBuilder::new()
     }
-    pub(crate) fn new(
+
+    /// Takes ownership of resolved Names and PCR banks without rebuilding the maps.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TpmPolicyError::PcrCountMismatch`] if the banks differ in size.
+    pub fn new(
         names: HashMap<TpmHandle, Tpm2bName>,
         pcrs: HashMap<TpmAlgId, HashMap<u32, Tpm2bDigest>>,
     ) -> Result<Self, TpmPolicyError> {
