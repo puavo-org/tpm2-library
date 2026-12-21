@@ -97,10 +97,7 @@ impl Task for Extend {
                 );
                 let (banks, mask) = device.fetch_pcr_bank_list().map_err(device_err)?;
                 ensure!(
-                    banks.contains(&hash_alg)
-                        && mask
-                            .get(index as usize / 8)
-                            .is_some_and(|b| b & (1 << (index % 8)) != 0),
+                    banks.contains(&hash_alg) && mask.indices().any(|i| i == index),
                     "PCR {bank}:{index} is not allocated"
                 );
                 let mut digests = TpmlDigestValues::new();
