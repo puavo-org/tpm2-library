@@ -28,7 +28,7 @@ use tpm2_protocol::{
         TpmFlushContextResponse, TpmGetRandomCommand, TpmGetRandomResponse, TpmLoadCommand,
         TpmLoadExternalCommand, TpmResponseValue, TpmSelfTestCommand, TpmSelfTestResponse,
         TpmShutdownCommand, TpmShutdownResponse, TpmStartupCommand, TpmStartupResponse,
-        tpm_marshal_response,
+        TpmUnmarshalBody, tpm_marshal_response,
     },
 };
 use tpm2_service::{TpmEngine, TpmLocality, TpmOutcome};
@@ -196,6 +196,10 @@ impl Service {
         TpmShutdownResponse::default()
     }
 
+    fn decode<T: TpmUnmarshalBody>(cmd: &TpmCommand) -> Result<T, TpmRc> {
+        cmd.unmarshal().map_err(Self::parameter_error)
+    }
+
     fn run_command(
         &mut self,
         cmd: &TpmCommand,
@@ -204,14 +208,13 @@ impl Service {
     ) -> Result<TpmResponseValue, TpmRc> {
         match cc {
             TpmCc::Startup => self
-                .startup(cmd.unmarshal().map_err(Self::parameter_error)?, locality)
+                .startup(Self::decode(cmd)?, locality)
                 .map(TpmResponseValue::Startup),
             TpmCc::Shutdown => Ok(TpmResponseValue::Shutdown(
-                self.shutdown(cmd.unmarshal().map_err(Self::parameter_error)?),
+                self.shutdown(Self::decode(cmd)?),
             )),
             TpmCc::SelfTest => {
-                cmd.unmarshal::<TpmSelfTestCommand>()
-                    .map_err(Self::parameter_error)?;
+                Self::decode::<TpmSelfTestCommand>(cmd)?;
                 Self::self_test()?;
                 Ok(TpmResponseValue::SelfTest(TpmSelfTestResponse::default()))
             }
@@ -229,71 +232,63 @@ impl Service {
                     .map(TpmResponseValue::GetCapability)
             }
             TpmCc::GetRandom => self
-                .get_random(cmd.unmarshal().map_err(Self::parameter_error)?)
+                .get_random(Self::decode(cmd)?)
                 .map(TpmResponseValue::GetRandom),
             TpmCc::PcrRead => self
                 .pcrs
-                .read(&cmd.unmarshal().map_err(Self::parameter_error)?)
+                .read(&Self::decode(cmd)?)
                 .map(TpmResponseValue::PcrRead),
             TpmCc::PcrExtend => self
                 .pcrs
-                .extend(&cmd.unmarshal().map_err(Self::parameter_error)?, locality)
+                .extend(&Self::decode(cmd)?, locality)
                 .map(TpmResponseValue::PcrExtend),
             TpmCc::PcrEvent => self
                 .pcrs
-                .event(&cmd.unmarshal().map_err(Self::parameter_error)?, locality)
+                .event(&Self::decode(cmd)?, locality)
                 .map(TpmResponseValue::PcrEvent),
             TpmCc::PcrReset => self
                 .pcrs
-                .reset(cmd.unmarshal().map_err(Self::parameter_error)?, locality)
+                .reset(Self::decode(cmd)?, locality)
                 .map(TpmResponseValue::PcrReset),
             TpmCc::StartAuthSession => self
                 .sessions
-                .start(
-                    &cmd.unmarshal().map_err(Self::parameter_error)?,
-                    &self.objects,
-                    &self.profile,
-                )
+                .start(&Self::decode(cmd)?, &self.objects, &self.profile)
                 .map(TpmResponseValue::StartAuthSession),
             TpmCc::PolicyPcr => self
                 .sessions
-                .policy_pcr(&cmd.unmarshal().map_err(Self::parameter_error)?, &self.pcrs)
+                .policy_pcr(&Self::decode(cmd)?, &self.pcrs)
                 .map(TpmResponseValue::PolicyPcr),
             TpmCc::PolicySecret => self
                 .sessions
-                .policy_secret(&cmd.unmarshal().map_err(Self::parameter_error)?)
+                .policy_secret(&Self::decode(cmd)?)
                 .map(TpmResponseValue::PolicySecret),
             TpmCc::PolicyAuthorize => self
                 .sessions
-                .policy_authorize(
-                    &cmd.unmarshal().map_err(Self::parameter_error)?,
-                    &self.objects,
-                    &self.profile,
-                )
+                .policy_authorize(&Self::decode(cmd)?, &self.objects, &self.profile)
                 .map(TpmResponseValue::PolicyAuthorize),
             TpmCc::PolicyCommandCode => self
                 .sessions
-                .policy_command_code(cmd.unmarshal().map_err(Self::parameter_error)?)
+                .policy_command_code(Self::decode(cmd)?)
                 .map(TpmResponseValue::PolicyCommandCode),
             TpmCc::PolicyAuthValue => self
                 .sessions
-                .policy_auth_value(cmd.unmarshal().map_err(Self::parameter_error)?)
+                .policy_auth_value(Self::decode(cmd)?)
                 .map(TpmResponseValue::PolicyAuthValue),
             TpmCc::PolicyRestart => self
                 .sessions
-                .policy_restart(cmd.unmarshal().map_err(Self::parameter_error)?)
+                .policy_restart(Self::decode(cmd)?)
                 .map(TpmResponseValue::PolicyRestart),
             TpmCc::PolicyOr => self
                 .sessions
-                .policy_or(&cmd.unmarshal().map_err(Self::parameter_error)?)
+                .policy_or(&Self::decode(cmd)?)
                 .map(TpmResponseValue::PolicyOr),
             TpmCc::PolicyPassword => self
                 .sessions
-                .policy_password(cmd.unmarshal().map_err(Self::parameter_error)?)
+                .policy_password(Self::decode(cmd)?)
                 .map(TpmResponseValue::PolicyPassword),
             TpmCc::PolicyGetDigest => self
                 .sessions
-                .get_digest(&cmd.unmarshal().map_err(Self::parameter_error)?)
+                .get_digest(&Self::decode(cmd)?)
                 .map(TpmResponseValue::PolicyGetDigest),
             _ => self.object_command(cmd, cc, locality),
         }
@@ -307,22 +302,20 @@ impl Service {
     ) -> Result<TpmResponseValue, TpmRc> {
         match cc {
             TpmCc::FlushContext => self
-                .flush_context(cmd.unmarshal().map_err(Self::parameter_error)?)
+                .flush_context(Self::decode(cmd)?)
                 .map(TpmResponseValue::FlushContext),
             TpmCc::ContextSave => self
                 .objects
-                .save_context(cmd.unmarshal().map_err(Self::parameter_error)?)
+                .save_context(Self::decode(cmd)?)
                 .map(TpmResponseValue::ContextSave),
             TpmCc::ContextLoad => {
-                let mut request = cmd.unmarshal().map_err(Self::parameter_error)?;
+                let mut request = Self::decode(cmd)?;
                 let result = self.objects.load_context(&request);
                 request.context.context_blob.as_mut().zeroize();
                 result.map(TpmResponseValue::ContextLoad)
             }
             TpmCc::Create => {
-                let mut request = cmd
-                    .unmarshal::<TpmCreateCommand>()
-                    .map_err(Self::parameter_error)?;
+                let mut request = Self::decode::<TpmCreateCommand>(cmd)?;
                 let result = self
                     .profile
                     .check_public(&request.in_public)
@@ -331,32 +324,24 @@ impl Service {
                 result.map(TpmResponseValue::Create)
             }
             TpmCc::Load => {
-                let request = cmd
-                    .unmarshal::<TpmLoadCommand>()
-                    .map_err(Self::parameter_error)?;
+                let request = Self::decode::<TpmLoadCommand>(cmd)?;
                 self.profile.check_public(&request.in_public)?;
                 self.objects.load(request).map(TpmResponseValue::Load)
             }
             TpmCc::ActivateCredential => self
                 .objects
-                .activate_credential(&cmd.unmarshal().map_err(Self::parameter_error)?)
+                .activate_credential(&Self::decode(cmd)?)
                 .map(TpmResponseValue::ActivateCredential),
             TpmCc::Quote => self
                 .objects
-                .quote(
-                    &cmd.unmarshal().map_err(Self::parameter_error)?,
-                    &self.pcrs,
-                    self.profile.firmware,
-                )
+                .quote(&Self::decode(cmd)?, &self.pcrs, self.profile.firmware)
                 .map(TpmResponseValue::Quote),
             TpmCc::Unseal => self
                 .objects
-                .unseal(cmd.unmarshal().map_err(Self::parameter_error)?)
+                .unseal(Self::decode(cmd)?)
                 .map(TpmResponseValue::Unseal),
             TpmCc::LoadExternal => {
-                let request = cmd
-                    .unmarshal::<TpmLoadExternalCommand>()
-                    .map_err(Self::parameter_error)?;
+                let request = Self::decode::<TpmLoadExternalCommand>(cmd)?;
                 self.profile.check_public(&request.in_public)?;
                 self.objects
                     .load_external(request)
@@ -364,15 +349,10 @@ impl Service {
             }
             TpmCc::VerifySignature => self
                 .objects
-                .verify_signature(
-                    &cmd.unmarshal().map_err(Self::parameter_error)?,
-                    &self.profile,
-                )
+                .verify_signature(&Self::decode(cmd)?, &self.profile)
                 .map(TpmResponseValue::VerifySignature),
             TpmCc::CreatePrimary => {
-                let mut request = cmd
-                    .unmarshal::<TpmCreatePrimaryCommand>()
-                    .map_err(Self::parameter_error)?;
+                let mut request = Self::decode::<TpmCreatePrimaryCommand>(cmd)?;
                 let result = self
                     .profile
                     .check_public(&request.in_public)
@@ -382,19 +362,19 @@ impl Service {
             }
             TpmCc::NvReadPublic => self
                 .objects
-                .nv_read_public(cmd.unmarshal().map_err(Self::parameter_error)?)
+                .nv_read_public(Self::decode(cmd)?)
                 .map(TpmResponseValue::NvReadPublic),
             TpmCc::NvRead => self
                 .objects
-                .nv_read(cmd.unmarshal().map_err(Self::parameter_error)?)
+                .nv_read(Self::decode(cmd)?)
                 .map(TpmResponseValue::NvRead),
             TpmCc::ReadPublic => self
                 .objects
-                .read_public(cmd.unmarshal().map_err(Self::parameter_error)?)
+                .read_public(Self::decode(cmd)?)
                 .map(TpmResponseValue::ReadPublic),
             TpmCc::EvictControl => self
                 .objects
-                .evict_control(&cmd.unmarshal().map_err(Self::parameter_error)?)
+                .evict_control(&Self::decode(cmd)?)
                 .map(TpmResponseValue::EvictControl),
             _ => Err(TpmRc::Fmt0(TpmRcBase::CommandCode)),
         }
