@@ -12,10 +12,30 @@ use tpm2_protocol::data::{
     TpmtPublic, TpmuAsymScheme, TpmuPublicParms,
 };
 
-pub(crate) struct Profile {
+pub(super) struct Specification {
+    pub(super) level: u32,
+    pub(super) revision: u32,
+    pub(super) year: u32,
+    pub(super) day: u32,
+}
+
+impl Specification {
+    fn words(&self) -> [u32; 4] {
+        [self.level, self.revision, self.year, self.day]
+    }
+}
+
+pub(super) struct Properties {
     pub(super) manufacturer: u32,
     pub(super) vendor: [u32; 4],
     pub(super) firmware: [u32; 2],
+    pub(super) specification: Specification,
+    pub(super) platform_family: u32,
+    pub(super) platform_specification: Specification,
+}
+
+pub(crate) struct Profile {
+    pub(super) properties: Properties,
     pub(super) algorithms: BTreeMap<TpmAlgId, TpmaAlgorithm>,
     pub(super) commands: BTreeMap<TpmCc, TpmaCc>,
     pub(super) max_digest: usize,
@@ -107,7 +127,7 @@ impl Parser<'_> {
         Ok(value.as_bytes())
     }
 
-    fn firmware_word(entry: &KdlEntry) -> Result<u32> {
+    fn word(entry: &KdlEntry) -> Result<u32> {
         let value = entry.value();
         value
             .as_integer()
@@ -129,15 +149,48 @@ impl Parser<'_> {
             .with_context(|| format!("unknown {prefix}{name}"))
     }
 
-    fn properties(&self, node: &KdlNode) -> Result<(u32, [u32; 4], [u32; 2])> {
+    fn specification(entries: &[KdlEntry]) -> Result<Specification> {
+        let [level, revision, year, day] = entries else {
+            bail!("expected level, revision, year and day of year");
+        };
+        let year = Self::word(year)?;
+        let day = Self::word(day)?;
+        if year == 0 {
+            ensure!(day == 0, "an unspecified year requires day 0");
+        } else {
+            let leap =
+                year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+            let days_in_year = 365 + u32::from(leap);
+            ensure!(
+                (1..=days_in_year).contains(&day),
+                "day of year out of range for {year}"
+            );
+        }
+        Ok(Specification {
+            level: Self::word(level)?,
+            revision: Self::word(revision)?,
+            year,
+            day,
+        })
+    }
+
+    fn properties(&self, node: &KdlNode) -> Result<Properties> {
         let children = self.within(node, || Self::section(node))?;
-        let [manufacturer, vendor, firmware] = self.select(
+        let [manufacturer, vendor, firmware, specification, platform] = self.select(
             children,
-            ["manufacturer", "vendor-string", "firmware-version"],
+            [
+                "manufacturer",
+                "vendor-string",
+                "firmware-version",
+                "specification",
+                "platform-specification",
+            ],
         )?;
         let manufacturer = manufacturer.context("missing manufacturer")?;
         let vendor = vendor.context("missing vendor-string")?;
         let firmware = firmware.context("missing firmware-version")?;
+        let specification = specification.context("missing specification")?;
+        let platform = platform.context("missing platform-specification")?;
         let manufacturer = self.within(manufacturer, || {
             let bytes = Self::ascii_bytes(manufacturer)?
                 .try_into()
@@ -159,9 +212,27 @@ impl Parser<'_> {
             let [high, low] = Self::arguments(firmware)? else {
                 bail!("firmware-version requires two 32-bit words");
             };
-            Ok([Self::firmware_word(high)?, Self::firmware_word(low)?])
+            Ok([Self::word(high)?, Self::word(low)?])
         })?;
-        Ok((manufacturer, vendor, firmware))
+        let specification = self.within(specification, || {
+            let spec = Self::specification(Self::arguments(specification)?)?;
+            ensure!(spec.year != 0, "specification requires a date");
+            Ok(spec)
+        })?;
+        let (platform_family, platform_specification) = self.within(platform, || {
+            let (family, entries) = Self::arguments(platform)?
+                .split_first()
+                .context("expected a platform family")?;
+            Ok((Self::word(family)?, Self::specification(entries)?))
+        })?;
+        Ok(Properties {
+            manufacturer,
+            vendor,
+            firmware,
+            specification,
+            platform_family,
+            platform_specification,
+        })
     }
 
     fn baseline<K: Copy + Ord, V>(
@@ -269,8 +340,7 @@ impl Parser<'_> {
     fn profile(&self, document: &KdlDocument) -> Result<Profile> {
         let [properties, algorithms, commands] =
             self.select(document.nodes(), ["properties", "algorithms", "commands"])?;
-        let (manufacturer, vendor, firmware) =
-            self.properties(properties.context("missing properties")?)?;
+        let properties = self.properties(properties.context("missing properties")?)?;
         let algorithms = self.algorithms(algorithms.context("missing algorithms")?)?;
         let commands = self.commands(commands.context("missing commands")?)?;
         let max_digest = algorithms
@@ -280,9 +350,7 @@ impl Parser<'_> {
             .max()
             .context("missing hash algorithm")?;
         Ok(Profile {
-            manufacturer,
-            vendor,
-            firmware,
+            properties,
             algorithms,
             commands,
             max_digest,
@@ -371,8 +439,15 @@ impl Profile {
 
     pub(super) fn fingerprint(&self) -> [u8; 32] {
         let mut hasher = Sha256::new();
-        hasher.update(&self.manufacturer.to_be_bytes());
-        for word in self.vendor.iter().chain(&self.firmware) {
+        let properties = &self.properties;
+        for word in [properties.manufacturer]
+            .into_iter()
+            .chain(properties.vendor)
+            .chain(properties.firmware)
+            .chain(properties.specification.words())
+            .chain([properties.platform_family])
+            .chain(properties.platform_specification.words())
+        {
             hasher.update(&word.to_be_bytes());
         }
         hasher.update(&(self.algorithms.len() as u64).to_be_bytes());

@@ -85,7 +85,7 @@ impl Service {
 
     #[cfg(feature = "selftest")]
     pub(crate) fn selftest() -> anyhow::Result<Self> {
-        let profile = include_str!("../../examples/serve.kdl").parse()?;
+        let profile = include_str!("../../examples/finineon/profile.kdl").parse()?;
         Ok(Self::new(profile, ObjectStore::default()))
     }
 
@@ -334,7 +334,11 @@ impl Service {
                 .map(TpmResponseValue::ActivateCredential),
             TpmCc::Quote => self
                 .objects
-                .quote(&Self::decode(cmd)?, &self.pcrs, self.profile.firmware)
+                .quote(
+                    &Self::decode(cmd)?,
+                    &self.pcrs,
+                    self.profile.properties.firmware,
+                )
                 .map(TpmResponseValue::Quote),
             TpmCc::Unseal => self
                 .objects

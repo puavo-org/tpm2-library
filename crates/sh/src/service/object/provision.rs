@@ -70,10 +70,12 @@ impl Issuer {
     }
 
     fn identity(profile: &Profile) -> Result<X509Extension> {
-        let vendor = profile.vendor.map(u32::to_be_bytes);
+        let properties = &profile.properties;
+        let vendor = properties.vendor.map(u32::to_be_bytes);
         let model = str::from_utf8(vendor.as_flattened())?.trim_end_matches('\0');
-        let manufacturer = format!("id:{:08X}", profile.manufacturer);
-        let version = format!("id:{:08X}{:08X}", profile.firmware[0], profile.firmware[1]);
+        let manufacturer = format!("id:{:08X}", properties.manufacturer);
+        let [high, low] = properties.firmware;
+        let version = format!("id:{high:08X}{low:08X}");
         let mut name = RdnSequence::default();
         for (oid, text) in [
             (EndorsementKey::MANUFACTURER, manufacturer.as_str()),

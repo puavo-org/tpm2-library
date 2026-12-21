@@ -521,8 +521,8 @@ and
 "[\-\-daemon [\-\-pid\-file " file "]] " profile
 Run the internal software TPM on Linux with either a QEMU socket or the
 kernel vTPM proxy.
-Read a KDL profile of up to 16 KiB. For the full command set, use
-.IR crates/sh/examples/serve.kdl .
+Read a KDL profile of up to 16 KiB, such as
+.IR crates/sh/examples/finineon/profile.kdl .
 The profile requires three blocks named after TPM2_GetCapability categories:
 .B properties
 (TPM_CAP_TPM_PROPERTIES),
@@ -540,9 +540,18 @@ block holds
 .B manufacturer
 (TPM_PT_MANUFACTURER, four printable ASCII bytes),
 .B vendor\-string
-(TPM_PT_VENDOR_STRING_1 to 4, 1 to 16 printable ASCII bytes) and
+(TPM_PT_VENDOR_STRING_1 to 4, 1 to 16 printable ASCII bytes),
 .B firmware\-version
-(TPM_PT_FIRMWARE_VERSION_1 and 2, two unsigned 32-bit words).
+(TPM_PT_FIRMWARE_VERSION_1 and 2, two unsigned 32-bit words),
+.BI "specification " "level revision year day"
+and
+.BI "platform\-specification " "family level revision year day" .
+These nodes set library (TPM_PT_LEVEL, TPM_PT_REVISION, TPM_PT_YEAR and
+TPM_PT_DAY_OF_YEAR) and platform (TPM_PT_PS_*) metadata, respectively.
+All fields are unsigned 32-bit integers. Use the wire encoding for revisions
+(for example, 159 for library revision 1.59). Number days from 1 through
+365 or 366, depending on the year. Use year 0 and day 0 only for an
+unspecified platform date.
 .IP
 Use case-sensitive TCG names.
 Omit the TPM_ALG_ prefix in the
@@ -1080,7 +1089,7 @@ In PowerShell, run these commands from the extracted directory:
 .SS Create a Linux vTPM proxy device
 .EX
 tpm2sh serve \-\-state ./proxy\-state \-\-vtpm\-proxy \e
-    crates/sh/examples/serve.kdl
+    crates/sh/examples/finineon/profile.kdl
 .EE
 .P
 If the server prints /dev/tpm1, wait for /dev/tpmrm1 to appear, then run
@@ -1093,7 +1102,7 @@ and then the guest:
 .EX
 socket="${XDG_RUNTIME_DIR:?}/guest\-tpm.sock"
 tpm2sh serve \-\-state ./guest\-state \-s "$socket" \-\-daemon \e
-    crates/sh/examples/serve.kdl
+    crates/sh/examples/finineon/profile.kdl
 qemu\-system\-x86_64 \-machine q35 \-m 2G \e
     \-drive file=guest.qcow2,format=qcow2,if=virtio \e
     \-chardev socket,id=chrtpm,path="$socket" \e

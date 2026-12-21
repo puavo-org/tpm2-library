@@ -2,6 +2,8 @@ properties {
     manufacturer FNOY
     vendor-string "GOATIP LSB 9672"
     firmware-version 1048601 5062146
+    specification 0 159 2019 312
+    platform-specification 1 0 0x105 0 0
 }
 algorithms {
     SHA1; SHA384

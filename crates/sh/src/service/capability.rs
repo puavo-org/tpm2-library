@@ -95,16 +95,22 @@ impl Service {
         let count = u32::try_from(self.profile.commands.len()).map_err(|_| Self::FAILURE)?;
         let persistent = self.objects.persistent_count()?;
         let loaded = self.sessions.count()?;
+        let identity = &self.profile.properties;
+        let spec = &identity.specification;
+        let platform = &identity.platform_specification;
         let properties = [
             (TpmPt::FamilyIndicator, u32::from_be_bytes(*b"2.0\0")),
-            (TpmPt::Level, 0),
-            (TpmPt::Manufacturer, self.profile.manufacturer),
-            (TpmPt::VendorString1, self.profile.vendor[0]),
-            (TpmPt::VendorString2, self.profile.vendor[1]),
-            (TpmPt::VendorString3, self.profile.vendor[2]),
-            (TpmPt::VendorString4, self.profile.vendor[3]),
-            (TpmPt::FirmwareVersion1, self.profile.firmware[0]),
-            (TpmPt::FirmwareVersion2, self.profile.firmware[1]),
+            (TpmPt::Level, spec.level),
+            (TpmPt::Revision, spec.revision),
+            (TpmPt::DayOfYear, spec.day),
+            (TpmPt::Year, spec.year),
+            (TpmPt::Manufacturer, identity.manufacturer),
+            (TpmPt::VendorString1, identity.vendor[0]),
+            (TpmPt::VendorString2, identity.vendor[1]),
+            (TpmPt::VendorString3, identity.vendor[2]),
+            (TpmPt::VendorString4, identity.vendor[3]),
+            (TpmPt::FirmwareVersion1, identity.firmware[0]),
+            (TpmPt::FirmwareVersion2, identity.firmware[1]),
             (TpmPt::InputBuffer, buffer),
             (TpmPt::HrTransientMin, ObjectStore::TRANSIENT_LIMIT),
             (TpmPt::HrPersistentMin, ObjectStore::PERSISTENT_LIMIT),
@@ -123,6 +129,11 @@ impl Service {
                 TpmPt::MaxObjectContext,
                 u32::try_from(ObjectStore::MAX_CONTEXT).map_err(|_| Self::FAILURE)?,
             ),
+            (TpmPt::PsFamilyIndicator, identity.platform_family),
+            (TpmPt::PsLevel, platform.level),
+            (TpmPt::PsRevision, platform.revision),
+            (TpmPt::PsDayOfYear, platform.day),
+            (TpmPt::PsYear, platform.year),
             (TpmPt::TotalCommands, count),
             (TpmPt::LibraryCommands, count),
             (TpmPt::VendorCommands, 0),
