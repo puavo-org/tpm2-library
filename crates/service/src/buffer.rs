@@ -30,18 +30,19 @@ impl Reply {
     }
 
     pub(crate) fn truncate(&mut self, len: usize) {
+        // The engine may have written past the end of the validated reply.
         self.0[len..].zeroize();
         self.0.truncate(len);
     }
 
     pub(crate) fn clear(&mut self) {
-        self.0.zeroize();
+        self.0.as_mut_slice().zeroize();
+        self.0.clear();
     }
 
     pub(crate) fn transfer(&mut self, buf: &mut Vec<u8>) {
         buf.zeroize();
         buf.reserve(TPM_MAX_COMMAND_SIZE);
-        self.0.spare_capacity_mut().zeroize();
         mem::swap(buf, &mut self.0);
     }
 }
