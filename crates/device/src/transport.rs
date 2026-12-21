@@ -10,8 +10,8 @@ use zeroize::Zeroize;
 /// A bidirectional, frame-oriented transport for marshaled TPM frames.
 ///
 /// The two endpoints of a TPM exchange are symmetric on the wire: a host sends
-/// command frames and receives response frames, while a responder such as an
-/// emulator does the reverse. A `TpmTransport` therefore moves whole frames in
+/// command frames and receives response frames, while a responder such as a
+/// software TPM does the reverse. A `TpmTransport` therefore moves whole frames in
 /// either direction, decoupling both ends from any concrete byte stream.
 pub trait TpmTransport {
     /// Sends one complete marshaled frame.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::Emulator;
+use super::Service;
 use anyhow::{Context, Result, bail, ensure};
 use kdl::{KdlDocument, KdlEntry, KdlError, KdlNode};
 use openssl::sha::Sha256;
@@ -225,7 +225,7 @@ impl Parser<'_> {
     fn commands(&self, node: &KdlNode) -> Result<BTreeMap<TpmCc, TpmaCc>> {
         use TpmCc as C;
         let attributes = |id: TpmCc| {
-            Emulator::COMMANDS
+            Service::COMMANDS
                 .iter()
                 .find(|&&(cc, ..)| cc == id)
                 .map(|&(_, attributes, _)| attributes)
@@ -263,7 +263,7 @@ impl Parser<'_> {
                     "FlushContext requires objects or sessions"
                 );
             }
-            Self::check_dependencies(&commands, Emulator::COMMANDS)
+            Self::check_dependencies(&commands, Service::COMMANDS)
         })?;
         Ok(commands)
     }
@@ -411,17 +411,17 @@ impl Profile {
 
     pub(super) fn hash(&self, id: TpmAlgId, parameter: u8) -> Result<TpmHash, TpmRc> {
         if !self.algorithms.contains_key(&id) {
-            return Err(Emulator::indexed(
+            return Err(Service::indexed(
                 TpmRcBase::Hash,
                 TpmRcIndex::Parameter(parameter),
             ));
         }
-        Emulator::hash(id, parameter)
+        Service::hash(id, parameter)
     }
 
     pub(super) fn check_public(&self, public: &TpmtPublic) -> Result<(), TpmRc> {
         if !self.algorithms.contains_key(&public.object_type) {
-            return Err(Emulator::indexed(TpmRcBase::Type, TpmRcIndex::Parameter(2)));
+            return Err(Service::indexed(TpmRcBase::Type, TpmRcIndex::Parameter(2)));
         }
         self.hash(public.name_alg, 2)?;
         if public
@@ -429,7 +429,7 @@ impl Profile {
             .contains(TpmaObject::DECRYPT | TpmaObject::ADMIN_WITH_POLICY)
             && !self.commands.contains_key(&TpmCc::PolicySecret)
         {
-            return Err(Emulator::indexed(
+            return Err(Service::indexed(
                 TpmRcBase::Attributes,
                 TpmRcIndex::Parameter(2),
             ));

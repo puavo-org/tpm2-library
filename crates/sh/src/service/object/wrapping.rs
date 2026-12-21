@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::Emulator;
+use super::Service;
 use openssl::{
     rand::rand_bytes,
     symm::{Cipher, decrypt, encrypt},
@@ -18,18 +18,18 @@ pub(super) struct WrappingKey<'a> {
     hash: TpmHash,
     binding: &'a [u8],
     storage: Zeroizing<[u8; 16]>,
-    integrity: Zeroizing<[u8; Emulator::MAX_DIGEST_SIZE]>,
+    integrity: Zeroizing<[u8; Service::MAX_DIGEST_SIZE]>,
 }
 
 impl<'a> WrappingKey<'a> {
     pub(super) const INTEGRITY: TpmRc =
-        Emulator::indexed(TpmRcBase::Integrity, TpmRcIndex::Parameter(1));
+        Service::indexed(TpmRcBase::Integrity, TpmRcIndex::Parameter(1));
 
     pub(super) fn derive(hash: TpmHash, seed: &[u8], binding: &'a [u8]) -> Result<Self, TpmRc> {
         let mut storage = Zeroizing::new([0; 16]);
-        let mut integrity = Zeroizing::new([0; Emulator::MAX_DIGEST_SIZE]);
+        let mut integrity = Zeroizing::new([0; Service::MAX_DIGEST_SIZE]);
         hash.kdfa_into(seed, KDF_LABEL_STORAGE, binding, &[], 128, &mut *storage)
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         hash.kdfa_into(
             seed,
             KDF_LABEL_INTEGRITY,
@@ -38,7 +38,7 @@ impl<'a> WrappingKey<'a> {
             hash.size() * 8,
             &mut *integrity,
         )
-        .map_err(|_| Emulator::FAILURE)?;
+        .map_err(|_| Service::FAILURE)?;
         Ok(Self {
             hash,
             binding,
@@ -53,44 +53,44 @@ impl<'a> WrappingKey<'a> {
 
     pub(super) fn wrap<const N: usize>(&self, plaintext: &[u8]) -> Result<TpmBuffer<N>, TpmRc> {
         let mut iv = [0; 16];
-        rand_bytes(&mut iv).map_err(|_| Emulator::FAILURE)?;
+        rand_bytes(&mut iv).map_err(|_| Service::FAILURE)?;
         let ciphertext = encrypt(
             Cipher::aes_128_cfb128(),
             self.storage.as_ref(),
             Some(&iv),
             plaintext,
         )
-        .map_err(|_| Emulator::FAILURE)?;
-        let iv = Tpm2bIv::try_from(iv.as_slice()).map_err(|_| Emulator::FAILURE)?;
+        .map_err(|_| Service::FAILURE)?;
+        let iv = Tpm2bIv::try_from(iv.as_slice()).map_err(|_| Service::FAILURE)?;
         let mut iv_bytes = [0; Tpm2bIv::SIZE];
         let mut writer = TpmWriter::new(&mut iv_bytes);
-        iv.marshal(&mut writer).map_err(|_| Emulator::FAILURE)?;
+        iv.marshal(&mut writer).map_err(|_| Service::FAILURE)?;
         let iv = writer.as_bytes();
-        let mut mac = [0; Emulator::MAX_DIGEST_SIZE];
+        let mut mac = [0; Service::MAX_DIGEST_SIZE];
         let len = self
             .hash
             .hmac_into(self.integrity(), &[iv, &ciphertext, self.binding], &mut mac)
-            .map_err(|_| Emulator::FAILURE)?;
-        let mac = Tpm2bDigest::try_from(&mac[..len]).map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
+        let mac = Tpm2bDigest::try_from(&mac[..len]).map_err(|_| Service::FAILURE)?;
         let mut header = [0; Tpm2bDigest::SIZE + Tpm2bIv::SIZE];
         let mut writer = TpmWriter::new(&mut header);
-        mac.marshal(&mut writer).map_err(|_| Emulator::FAILURE)?;
-        writer.write_bytes(iv).map_err(|_| Emulator::FAILURE)?;
-        let mut wrapped = TpmBuffer::try_from(writer.as_bytes()).map_err(|_| Emulator::FAILURE)?;
+        mac.marshal(&mut writer).map_err(|_| Service::FAILURE)?;
+        writer.write_bytes(iv).map_err(|_| Service::FAILURE)?;
+        let mut wrapped = TpmBuffer::try_from(writer.as_bytes()).map_err(|_| Service::FAILURE)?;
         wrapped
             .try_extend_from_slice(&ciphertext)
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         Ok(wrapped)
     }
 
     fn authenticated_body<'b>(&self, wrapped: &'b [u8]) -> Result<&'b [u8], TpmRc> {
-        let (mac, body) = Tpm2b::<{ Emulator::MAX_DIGEST_SIZE }>::cast_prefix(wrapped)
+        let (mac, body) = Tpm2b::<{ Service::MAX_DIGEST_SIZE }>::cast_prefix(wrapped)
             .map_err(|_| Self::INTEGRITY)?;
         self.hash
             .hmac_verify(self.integrity(), &[body, self.binding], mac.data())
             .map_err(|err| match err {
                 TpmCryptoError::MacMismatch => Self::INTEGRITY,
-                _ => Emulator::FAILURE,
+                _ => Service::FAILURE,
             })?;
         Ok(body)
     }
@@ -99,8 +99,8 @@ impl<'a> WrappingKey<'a> {
         let ciphertext = self.authenticated_body(blob)?;
         let plaintext = self.decrypt(&[0; 16], ciphertext)?;
         let value =
-            Tpm2b::<{ Emulator::DIGEST_SIZE }>::cast(&plaintext).map_err(|_| Emulator::SIZE)?;
-        Tpm2bDigest::try_from(value.data()).map_err(|_| Emulator::SIZE)
+            Tpm2b::<{ Service::DIGEST_SIZE }>::cast(&plaintext).map_err(|_| Service::SIZE)?;
+        Tpm2bDigest::try_from(value.data()).map_err(|_| Service::SIZE)
     }
 
     pub(super) fn unwrap(&self, wrapped: &[u8]) -> Result<Zeroizing<Vec<u8>>, TpmRc> {
@@ -120,6 +120,6 @@ impl<'a> WrappingKey<'a> {
             ciphertext,
         )
         .map(Zeroizing::new)
-        .map_err(|_| Emulator::FAILURE)
+        .map_err(|_| Service::FAILURE)
     }
 }

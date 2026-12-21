@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::Emulator;
+use super::Service;
 use openssl::sha::{Sha256, sha256};
 use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
@@ -18,7 +18,7 @@ use tpm2_protocol::{
 
 #[derive(Default)]
 pub(super) struct PcrBank {
-    values: [[u8; Emulator::DIGEST_SIZE]; Self::COUNT as usize],
+    values: [[u8; Service::DIGEST_SIZE]; Self::COUNT as usize],
     counter: u32,
 }
 
@@ -27,16 +27,16 @@ impl PcrBank {
     pub(super) const WIDTH: u32 = Self::COUNT / 8;
     const READ_LIMIT: usize = 8;
     const LOCALITY: TpmRc = TpmRc::Warn(TpmRcBase::Locality);
-    const HASH: TpmRc = Emulator::indexed(TpmRcBase::Hash, TpmRcIndex::Parameter(1));
-    const HANDLE: TpmRc = Emulator::indexed(TpmRcBase::Value, TpmRcIndex::Handle(1));
+    const HASH: TpmRc = Service::indexed(TpmRcBase::Hash, TpmRcIndex::Parameter(1));
+    const HANDLE: TpmRc = Service::indexed(TpmRcBase::Value, TpmRcIndex::Handle(1));
 
     pub(super) fn startup(&mut self, startup: TpmSu, locality: u8) {
         if startup == TpmSu::Clear {
             *self = Self::default();
-            self.values[0][Emulator::DIGEST_SIZE - 1] = locality;
+            self.values[0][Service::DIGEST_SIZE - 1] = locality;
         }
         self.values[16].fill(0);
-        self.values[17..=22].fill([0xff; Emulator::DIGEST_SIZE]);
+        self.values[17..=22].fill([0xff; Service::DIGEST_SIZE]);
         self.values[23].fill(0);
     }
 
@@ -44,17 +44,17 @@ impl PcrBank {
         Ok(TpmsPcrSelection {
             hash: TpmAlgId::Sha256,
             pcr_select: TpmsPcrSelect::try_from(&[0xff; Self::WIDTH as usize][..])
-                .map_err(|_| Emulator::FAILURE)?,
+                .map_err(|_| Service::FAILURE)?,
         })
     }
 
     fn validate(selection: TpmsPcrSelection, parameter: u8) -> Result<(), TpmRc> {
         let index = TpmRcIndex::Parameter(parameter);
         if selection.hash != TpmAlgId::Sha256 {
-            return Err(Emulator::indexed(TpmRcBase::Hash, index));
+            return Err(Service::indexed(TpmRcBase::Hash, index));
         }
         if selection.pcr_select.len() != Self::WIDTH as usize {
-            return Err(Emulator::indexed(TpmRcBase::Size, index));
+            return Err(Service::indexed(TpmRcBase::Size, index));
         }
         Ok(())
     }
@@ -69,15 +69,15 @@ impl PcrBank {
         parameter: u8,
         algorithm: TpmHash,
     ) -> Result<Tpm2bDigest, TpmRc> {
-        let mut hash = algorithm.hasher().map_err(|_| Emulator::FAILURE)?;
+        let mut hash = algorithm.hasher().map_err(|_| Service::FAILURE)?;
         for selection in selections.iter() {
             Self::validate(*selection, parameter)?;
             for index in selection.pcr_select.indices() {
                 hash.update(&self.values[index as usize])
-                    .map_err(|_| Emulator::FAILURE)?;
+                    .map_err(|_| Service::FAILURE)?;
             }
         }
-        hash.finish().map_err(|_| Emulator::FAILURE)
+        hash.finish().map_err(|_| Service::FAILURE)
     }
 
     pub(super) fn read(&self, request: &TpmPcrReadCommand) -> Result<TpmPcrReadResponse, TpmRc> {
@@ -94,11 +94,11 @@ impl PcrBank {
                 }
                 let index = index as usize;
                 let value = Tpm2bDigest::try_from(self.values[index].as_slice())
-                    .map_err(|_| Emulator::FAILURE)?;
+                    .map_err(|_| Service::FAILURE)?;
                 response
                     .pcr_values
                     .try_push(value)
-                    .map_err(|_| Emulator::FAILURE)?;
+                    .map_err(|_| Service::FAILURE)?;
                 mask[index / 8] |= 1 << (index % 8);
             }
             response
@@ -106,9 +106,9 @@ impl PcrBank {
                 .try_push(TpmsPcrSelection {
                     hash: selection.hash,
                     pcr_select: TpmsPcrSelect::try_from(mask.as_slice())
-                        .map_err(|_| Emulator::FAILURE)?,
+                        .map_err(|_| Service::FAILURE)?,
                 })
-                .map_err(|_| Emulator::FAILURE)?;
+                .map_err(|_| Service::FAILURE)?;
         }
         Ok(response)
     }
@@ -148,7 +148,7 @@ impl PcrBank {
         locality: u8,
     ) -> Result<TpmPcrExtendResponse, TpmRc> {
         let [entry] = &request.digests[..] else {
-            return Err(Emulator::SIZE);
+            return Err(Service::SIZE);
         };
         let TpmtHa {
             hash_alg: TpmAlgId::Sha256,
@@ -172,14 +172,9 @@ impl PcrBank {
             .digests
             .try_push(TpmtHa {
                 hash_alg: TpmAlgId::Sha256,
-                digest: TpmuHa::Digest(
-                    digest
-                        .as_slice()
-                        .try_into()
-                        .map_err(|_| Emulator::FAILURE)?,
-                ),
+                digest: TpmuHa::Digest(digest.as_slice().try_into().map_err(|_| Service::FAILURE)?),
             })
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         self.extend_digest(request.handles[0], locality, &digest)?;
         Ok(response)
     }

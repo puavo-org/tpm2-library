@@ -44,7 +44,8 @@ do not open a TPM.
 .P
 On Linux,
 .B serve
-emulates a TPM for QEMU or the kernel vTPM proxy without opening the host TPM.
+runs the internal software TPM for QEMU or the kernel vTPM proxy without
+opening the host TPM.
 It runs in the foreground.
 .P
 The resource manager releases transient objects when the device closes.
@@ -483,7 +484,7 @@ A binding failure terminates the command.
 Reset the dictionary attack lockout counter.
 .TP
 .B selftest \fR[\fB\-\-seed\fI n\fR] [\fB\-\-cases\fI n\fR] [\fB\-\-steps\fI n\fR]
-Run shell tests in an isolated emulator (Linux builds with the
+Run shell tests on an isolated internal software TPM (Linux builds with the
 .B selftest
 feature only). The host TPM and kernel keyring are not used.
 The default is 8 cases of 16 steps each. Both counts must be positive.
@@ -496,7 +497,8 @@ and
 .BI "serve \-\-state " directory " (\-\-socket " path " [\-\-startup\-clear]" \
 " | \-\-vtpm\-proxy) " \
 "[\-\-ca\-cert " file " \-\-ca\-key " file "] " profile
-Run the emulator on Linux with either a QEMU socket or the kernel vTPM proxy.
+Run the internal software TPM on Linux with either a QEMU socket or the
+kernel vTPM proxy.
 Read a KDL profile of up to 16 KiB. For the full command set, use
 .IR crates/sh/examples/serve.kdl .
 The profile requires three blocks named after TPM2_GetCapability categories:
@@ -527,7 +529,7 @@ block and the TPM_CC_ prefix in the
 .B commands
 block. Entries in both blocks take no arguments.
 .IP
-The emulator always enables HMAC, KEYEDHASH, AES with 128-bit keys, CFB
+The software TPM always enables HMAC, KEYEDHASH, AES with 128-bit keys, CFB
 and SHA256, with one SHA256 PCR bank.
 It also enables Startup, Shutdown, SelfTest, GetCapability, GetRandom,
 PCR_Read and PCR_Extend.
@@ -595,7 +597,7 @@ is valid only with
 .BR \-\-socket .
 Stopping the server removes both device nodes.
 .IP
-The emulator has 24 SHA-256 PCRs.
+The software TPM has 24 SHA-256 PCRs.
 PCR_Reset accepts PCRs 16 and 23 at localities 0 to 3, PCRs 17 to 19 at
 locality 4 and PCRs 20 to 22 at localities 2 to 4.
 CreatePrimary supports ECC P-256 and RSA-2048 storage templates with
@@ -614,7 +616,7 @@ LoadExternal accepts public P-256 and RSA-2048 signing keys under the owner
 hierarchy. PolicyAuthorize retains PolicyCommandCode restrictions.
 A PCR update invalidates an outstanding PCR assertion.
 .IP
-The emulator supports three unbound HMAC, policy or trial sessions using
+The software TPM supports three unbound HMAC, policy or trial sessions using
 SHA-512, SHA-384, SHA-256 or legacy SHA-1.
 Guests can salt sessions with an ECC P-256 storage primary and use AES-128-CFB
 to protect the sensitive input to Create and the output of Unseal,
@@ -628,7 +630,7 @@ Encrypted, authenticated contexts survive state resume but not Startup(CLEAR)
 or a new server process.
 Session contexts, binding, RSA salting and dictionary attack protection are
 not supported.
-The emulator offers three transient and seven persistent slots.
+The software TPM offers three transient and seven persistent slots.
 Reuse the same directory to retain persistent handles and the owner,
 endorsement and platform keys across server restarts.
 Sealed blobs and attestation keys remain usable with the same parent.
@@ -923,7 +925,7 @@ Stop the server before making a backup.
 .IB directory / handle .bin
 Cached object context and policy for the eight-digit hexadecimal virtual
 handle.
-A guest's context cache is separate from the host's emulator state.
+A guest's context cache is separate from the host's TPM state.
 .SH NOTES
 An unbound HMAC session authenticates commands and responses.
 Parameters travel in cleartext, including data returned by

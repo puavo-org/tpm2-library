@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-//! Model-based self-test on an isolated TPM emulator.
+//! Model-based self-test on an isolated internal software TPM.
 //!
 //! Cases run seeded sequences of shell commands and compare their outcomes
 //! with a model of key files, loaded objects and PCR 16. Changes are rolled
@@ -25,7 +25,7 @@ use self::{
     model::{Case, handle_rows},
     rollback::{Journal, Snapshot},
 };
-use crate::{TEARDOWN, cli::TopLevel, emulator::Emulator, error::device_err, run_task};
+use crate::{TEARDOWN, cli::TopLevel, error::device_err, run_task, service::Service};
 use anyhow::{Context, Result, anyhow, ensure};
 use argh::FromArgs;
 use std::{
@@ -49,7 +49,7 @@ const PARENT: &str = "81000042";
 /// The template of the storage parent.
 const TEMPLATE: &str = "ecc-nist-p256:sha256";
 
-/// Test the emulator.
+/// Test the internal software TPM.
 #[derive(FromArgs, Debug)]
 #[argh(subcommand, name = "selftest", help_triggers("-h", "--help", "help"))]
 pub struct Selftest {
@@ -87,7 +87,7 @@ pub(crate) fn catch_panic<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     })
 }
 
-/// Runs shell commands in-process against the emulator.
+/// Runs shell commands in-process against the internal software TPM.
 pub(crate) struct Shell<'a> {
     device: &'a mut TpmDevice,
     cache: Option<PathBuf>,
@@ -144,7 +144,7 @@ struct Summary {
 }
 
 impl Selftest {
-    /// Runs the self-test on a fresh emulator.
+    /// Runs the self-test on a fresh internal software TPM.
     ///
     /// # Errors
     ///
@@ -159,7 +159,7 @@ impl Selftest {
             u64::from_ne_bytes(bytes)
         };
 
-        let mut device = TpmDevice::new(Box::new(InProcess::new(Emulator::selftest()?)));
+        let mut device = TpmDevice::new(Box::new(InProcess::new(Service::selftest()?)));
         let startup = TpmStartupCommand {
             handles: [],
             startup_type: TpmSu::Clear,
@@ -171,7 +171,7 @@ impl Selftest {
         let dir = tempfile::tempdir()?;
         let mut out = std::io::stdout().lock();
 
-        writeln!(out, "device: in-process emulator")?;
+        writeln!(out, "device: in-process software TPM")?;
         writeln!(out, "seed: {seed:#018x}")?;
 
         let baseline = Snapshot::take(&mut device)?;

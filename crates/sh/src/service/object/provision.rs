@@ -4,8 +4,8 @@
 use super::{KeyKind, ObjectStore, Primary, PrimaryId, PrimaryRole};
 use crate::{
     command::EndorsementKey,
-    emulator::Profile,
     io::{read_binary, read_public_file},
+    service::Profile,
 };
 use anyhow::{Context, Result, anyhow, ensure};
 use openssl::{
@@ -134,7 +134,7 @@ impl Issuer {
 }
 
 impl ObjectStore {
-    pub(in crate::emulator) fn provision(
+    pub(in crate::service) fn provision(
         &mut self,
         profile: &Profile,
         cert: &Path,

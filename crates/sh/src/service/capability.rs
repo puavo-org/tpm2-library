@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{Emulator, ObjectStore, PcrBank, SessionStore};
+use super::{ObjectStore, PcrBank, Service, SessionStore};
 use tpm2_protocol::{
     basic::TpmList,
     constant::{MAX_BUFFER_SIZE, MAX_NV_BUFFER_SIZE, TPM_MAX_COMMAND_SIZE},
@@ -12,7 +12,7 @@ use tpm2_protocol::{
     frame::{TpmGetCapabilityCommand, TpmGetCapabilityResponse},
 };
 
-impl Emulator {
+impl Service {
     pub(super) const COMMANDS: &[(TpmCc, TpmaCc, &[TpmCc])] = {
         use TpmCc as C;
         use TpmaCc as A;

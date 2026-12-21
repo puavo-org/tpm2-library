@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{Emulator, Object, ObjectStore, ticket_digest};
-use crate::{command::sign::Scheme, emulator::Profile};
+use super::{Object, ObjectStore, Service, ticket_digest};
+use crate::{command::sign::Scheme, service::Profile};
 use openssl::{
     hash::MessageDigest,
     md::Md,
@@ -35,11 +35,11 @@ pub(super) struct Signer {
 }
 
 impl Signer {
-    const SCHEME: TpmRc = Emulator::indexed(TpmRcBase::Scheme, TpmRcIndex::Parameter(2));
-    const SIGNATURE: TpmRc = Emulator::indexed(TpmRcBase::Signature, TpmRcIndex::Parameter(2));
+    const SCHEME: TpmRc = Service::indexed(TpmRcBase::Scheme, TpmRcIndex::Parameter(2));
+    const SIGNATURE: TpmRc = Service::indexed(TpmRcBase::Signature, TpmRcIndex::Parameter(2));
 
     pub(super) fn new(public: TpmtPublic) -> Result<Self, TpmRc> {
-        Emulator::hash(public.name_alg, 2)?;
+        Service::hash(public.name_alg, 2)?;
         if public.object_attributes != TpmaObject::SIGN_ENCRYPT || !public.auth_policy.is_empty() {
             return Err(Object::PUBLIC);
         }
@@ -51,16 +51,13 @@ impl Signer {
                     return Err(Object::PUBLIC);
                 }
                 if params.curve_id != TpmEccCurve::NistP256 {
-                    return Err(Emulator::indexed(
-                        TpmRcBase::Curve,
-                        TpmRcIndex::Parameter(2),
-                    ));
+                    return Err(Service::indexed(TpmRcBase::Curve, TpmRcIndex::Parameter(2)));
                 }
                 if !matches!(params.scheme.scheme, TpmAlgId::Null | TpmAlgId::Ecdsa) {
                     return Err(Self::SCHEME);
                 }
                 let key =
-                    PKey::from_ec_key(Object::p256_key(point)?).map_err(|_| Emulator::FAILURE)?;
+                    PKey::from_ec_key(Object::p256_key(point)?).map_err(|_| Service::FAILURE)?;
                 (key, params.scheme.scheme, params.scheme.details)
             }
             (TpmuPublicParms::Rsa(params), TpmuPublicId::Rsa(_)) => {
@@ -85,12 +82,12 @@ impl Signer {
         let scheme = match (algorithm, details) {
             (TpmAlgId::Null, TpmuAsymScheme::Null) => None,
             (_, TpmuAsymScheme::Hash(hash)) => Some(
-                Scheme::new(algorithm, Emulator::hash(hash.hash_alg, 2)?)
+                Scheme::new(algorithm, Service::hash(hash.hash_alg, 2)?)
                     .map_err(|_| Self::SCHEME)?,
             ),
             _ => return Err(Self::SCHEME),
         };
-        let name = tpm_make_name(&public).map_err(|_| Emulator::FAILURE)?;
+        let name = tpm_make_name(&public).map_err(|_| Service::FAILURE)?;
         Ok(Self {
             public: TpmReadPublicResponse {
                 handles: [],
@@ -121,19 +118,19 @@ impl Signer {
             return Err(Self::SCHEME);
         }
         if request.digest.len() != hash.size() {
-            return Err(Emulator::SIZE);
+            return Err(Service::SIZE);
         }
         let bytes = scheme.signature(signature).map_err(|_| Self::SIGNATURE)?;
-        let md = Md::from_nid(MessageDigest::from(hash).type_()).ok_or(Emulator::FAILURE)?;
-        let mut ctx = PkeyCtx::new(&self.key).map_err(|_| Emulator::FAILURE)?;
-        ctx.verify_init().map_err(|_| Emulator::FAILURE)?;
-        ctx.set_signature_md(md).map_err(|_| Emulator::FAILURE)?;
+        let md = Md::from_nid(MessageDigest::from(hash).type_()).ok_or(Service::FAILURE)?;
+        let mut ctx = PkeyCtx::new(&self.key).map_err(|_| Service::FAILURE)?;
+        ctx.verify_init().map_err(|_| Service::FAILURE)?;
+        ctx.set_signature_md(md).map_err(|_| Service::FAILURE)?;
         if matches!(scheme, Scheme::Rsapss(_)) {
             ctx.set_rsa_padding(Padding::PKCS1_PSS)
-                .map_err(|_| Emulator::FAILURE)?;
-            ctx.set_rsa_mgf1_md(md).map_err(|_| Emulator::FAILURE)?;
+                .map_err(|_| Service::FAILURE)?;
+            ctx.set_rsa_mgf1_md(md).map_err(|_| Service::FAILURE)?;
             ctx.set_rsa_pss_saltlen(RsaPssSaltlen::DIGEST_LENGTH)
-                .map_err(|_| Emulator::FAILURE)?;
+                .map_err(|_| Service::FAILURE)?;
         }
         if !ctx
             .verify(&request.digest, &bytes)
@@ -146,15 +143,15 @@ impl Signer {
 }
 
 impl ObjectStore {
-    pub(in crate::emulator) fn load_external(
+    pub(in crate::service) fn load_external(
         &mut self,
         request: TpmLoadExternalCommand,
     ) -> Result<TpmLoadExternalResponse, TpmRc> {
         if request.in_private.is_some() {
-            return Err(Emulator::VALUE);
+            return Err(Service::VALUE);
         }
         if request.hierarchy != TpmRh::Owner {
-            return Err(Emulator::indexed(
+            return Err(Service::indexed(
                 TpmRcBase::Hierarchy,
                 TpmRcIndex::Parameter(3),
             ));
@@ -179,18 +176,18 @@ impl ObjectStore {
         let metadata = TpmuTkVerifiedMeta::Verified;
         Ok(TpmtTkVerified {
             header: TpmVerifiedHeader::new(TpmRh::Owner.value().into(), metadata)
-                .map_err(|_| Emulator::FAILURE)?,
+                .map_err(|_| Service::FAILURE)?,
             hmac: ticket_digest(proof, metadata.tag(), digest, name)?,
         })
     }
 
-    pub(in crate::emulator) fn verify_signature(
+    pub(in crate::service) fn verify_signature(
         &mut self,
         request: &TpmVerifySignatureCommand,
         profile: &Profile,
     ) -> Result<TpmVerifySignatureResponse, TpmRc> {
         let Object::Signer(signer) = self.get(request.handles[0])? else {
-            return Err(Emulator::indexed(
+            return Err(Service::indexed(
                 TpmRcBase::Attributes,
                 TpmRcIndex::Handle(1),
             ));
@@ -198,8 +195,8 @@ impl ObjectStore {
         signer.verify(request, profile)?;
         let name = signer.public.name;
         if self.verification_proof.is_none() {
-            let mut proof = Zeroizing::new([0; Emulator::DIGEST_SIZE]);
-            rand_bytes(proof.as_mut()).map_err(|_| Emulator::FAILURE)?;
+            let mut proof = Zeroizing::new([0; Service::DIGEST_SIZE]);
+            rand_bytes(proof.as_mut()).map_err(|_| Service::FAILURE)?;
             self.verification_proof = Some(proof);
             self.dirty = true;
         }
@@ -209,9 +206,9 @@ impl ObjectStore {
         })
     }
 
-    const TICKET: TpmRc = Emulator::indexed(TpmRcBase::Ticket, TpmRcIndex::Parameter(4));
+    const TICKET: TpmRc = Service::indexed(TpmRcBase::Ticket, TpmRcIndex::Parameter(4));
 
-    pub(in crate::emulator) fn check_ticket(
+    pub(in crate::service) fn check_ticket(
         &self,
         ticket: &TpmtTkVerified,
         digest: &Tpm2bDigest,

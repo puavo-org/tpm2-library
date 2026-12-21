@@ -9,16 +9,14 @@
 //!
 //! On Linux, `serve` connects the software TPM to QEMU or the kernel vTPM
 //! proxy through `tpm2-service`. Its state directory holds persistent TPM keys.
-//! The optional `selftest` command runs the same emulator in process without
-//! opening a socket or device.
+//! The optional `selftest` command runs the same software TPM in process
+//! without opening a socket or device.
 
 #![deny(clippy::all)]
 #![deny(clippy::pedantic)]
 
 pub mod cli;
 pub mod command;
-#[cfg(target_os = "linux")]
-mod emulator;
 pub mod error;
 pub mod handle;
 mod host;
@@ -28,6 +26,8 @@ pub mod pcr;
 mod selftest;
 #[cfg(target_os = "linux")]
 mod serve;
+#[cfg(target_os = "linux")]
+mod service;
 pub mod task;
 
 use crate::{

@@ -76,7 +76,7 @@ for backend in aws-lc aws-lc-fips openssl; do
 		aws-lc|aws-lc-fips) expected=aws-lc-rs ;;
 	esac
 	[[ $providers == "$expected" ]] || die "$backend: expected only $expected, found: $providers"
-	printf '==> %s: emulator selftest\n' "$backend"
+	printf '==> %s: software TPM selftest\n' "$backend"
 	$CARGO run "${backend_flags[@]}" -p tpm2sh --features selftest -- selftest --seed 0x1234
 
 	flags=("${backend_flags[@]}" --workspace --features "tpm2sh/selftest,tpm2-service/dispatcher")

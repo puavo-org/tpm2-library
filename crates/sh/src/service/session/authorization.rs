@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jarkko Sakkinen
 
 use super::{
-    Emulator, Session, SessionKind, SessionStore, auth_value::Proof, protection::Protection,
+    Service, Session, SessionKind, SessionStore, auth_value::Proof, protection::Protection,
 };
 use tpm2_protocol::{
     TpmUnmarshal,
@@ -14,8 +14,8 @@ use tpm2_protocol::{
 };
 
 #[derive(Default)]
-pub(in crate::emulator) struct Authorization {
-    pub(in crate::emulator) responses: TpmAuthResponses,
+pub(in crate::service) struct Authorization {
+    pub(in crate::service) responses: TpmAuthResponses,
     slots: [Option<usize>; 2],
     protection: Option<(usize, Protection)>,
 }
@@ -23,8 +23,8 @@ pub(in crate::emulator) struct Authorization {
 impl Authorization {
     const CONTEXT: TpmRc = TpmRc::Fmt0(TpmRcBase::AuthContext);
 
-    pub(in crate::emulator) fn check(
-        emulator: &Emulator,
+    pub(in crate::service) fn check(
+        service: &Service,
         cmd: &TpmCommand,
         cc: TpmCc,
     ) -> Result<Self, TpmRc> {
@@ -57,7 +57,7 @@ impl Authorization {
         let size = TpmRc::Fmt0(TpmRcBase::AuthSize);
         let area = cmd.auth_area().map_err(|_| size)?;
         let (first, rest) = TpmsAuthCommand::unmarshal(area).map_err(|_| size)?;
-        result.add(emulator, cmd, cc, &first)?;
+        result.add(service, cmd, cc, &first)?;
         let requires_second = cc == TpmCc::ActivateCredential;
         if requires_second && rest.is_empty() {
             return Err(TpmRc::Fmt0(TpmRcBase::AuthMissing));
@@ -75,53 +75,53 @@ impl Authorization {
             if first.session_handle == second.session_handle
                 && first.session_handle.value() != TpmRh::Pw.value()
             {
-                return Err(Emulator::indexed(TpmRcBase::Handle, TpmRcIndex::Session(2)));
+                return Err(Service::indexed(TpmRcBase::Handle, TpmRcIndex::Session(2)));
             }
-            result.add(emulator, cmd, cc, &second)?;
+            result.add(service, cmd, cc, &second)?;
         }
         Ok(result)
     }
 
     fn add(
         &mut self,
-        emulator: &Emulator,
+        service: &Service,
         cmd: &TpmCommand,
         cc: TpmCc,
         auth: &TpmsAuthCommand,
     ) -> Result<(), TpmRc> {
         let position = self.responses.len();
-        let number = u8::try_from(position + 1).map_err(|_| Emulator::FAILURE)?;
+        let number = u8::try_from(position + 1).map_err(|_| Service::FAILURE)?;
         let index = TpmRcIndex::Session(number);
         let handle = auth.session_handle.value();
         let slot = if handle == TpmRh::Pw.value() {
             None
         } else {
             Some(
-                emulator
+                service
                     .sessions
                     .slot(handle)
-                    .ok_or(Emulator::indexed(TpmRcBase::Handle, index))?,
+                    .ok_or(Service::indexed(TpmRcBase::Handle, index))?,
             )
         };
-        let session = slot.and_then(|i| emulator.sessions.loaded[i].as_ref());
+        let session = slot.and_then(|i| service.sessions.loaded[i].as_ref());
         let attrs = auth.session_attributes;
         let auxiliary = (number == 2 && cc != TpmCc::ActivateCredential) || cc == TpmCc::GetRandom;
         if auxiliary && !attrs.contains(TpmaSession::ENCRYPT) {
             return Err(Self::CONTEXT);
         }
-        let failure = Emulator::indexed(TpmRcBase::BadAuth, index);
+        let failure = Service::indexed(TpmRcBase::BadAuth, index);
         let authorizes_object = matches!(
             cc,
             TpmCc::Unseal | TpmCc::Quote | TpmCc::Create | TpmCc::Load | TpmCc::ActivateCredential
         );
         let proof = if authorizes_object && !auxiliary {
-            let handles = cmd.handles().map_err(Emulator::parameter_error)?;
+            let handles = cmd.handles().map_err(Service::parameter_error)?;
             let (handles, _) = handles.as_chunks::<4>();
-            let handle = handles.get(position).ok_or(Emulator::SIZE)?;
-            let (public, value) = emulator
+            let handle = handles.get(position).ok_or(Service::SIZE)?;
+            let (public, value) = service
                 .objects
                 .object_auth(u32::from_be_bytes(*handle).into(), number)?;
-            value.authorize(public, cc, number, &emulator.pcrs, session, &auth.hmac)?
+            value.authorize(public, cc, number, &service.pcrs, session, &auth.hmac)?
         } else {
             match session.map(|s| &s.kind) {
                 None if !auxiliary && auth.hmac.is_empty() => Proof::Plain,
@@ -147,10 +147,10 @@ impl Authorization {
             };
         }
         if !allowed.contains(attrs) {
-            return Err(Emulator::indexed(TpmRcBase::Attributes, index));
+            return Err(Service::indexed(TpmRcBase::Attributes, index));
         }
         if auth.nonce.len() > session.map_or(0, |s| s.hash().size()) {
-            return Err(Emulator::indexed(TpmRcBase::Nonce, index));
+            return Err(Service::indexed(TpmRcBase::Nonce, index));
         }
         let mut response = TpmsAuthResponse::default();
         if let Some(session) = session {
@@ -163,24 +163,24 @@ impl Authorization {
                     return Err(Self::CONTEXT);
                 }
                 let protection = Protection::new(session, auth, auth_value);
-                protection.verify(cmd, cc, &emulator.objects, &auth.hmac, failure)?;
+                protection.verify(cmd, cc, &service.objects, &auth.hmac, failure)?;
                 self.protection = Some((position, protection));
                 response.hmac =
-                    Tpm2bAuth::try_from(&[0; Emulator::MAX_DIGEST_SIZE][..session.hash().size()])
-                        .map_err(|_| Emulator::FAILURE)?;
+                    Tpm2bAuth::try_from(&[0; Service::MAX_DIGEST_SIZE][..session.hash().size()])
+                        .map_err(|_| Service::FAILURE)?;
             }
             response.nonce = Session::nonce(session.nonce_tpm.len())?;
             response.session_attributes = attrs;
         } else {
             response.session_attributes = TpmaSession::CONTINUE_SESSION;
         }
-        *self.slots.get_mut(position).ok_or(Emulator::FAILURE)? = slot;
+        *self.slots.get_mut(position).ok_or(Service::FAILURE)? = slot;
         self.responses
             .try_push(response)
-            .map_err(|_| Emulator::FAILURE)
+            .map_err(|_| Service::FAILURE)
     }
 
-    pub(in crate::emulator) fn command<'a>(
+    pub(in crate::service) fn command<'a>(
         &self,
         cmd: &'a TpmCommand,
         buf: &'a mut [u8],
@@ -191,14 +191,14 @@ impl Authorization {
         }
     }
 
-    pub(in crate::emulator) fn finish(
+    pub(in crate::service) fn finish(
         self,
         sessions: &mut SessionStore,
         cc: TpmCc,
         frame: &mut [u8],
     ) -> Result<(), TpmRc> {
         if let Some((index, protection)) = self.protection {
-            let response = self.responses.get(index).ok_or(Emulator::FAILURE)?;
+            let response = self.responses.get(index).ok_or(Service::FAILURE)?;
             let end = self.responses[..=index]
                 .iter()
                 .map(tpm2_protocol::TpmSized::len)
@@ -212,7 +212,7 @@ impl Authorization {
                 .session_attributes
                 .contains(TpmaSession::CONTINUE_SESSION)
             {
-                let session = entry.as_mut().ok_or(Emulator::FAILURE)?;
+                let session = entry.as_mut().ok_or(Service::FAILURE)?;
                 if let SessionKind::Policy(policy) = &mut session.kind {
                     policy.restart()?;
                 }

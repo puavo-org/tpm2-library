@@ -9,7 +9,7 @@ mod session;
 mod storage;
 
 pub(crate) use profile::Profile;
-pub(crate) use storage::PersistentEmulator;
+pub(crate) use storage::PersistentService;
 
 use self::{
     object::ObjectStore,
@@ -42,7 +42,7 @@ enum Power {
     Started,
 }
 
-pub(crate) struct Emulator {
+pub(crate) struct Service {
     profile: Profile,
     power: Power,
     pcrs: PcrBank,
@@ -50,7 +50,7 @@ pub(crate) struct Emulator {
     sessions: SessionStore,
 }
 
-impl TpmEngine for Emulator {
+impl TpmEngine for Service {
     type Error = std::convert::Infallible;
 
     fn execute(
@@ -66,7 +66,7 @@ impl TpmEngine for Emulator {
     }
 }
 
-impl Emulator {
+impl Service {
     const DIGEST_SIZE: usize = 32;
     const MAX_DIGEST_SIZE: usize = tpm2_protocol::constant::MAX_DIGEST_SIZE;
     const FAILURE: TpmRc = TpmRc::Fmt0(TpmRcBase::Failure);
@@ -85,7 +85,7 @@ impl Emulator {
 
     #[cfg(feature = "selftest")]
     pub(crate) fn selftest() -> anyhow::Result<Self> {
-        let profile = include_str!("../../examples/serve.kdl").parse()?;
+        let profile = include_str!("../examples/serve.kdl").parse()?;
         Ok(Self::new(profile, ObjectStore::default()))
     }
 

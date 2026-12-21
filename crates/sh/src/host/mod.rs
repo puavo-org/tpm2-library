@@ -6,7 +6,7 @@ mod linux {
     pub mod command {
         pub mod load;
     }
-    pub mod emulator {
+    pub mod service {
         pub mod storage;
     }
     pub mod serve;
@@ -23,7 +23,7 @@ mod windows {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{command, emulator, serve};
+pub(crate) use linux::{command, serve, service};
 #[cfg(unix)]
 pub(crate) use posix::io;
 #[cfg(windows)]

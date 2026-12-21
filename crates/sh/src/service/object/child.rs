@@ -2,12 +2,12 @@
 // Copyright (c) 2026 Jarkko Sakkinen
 
 use super::{
-    Emulator, KeyKind, Object, ObjectStore, PcrBank, Primary, PrimaryId, wrapping::WrappingKey,
+    KeyKind, Object, ObjectStore, PcrBank, Primary, PrimaryId, Service, wrapping::WrappingKey,
 };
 use crate::{
     command::{AttestationKey, Scheme, SensitiveArea},
-    emulator::session::AuthValue,
     io::write_object,
+    service::session::AuthValue,
 };
 use openssl::{
     pkey::{PKey, Private},
@@ -58,7 +58,7 @@ impl Template {
             };
             return Ok(Self::Attestation(kind, scheme));
         }
-        let hash = Emulator::hash(public.name_alg, 2)?;
+        let hash = Service::hash(public.name_alg, 2)?;
         let fixed = TpmaObject::FIXED_TPM | TpmaObject::FIXED_PARENT;
         let attrs = public.object_attributes;
         let (kernel, shell) = if public.auth_policy.is_empty() {
@@ -93,7 +93,7 @@ impl Template {
         input: &TpmsSensitiveCreate,
     ) -> Result<Zeroizing<Vec<u8>>, TpmRc> {
         if input.user_auth.len() > self.hash().size() {
-            return Err(Emulator::SIZE);
+            return Err(Service::SIZE);
         }
         match &public.unique {
             TpmuPublicId::KeyedHash(digest) if digest.is_empty() => (),
@@ -104,43 +104,43 @@ impl Template {
         match self {
             Self::Attestation(kind, _) => {
                 if !input.data.is_empty() {
-                    return Err(Emulator::SIZE);
+                    return Err(Service::SIZE);
                 }
                 let key = kind.generate()?;
                 public.unique = kind.unique(&key)?;
-                let der = Zeroizing::new(key.private_key_to_der().map_err(|_| Emulator::FAILURE)?);
+                let der = Zeroizing::new(key.private_key_to_der().map_err(|_| Service::FAILURE)?);
                 let size = tpm2_protocol::TpmSized::len(&input.user_auth) + der.len();
                 let mut bytes = Zeroizing::new(vec![0; size]);
                 let mut writer = TpmWriter::new(&mut bytes);
                 input
                     .user_auth
                     .marshal(&mut writer)
-                    .map_err(|_| Emulator::FAILURE)?;
-                writer.write_bytes(&der).map_err(|_| Emulator::FAILURE)?;
+                    .map_err(|_| Service::FAILURE)?;
+                writer.write_bytes(&der).map_err(|_| Service::FAILURE)?;
                 Ok(bytes)
             }
             Self::Sealed(hash) => {
                 if input.data.is_empty() {
-                    return Err(Emulator::SIZE);
+                    return Err(Service::SIZE);
                 }
-                let mut seed = Zeroizing::new([0; Emulator::MAX_DIGEST_SIZE]);
+                let mut seed = Zeroizing::new([0; Service::MAX_DIGEST_SIZE]);
                 let seed = &mut seed[..hash.size()];
-                rand_bytes(seed).map_err(|_| Emulator::FAILURE)?;
+                rand_bytes(seed).map_err(|_| Service::FAILURE)?;
                 let unique = hash
                     .digest_tpm2b(&[seed, &input.data])
-                    .map_err(|_| Emulator::FAILURE)?;
+                    .map_err(|_| Service::FAILURE)?;
                 public.unique = TpmuPublicId::KeyedHash(unique);
                 let sensitive = SensitiveArea(Tpm2bSensitive {
                     inner: TpmtSensitive {
                         sensitive_type: TpmAlgId::KeyedHash,
                         auth_value: input.user_auth,
-                        seed_value: Tpm2bDigest::try_from(&*seed).map_err(|_| Emulator::FAILURE)?,
+                        seed_value: Tpm2bDigest::try_from(&*seed).map_err(|_| Service::FAILURE)?,
                         sensitive: TpmuSensitiveComposite::Bits(input.data),
                     },
                 });
                 write_object(&sensitive.0)
                     .map(Zeroizing::new)
-                    .map_err(|_| Emulator::FAILURE)
+                    .map_err(|_| Service::FAILURE)
             }
         }
     }
@@ -174,7 +174,7 @@ impl Template {
                 }
                 let digest = hash
                     .digest_tpm2b(&[&sensitive.seed_value, data])
-                    .map_err(|_| Emulator::FAILURE)?;
+                    .map_err(|_| Service::FAILURE)?;
                 if *unique != TpmuPublicId::KeyedHash(digest) {
                     return Err(WrappingKey::INTEGRITY);
                 }
@@ -190,10 +190,10 @@ impl Template {
 impl Child {
     pub(super) fn unseal(&self) -> Result<TpmUnsealResponse, TpmRc> {
         let Material::Sealed(data) = &self.material else {
-            return Err(Emulator::indexed(TpmRcBase::Type, TpmRcIndex::Handle(1)));
+            return Err(Service::indexed(TpmRcBase::Type, TpmRcIndex::Handle(1)));
         };
         let out_data =
-            Tpm2bSensitiveData::try_from(data.as_slice()).map_err(|_| Emulator::FAILURE)?;
+            Tpm2bSensitiveData::try_from(data.as_slice()).map_err(|_| Service::FAILURE)?;
         Ok(TpmUnsealResponse {
             handles: [],
             out_data,
@@ -222,7 +222,7 @@ impl Primary {
         };
         let creation_hash = ObjectStore::creation_hash(&creation, hash)?;
         let plaintext = template.create(&mut request.in_public, &request.in_sensitive.inner)?;
-        let name = tpm_make_name(&request.in_public).map_err(|_| Emulator::FAILURE)?;
+        let name = tpm_make_name(&request.in_public).map_err(|_| Service::FAILURE)?;
         let out_private =
             WrappingKey::derive(self.id.hash, self.seed.as_ref(), &name)?.wrap(&plaintext)?;
         Ok(TpmCreateResponse {

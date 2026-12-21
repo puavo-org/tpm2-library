@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{Emulator, KeyKind, Object, ObjectStore, Primary, PrimaryId, PrimaryRole};
-use crate::emulator::Profile;
+use super::{KeyKind, Object, ObjectStore, Primary, PrimaryId, PrimaryRole, Service};
+use crate::service::Profile;
 use anyhow::{Context, Result, anyhow, ensure};
 use openssl::{
     nid::Nid,
@@ -53,11 +53,11 @@ impl PrimaryId {
 }
 
 impl ObjectStore {
-    pub(in crate::emulator) const MAX_STATE: usize = 64 * 1024;
+    pub(in crate::service) const MAX_STATE: usize = 64 * 1024;
     const HEADER: &[u8] = b"TPM2SH\0\x05";
     const HIERARCHIES: [TpmRh; 3] = [TpmRh::Owner, TpmRh::Endorsement, TpmRh::Platform];
 
-    pub(in crate::emulator) fn encode(&self, profile: &Profile) -> Result<Zeroizing<Vec<u8>>> {
+    pub(in crate::service) fn encode(&self, profile: &Profile) -> Result<Zeroizing<Vec<u8>>> {
         // Never reallocate a buffer containing private keys or hierarchy proofs.
         let mut bytes = Zeroizing::new(vec![0; Self::MAX_STATE]);
         let mut writer = TpmWriter::new(&mut bytes);
@@ -128,8 +128,8 @@ impl ObjectStore {
             .context("truncated record")
     }
 
-    pub(in crate::emulator) fn decode(bytes: &[u8], profile: &Profile) -> Result<Self> {
-        ensure!(bytes.len() <= Self::MAX_STATE, "emulator state too large");
+    pub(in crate::service) fn decode(bytes: &[u8], profile: &Profile) -> Result<Self> {
+        ensure!(bytes.len() <= Self::MAX_STATE, "TPM state too large");
         let (body, digest) = bytes.split_last_chunk::<32>().context("truncated state")?;
         ensure!(sha256(body) == *digest, "state checksum mismatch");
         let mut store = Self::default();
@@ -145,7 +145,7 @@ impl ObjectStore {
         let (&flag, mut input) = records.split_first().context("truncated state")?;
         ensure!(flag <= 1, "invalid verification proof flag");
         if flag == 1 {
-            let mut proof = Zeroizing::new([0; Emulator::DIGEST_SIZE]);
+            let mut proof = Zeroizing::new([0; Service::DIGEST_SIZE]);
             input.read_exact(proof.as_mut())?;
             store.verification_proof = Some(proof);
         }
@@ -164,8 +164,8 @@ impl ObjectStore {
             input = rest;
             ensure!(!store.primaries.contains_key(&id), "duplicate primary");
             let key = id.algorithm.decode_key(Self::record(&mut input)?)?;
-            let mut proof = Zeroizing::new([0; Emulator::DIGEST_SIZE]);
-            let mut seed = Zeroizing::new([0; Emulator::DIGEST_SIZE]);
+            let mut proof = Zeroizing::new([0; Service::DIGEST_SIZE]);
+            let mut seed = Zeroizing::new([0; Service::DIGEST_SIZE]);
             input.read_exact(proof.as_mut())?;
             input.read_exact(seed.as_mut())?;
             let primary = Primary::new(id, key, proof, seed)

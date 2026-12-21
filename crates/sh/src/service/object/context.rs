@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{Emulator, Object, ObjectStore, Primary, PrimaryId, Signer, wrapping::WrappingKey};
+use super::{Object, ObjectStore, Primary, PrimaryId, Service, Signer, wrapping::WrappingKey};
 use std::rc::Rc;
 use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
@@ -32,7 +32,7 @@ impl Object {
                     .out_public
                     .inner
                     .marshal(&mut writer)
-                    .map_err(|_| Emulator::FAILURE)?;
+                    .map_err(|_| Service::FAILURE)?;
                 let len = writer.len();
                 return Ok(&buffer[..len]);
             }
@@ -40,15 +40,15 @@ impl Object {
         parent
             .template()?
             .marshal(&mut writer)
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         self.public()
             .out_public
             .marshal(&mut writer)
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         if let Self::Child(child) = self {
             writer
                 .write_bytes(&child.private)
-                .map_err(|_| Emulator::FAILURE)?;
+                .map_err(|_| Service::FAILURE)?;
         }
         let len = writer.len();
         Ok(&buffer[..len])
@@ -68,7 +68,7 @@ impl Object {
     }
 }
 impl ObjectStore {
-    pub(in crate::emulator) const MAX_CONTEXT: usize = 2048;
+    pub(in crate::service) const MAX_CONTEXT: usize = 2048;
     fn context_binding(context: &TpmsContext) -> [u8; 16] {
         let mut binding = [0; 16];
         binding[..8].copy_from_slice(&context.sequence.value().to_be_bytes());
@@ -77,7 +77,7 @@ impl ObjectStore {
         binding
     }
 
-    pub(in crate::emulator) fn save_context(
+    pub(in crate::service) fn save_context(
         &mut self,
         request: TpmContextSaveCommand,
     ) -> Result<TpmContextSaveResponse, TpmRc> {
@@ -102,7 +102,7 @@ impl ObjectStore {
             WrappingKey::derive(TpmHash::Sha256, self.context_seed.as_ref(), &binding)?
                 .wrap(payload)?;
         if context.len() > Self::MAX_CONTEXT {
-            return Err(Emulator::FAILURE);
+            return Err(Service::FAILURE);
         }
         self.sequence = sequence;
         Ok(TpmContextSaveResponse {
@@ -111,13 +111,13 @@ impl ObjectStore {
         })
     }
 
-    pub(in crate::emulator) fn load_context(
+    pub(in crate::service) fn load_context(
         &mut self,
         request: &TpmContextLoadCommand,
     ) -> Result<TpmContextLoadResponse, TpmRc> {
         let context = &request.context;
         if context.len() > Self::MAX_CONTEXT {
-            return Err(Emulator::SIZE);
+            return Err(Service::SIZE);
         }
         let binding = Self::context_binding(context);
         let payload = WrappingKey::derive(TpmHash::Sha256, self.context_seed.as_ref(), &binding)?

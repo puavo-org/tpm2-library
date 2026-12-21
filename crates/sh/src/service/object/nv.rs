@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{Emulator, KeyKind, ObjectStore, Primary};
+use super::{KeyKind, ObjectStore, Primary, Service};
 use crate::{
     command::{ECC_EK_CERT, RSA_EK_CERT},
     io::write_object,
@@ -32,7 +32,7 @@ impl KeyKind {
 }
 
 impl ObjectStore {
-    pub(in crate::emulator) const NV_INDEX_MAX: u16 = 4096;
+    pub(in crate::service) const NV_INDEX_MAX: u16 = 4096;
 
     pub(super) fn install_certificate(&mut self, primary: &Primary, der: Vec<u8>) -> Result<()> {
         let size = u16::try_from(der.len())?;
@@ -71,22 +71,22 @@ impl ObjectStore {
         Ok(())
     }
 
-    pub(in crate::emulator) fn nv_count(&self) -> Result<u32, TpmRc> {
-        u32::try_from(self.certificates.len()).map_err(|_| Emulator::FAILURE)
+    pub(in crate::service) fn nv_count(&self) -> Result<u32, TpmRc> {
+        u32::try_from(self.certificates.len()).map_err(|_| Service::FAILURE)
     }
 
     fn certificate(&self, index: u32, number: u8) -> Result<&Certificate, TpmRc> {
-        self.certificates.get(&index).ok_or(Emulator::indexed(
+        self.certificates.get(&index).ok_or(Service::indexed(
             TpmRcBase::Handle,
             TpmRcIndex::Handle(number),
         ))
     }
 
-    pub(in crate::emulator) fn nv_name(&self, index: u32) -> Result<&Tpm2bName, TpmRc> {
+    pub(in crate::service) fn nv_name(&self, index: u32) -> Result<&Tpm2bName, TpmRc> {
         Ok(&self.certificate(index, 2)?.public.nv_name)
     }
 
-    pub(in crate::emulator) fn nv_read_public(
+    pub(in crate::service) fn nv_read_public(
         &self,
         request: TpmNvReadPublicCommand,
     ) -> Result<TpmNvReadPublicResponse, TpmRc> {
@@ -96,7 +96,7 @@ impl ObjectStore {
             .clone())
     }
 
-    pub(in crate::emulator) fn nv_read(
+    pub(in crate::service) fn nv_read(
         &self,
         request: TpmNvReadCommand,
     ) -> Result<TpmNvReadResponse, TpmRc> {
@@ -108,7 +108,7 @@ impl ObjectStore {
         let offset = usize::from(request.offset.value());
         let size = usize::from(request.size.value());
         if size > MAX_NV_BUFFER_SIZE {
-            return Err(Emulator::SIZE);
+            return Err(Service::SIZE);
         }
         let data = cert
             .der
@@ -116,7 +116,7 @@ impl ObjectStore {
             .ok_or(TpmRc::Fmt0(TpmRcBase::NvRange))?;
         Ok(TpmNvReadResponse {
             handles: [],
-            data: data.try_into().map_err(|_| Emulator::SIZE)?,
+            data: data.try_into().map_err(|_| Service::SIZE)?,
         })
     }
 }

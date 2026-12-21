@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 Jarkko Sakkinen
 
-//! QEMU TPM emulator control and command channels on Linux.
+//! QEMU external TPM control and command channels on Linux.
 //!
 //! [`Qemu`] creates a stopped [`TpmService`] and translates QEMU control
 //! requests into service operations on a blocking thread.
@@ -114,7 +114,7 @@ impl<E: Into<Box<dyn Error + Send + Sync>>> From<TpmServiceError<E>> for QemuErr
 
 type Result<T> = std::result::Result<T, QemuError>;
 
-/// One QEMU TPM emulator connection.
+/// One QEMU TPM control connection.
 pub struct Qemu {
     control: UnixStream,
     data: Option<UnixStream>,

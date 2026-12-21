@@ -14,7 +14,7 @@ use std::{
     path::Path,
 };
 
-/// Locked directory for the lifetime of the emulator.
+/// Locked directory for the lifetime of the service.
 pub(crate) struct StateDirectory(File);
 
 impl StateDirectory {
@@ -45,7 +45,7 @@ impl StateDirectory {
             Err(Errno::NOENT) => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-        ensure!(!provisioning, "cannot provision an existing emulator state");
+        ensure!(!provisioning, "cannot provision an existing TPM state");
         let file = File::from(fd);
         let metadata = file.metadata()?;
         ensure!(
@@ -53,7 +53,7 @@ impl StateDirectory {
                 && metadata.nlink() == 1
                 && metadata.uid() == geteuid().as_raw()
                 && metadata.mode() & 0o7777 == 0o600,
-            "expected an owner-only emulator state file with mode 0600"
+            "expected an owner-only TPM state file with mode 0600"
         );
         Ok(Some(file))
     }

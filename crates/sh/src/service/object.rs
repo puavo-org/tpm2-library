@@ -14,7 +14,7 @@ mod wrapping;
 
 use self::{child::Child, quote::Clock, signer::Signer};
 
-use super::{Emulator, PcrBank, session::AuthValue};
+use super::{PcrBank, Service, session::AuthValue};
 use crate::command::{CreatePrimary, default_symmetric, storage_primary_template};
 use openssl::{
     ec::{EcGroup, EcKey},
@@ -85,7 +85,7 @@ impl PrimaryId {
                 TpmAlgId::Rsa => KeyKind::Rsa2048,
                 _ => return Err(Object::PUBLIC),
             },
-            hash: Emulator::hash(public.name_alg, 2)?,
+            hash: Service::hash(public.name_alg, 2)?,
             role: PrimaryRole::from_template(hierarchy, public.object_attributes),
         };
         if *public != id.template()? {
@@ -116,9 +116,9 @@ impl PrimaryId {
             template.object_attributes &= !(TpmaObject::USER_WITH_AUTH | TpmaObject::NO_DA);
             template.object_attributes |= TpmaObject::ADMIN_WITH_POLICY;
             template.auth_policy =
-                Emulator::endorsement_policy(self.hash, &[0; Emulator::DIGEST_SIZE], &[])?;
+                Service::endorsement_policy(self.hash, &[0; Service::DIGEST_SIZE], &[])?;
             template.unique =
-                CreatePrimary::ek_unique(template.object_type).map_err(|_| Emulator::FAILURE)?;
+                CreatePrimary::ek_unique(template.object_type).map_err(|_| Service::FAILURE)?;
         }
         Ok(template)
     }
@@ -129,25 +129,25 @@ struct Primary {
     auth: AuthValue,
     public: TpmReadPublicResponse,
     key: PKey<Private>,
-    proof: Zeroizing<[u8; Emulator::DIGEST_SIZE]>,
-    seed: Zeroizing<[u8; Emulator::DIGEST_SIZE]>,
+    proof: Zeroizing<[u8; Service::DIGEST_SIZE]>,
+    seed: Zeroizing<[u8; Service::DIGEST_SIZE]>,
 }
 
 fn ticket_digest(
-    proof: &[u8; Emulator::DIGEST_SIZE],
+    proof: &[u8; Service::DIGEST_SIZE],
     tag: TpmSt,
     first: &[u8],
     second: &[u8],
 ) -> Result<Tpm2bDigest, TpmRc> {
-    let mut mac = [0; Emulator::DIGEST_SIZE];
+    let mut mac = [0; Service::DIGEST_SIZE];
     let len = TpmHash::Sha256
         .hmac_into(
             proof,
             &[&tag.value().to_be_bytes(), first, second],
             &mut mac,
         )
-        .map_err(|_| Emulator::FAILURE)?;
-    Tpm2bDigest::try_from(&mac[..len]).map_err(|_| Emulator::FAILURE)
+        .map_err(|_| Service::FAILURE)?;
+    Tpm2bDigest::try_from(&mac[..len]).map_err(|_| Service::FAILURE)
 }
 
 impl KeyKind {
@@ -158,21 +158,21 @@ impl KeyKind {
                 .and_then(PKey::from_ec_key),
             Self::Rsa2048 => Rsa::generate(2048).and_then(PKey::from_rsa),
         }
-        .map_err(|_| Emulator::FAILURE)
+        .map_err(|_| Service::FAILURE)
     }
 
     fn unique(self, key: &PKey<Private>) -> Result<TpmuPublicId, TpmRc> {
         Ok(match self {
             Self::EccP256 => {
-                let ecc = TpmEccExternalKey::try_from(key).map_err(|_| Emulator::FAILURE)?;
+                let ecc = TpmEccExternalKey::try_from(key).map_err(|_| Service::FAILURE)?;
                 TpmuPublicId::Ecc(*ecc.unique())
             }
             Self::Rsa2048 => {
-                let modulus = key.rsa().map_err(|_| Emulator::FAILURE)?.n().to_vec();
+                let modulus = key.rsa().map_err(|_| Service::FAILURE)?.n().to_vec();
                 let unique = modulus
                     .as_slice()
                     .try_into()
-                    .map_err(|_| Emulator::FAILURE)?;
+                    .map_err(|_| Service::FAILURE)?;
                 TpmuPublicId::Rsa(unique)
             }
         })
@@ -182,18 +182,18 @@ impl KeyKind {
 impl Primary {
     fn generate(id: PrimaryId) -> Result<Self, TpmRc> {
         let key = id.algorithm.generate()?;
-        let mut proof = Zeroizing::new([0; Emulator::DIGEST_SIZE]);
-        rand_bytes(proof.as_mut()).map_err(|_| Emulator::FAILURE)?;
-        let mut seed = Zeroizing::new([0; Emulator::DIGEST_SIZE]);
-        rand_bytes(seed.as_mut()).map_err(|_| Emulator::FAILURE)?;
+        let mut proof = Zeroizing::new([0; Service::DIGEST_SIZE]);
+        rand_bytes(proof.as_mut()).map_err(|_| Service::FAILURE)?;
+        let mut seed = Zeroizing::new([0; Service::DIGEST_SIZE]);
+        rand_bytes(seed.as_mut()).map_err(|_| Service::FAILURE)?;
         Self::new(id, key, proof, seed)
     }
 
     fn new(
         id: PrimaryId,
         key: PKey<Private>,
-        proof: Zeroizing<[u8; Emulator::DIGEST_SIZE]>,
-        seed: Zeroizing<[u8; Emulator::DIGEST_SIZE]>,
+        proof: Zeroizing<[u8; Service::DIGEST_SIZE]>,
+        seed: Zeroizing<[u8; Service::DIGEST_SIZE]>,
     ) -> Result<Self, TpmRc> {
         let mut public = id.template()?;
         public.unique = id.algorithm.unique(&key)?;
@@ -231,7 +231,7 @@ enum Object {
 }
 
 impl Object {
-    const PUBLIC: TpmRc = Emulator::indexed(TpmRcBase::Value, TpmRcIndex::Parameter(2));
+    const PUBLIC: TpmRc = Service::indexed(TpmRcBase::Value, TpmRcIndex::Parameter(2));
 
     fn hierarchy(&self) -> TpmRh {
         match self {
@@ -250,18 +250,18 @@ impl Object {
     }
 
     fn describe(public: TpmtPublic, parent: &[u8]) -> Result<TpmReadPublicResponse, TpmRc> {
-        let name = tpm_make_name(&public).map_err(|_| Emulator::FAILURE)?;
-        let mut qualified = [0; 2 + Emulator::MAX_DIGEST_SIZE];
+        let name = tpm_make_name(&public).map_err(|_| Service::FAILURE)?;
+        let mut qualified = [0; 2 + Service::MAX_DIGEST_SIZE];
         qualified[..2].copy_from_slice(&public.name_alg.value().to_be_bytes());
-        let len = Emulator::hash(public.name_alg, 2)?
+        let len = Service::hash(public.name_alg, 2)?
             .digest_into(&[parent, &name], &mut qualified[2..])
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         Ok(TpmReadPublicResponse {
             handles: [],
             out_public: Tpm2bPublic { inner: public },
             name,
             qualified_name: Tpm2bName::try_from(&qualified[..2 + len])
-                .map_err(|_| Emulator::FAILURE)?,
+                .map_err(|_| Service::FAILURE)?,
         })
     }
 }
@@ -273,8 +273,8 @@ pub(super) struct ObjectStore {
     transient: BTreeMap<u32, Object>,
     persistent: BTreeMap<u32, Object>,
     pub(super) dirty: bool,
-    context_seed: Zeroizing<[u8; Emulator::DIGEST_SIZE]>,
-    verification_proof: Option<Zeroizing<[u8; Emulator::DIGEST_SIZE]>>,
+    context_seed: Zeroizing<[u8; Service::DIGEST_SIZE]>,
+    verification_proof: Option<Zeroizing<[u8; Service::DIGEST_SIZE]>>,
     sequence: u64,
     clock: Clock,
 }
@@ -283,22 +283,22 @@ impl ObjectStore {
     pub(super) const TRANSIENT_LIMIT: u32 = 3;
     pub(super) const PERSISTENT_LIMIT: u32 = 7;
     const TRANSIENT_BASE: u32 = (TpmHt::Transient as u32) << 24;
-    const HIERARCHY: TpmRc = Emulator::indexed(TpmRcBase::Hierarchy, TpmRcIndex::Handle(1));
+    const HIERARCHY: TpmRc = Service::indexed(TpmRcBase::Hierarchy, TpmRcIndex::Handle(1));
 
     pub(super) fn startup(&mut self, startup: TpmSu) -> Result<(), TpmRc> {
         if startup == TpmSu::Clear {
-            let mut seed = Zeroizing::new([0; Emulator::DIGEST_SIZE]);
-            rand_bytes(seed.as_mut()).map_err(|_| Emulator::FAILURE)?;
+            let mut seed = Zeroizing::new([0; Service::DIGEST_SIZE]);
+            rand_bytes(seed.as_mut()).map_err(|_| Service::FAILURE)?;
             self.context_seed = seed;
             self.sequence = 0;
             self.primaries.retain(|id, _| id.hierarchy != TpmRh::Null);
             let resets = &mut self.clock.reset_count;
-            *resets = resets.checked_add(1).ok_or(Emulator::FAILURE)?;
+            *resets = resets.checked_add(1).ok_or(Service::FAILURE)?;
             self.clock.restart_count = 0;
             self.dirty = true;
         } else {
             let restarts = &mut self.clock.restart_count;
-            *restarts = restarts.checked_add(1).ok_or(Emulator::FAILURE)?;
+            *restarts = restarts.checked_add(1).ok_or(Service::FAILURE)?;
         }
         self.transient.clear();
         Ok(())
@@ -306,11 +306,11 @@ impl ObjectStore {
 
     pub(super) fn transient_available(&self) -> Result<u32, TpmRc> {
         Ok(Self::TRANSIENT_LIMIT
-            - u32::try_from(self.transient.len()).map_err(|_| Emulator::FAILURE)?)
+            - u32::try_from(self.transient.len()).map_err(|_| Service::FAILURE)?)
     }
 
     pub(super) fn persistent_count(&self) -> Result<u32, TpmRc> {
-        u32::try_from(self.persistent.len()).map_err(|_| Emulator::FAILURE)
+        u32::try_from(self.persistent.len()).map_err(|_| Service::FAILURE)
     }
 
     pub(super) fn handles(&self, start: u32) -> impl Iterator<Item = u32> + '_ {
@@ -348,9 +348,9 @@ impl ObjectStore {
         let mut writer = TpmWriter::new(&mut bytes);
         creation
             .marshal(&mut writer)
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         hash.digest_tpm2b(&[writer.as_bytes()])
-            .map_err(|_| Emulator::FAILURE)
+            .map_err(|_| Service::FAILURE)
     }
     pub(super) fn create_primary(
         &mut self,
@@ -364,12 +364,12 @@ impl ObjectStore {
             return Err(Self::HIERARCHY);
         };
         if request.in_sensitive != tpm2_protocol::data::Tpm2bSensitiveCreate::default() {
-            return Err(Emulator::VALUE);
+            return Err(Service::VALUE);
         }
         let id = PrimaryId::new(hierarchy, &request.in_public)?;
         let handle = self.vacant_handle()?;
         let parent = Tpm2bName::try_from(hierarchy.value().to_be_bytes().as_slice())
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         let creation = TpmsCreationData {
             pcr_select: request.creation_pcr,
             pcr_digest: pcrs.digest(&request.creation_pcr, 4, id.hash)?,
@@ -433,7 +433,7 @@ impl ObjectStore {
         match self.get(handle)? {
             Object::Child(child) => Ok(child),
             Object::Primary(_) | Object::Signer(_) => {
-                Err(Emulator::indexed(TpmRcBase::Type, TpmRcIndex::Handle(1)))
+                Err(Service::indexed(TpmRcBase::Type, TpmRcIndex::Handle(1)))
             }
         }
     }
@@ -453,7 +453,7 @@ impl ObjectStore {
         match object {
             Object::Child(child) => Ok((&child.public, &child.auth)),
             Object::Primary(primary) => Ok((&primary.public, &primary.auth)),
-            Object::Signer(_) => Err(Emulator::indexed(
+            Object::Signer(_) => Err(Service::indexed(
                 TpmRcBase::Type,
                 TpmRcIndex::Handle(number),
             )),
@@ -476,10 +476,7 @@ impl ObjectStore {
             0x8100_0000..=0x817f_ffff => TpmRh::Owner,
             0x8180_0000..=0x81ff_ffff => TpmRh::Platform,
             _ => {
-                return Err(Emulator::indexed(
-                    TpmRcBase::Range,
-                    TpmRcIndex::Parameter(1),
-                ));
+                return Err(Service::indexed(TpmRcBase::Range, TpmRcIndex::Parameter(1)));
             }
         })
     }
@@ -496,7 +493,7 @@ impl ObjectStore {
         }
         if let Some(loaded) = self.transient.get(&object) {
             if matches!(loaded, Object::Signer(_)) {
-                return Err(Emulator::indexed(
+                return Err(Service::indexed(
                     TpmRcBase::Attributes,
                     TpmRcIndex::Handle(2),
                 ));
@@ -505,7 +502,7 @@ impl ObjectStore {
             if hierarchy == TpmRh::Null
                 || (hierarchy == TpmRh::Platform) != (authority == TpmRh::Platform)
             {
-                return Err(Emulator::indexed(
+                return Err(Service::indexed(
                     TpmRcBase::Hierarchy,
                     TpmRcIndex::Handle(2),
                 ));
@@ -519,7 +516,7 @@ impl ObjectStore {
             self.persistent.insert(target, loaded.clone());
         } else if self.persistent.contains_key(&object) {
             if target != object {
-                return Err(Emulator::VALUE);
+                return Err(Service::VALUE);
             }
             self.persistent.remove(&object);
         } else {
@@ -530,7 +527,7 @@ impl ObjectStore {
     }
 
     pub(super) fn flush(&mut self, handle: u32) -> Result<(), TpmRc> {
-        self.transient.remove(&handle).ok_or(Emulator::indexed(
+        self.transient.remove(&handle).ok_or(Service::indexed(
             TpmRcBase::Handle,
             TpmRcIndex::Parameter(1),
         ))?;

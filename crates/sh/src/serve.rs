@@ -3,13 +3,13 @@
 
 use crate::{
     cli::UsageError,
-    emulator::{PersistentEmulator, Profile},
+    service::{PersistentService, Profile},
 };
 use anyhow::{Context, Result};
 use argh::FromArgs;
 use std::path::PathBuf;
 
-/// Run the emulator.
+/// Run the internal software TPM.
 #[derive(FromArgs, Debug)]
 #[argh(
     subcommand,
@@ -66,8 +66,9 @@ impl Serve {
         let profile = self.validate().context(UsageError("invalid arguments"))?;
         let directory = &self.state;
         let issuer = self.ca_cert.as_deref().zip(self.ca_key.as_deref());
-        let mut emulator = PersistentEmulator::open(directory, self.startup_clear, profile, issuer)
-            .with_context(|| format!("cannot open emulator state in {}", directory.display()))?;
-        crate::host::serve::run(self.socket.as_deref(), &mut emulator)
+        let mut service =
+            PersistentService::open(directory, self.startup_clear, profile, issuer)
+                .with_context(|| format!("cannot open TPM state in {}", directory.display()))?;
+        crate::host::serve::run(self.socket.as_deref(), &mut service)
     }
 }

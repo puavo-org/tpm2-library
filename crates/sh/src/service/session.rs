@@ -5,7 +5,7 @@ mod auth_value;
 mod authorization;
 mod protection;
 
-use super::{Emulator, ObjectStore, PcrBank, Profile};
+use super::{ObjectStore, PcrBank, Profile, Service};
 use crate::command::{default_symmetric, policy_or_digest};
 pub(super) use auth_value::AuthValue;
 pub(super) use authorization::Authorization;
@@ -45,7 +45,7 @@ struct PolicySession {
     command: Option<TpmCc>,
 }
 
-impl Emulator {
+impl Service {
     pub(super) fn endorsement_policy(
         hash: TpmHash,
         previous: &[u8],
@@ -65,8 +65,8 @@ impl Emulator {
 
 impl PolicySession {
     fn new(hash: TpmHash, trial: bool) -> Result<Self, TpmRc> {
-        let digest = Tpm2bDigest::try_from(&[0; Emulator::MAX_DIGEST_SIZE][..hash.size()])
-            .map_err(|_| Emulator::FAILURE)?;
+        let digest = Tpm2bDigest::try_from(&[0; Service::MAX_DIGEST_SIZE][..hash.size()])
+            .map_err(|_| Service::FAILURE)?;
         Ok(Self {
             hash,
             auth: PolicyAuth::None,
@@ -86,7 +86,7 @@ impl PolicySession {
         self.digest = self
             .hash
             .digest_tpm2b(&[&self.digest, &TpmCc::PolicyAuthValue.value().to_be_bytes()])
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         self.auth = auth;
         Ok(())
     }
@@ -110,7 +110,7 @@ enum SessionKind {
 struct Session {
     kind: SessionKind,
     nonce_tpm: Tpm2bNonce,
-    key: Option<Zeroizing<[u8; Emulator::MAX_DIGEST_SIZE]>>,
+    key: Option<Zeroizing<[u8; Service::MAX_DIGEST_SIZE]>>,
     aes: bool,
 }
 
@@ -120,20 +120,17 @@ impl Session {
         request: &TpmStartAuthSessionCommand,
         hash: TpmHash,
         nonce: &Tpm2bNonce,
-    ) -> Result<Option<Zeroizing<[u8; Emulator::MAX_DIGEST_SIZE]>>, TpmRc> {
+    ) -> Result<Option<Zeroizing<[u8; Service::MAX_DIGEST_SIZE]>>, TpmRc> {
         let handle = request.handles[0];
         if handle.value() == TpmRh::Null.value() {
             if !request.encrypted_salt.is_empty() {
-                return Err(Emulator::indexed(
-                    TpmRcBase::Value,
-                    TpmRcIndex::Parameter(2),
-                ));
+                return Err(Service::indexed(TpmRcBase::Value, TpmRcIndex::Parameter(2)));
             }
             return Ok(None);
         }
-        let mut salt = Zeroizing::new([0; Emulator::MAX_DIGEST_SIZE]);
+        let mut salt = Zeroizing::new([0; Service::MAX_DIGEST_SIZE]);
         let len = objects.salt(handle, &request.encrypted_salt, salt.as_mut())?;
-        let mut key = Zeroizing::new([0; Emulator::MAX_DIGEST_SIZE]);
+        let mut key = Zeroizing::new([0; Service::MAX_DIGEST_SIZE]);
         hash.kdfa_into(
             &salt[..len],
             b"ATH",
@@ -142,7 +139,7 @@ impl Session {
             hash.size() * 8,
             key.as_mut(),
         )
-        .map_err(|_| Emulator::FAILURE)?;
+        .map_err(|_| Service::FAILURE)?;
         Ok(Some(key))
     }
 
@@ -162,10 +159,10 @@ impl Session {
     }
 
     fn nonce(len: usize) -> Result<Tpm2bNonce, TpmRc> {
-        let mut bytes = [0; Emulator::MAX_DIGEST_SIZE];
+        let mut bytes = [0; Service::MAX_DIGEST_SIZE];
         let nonce = &mut bytes[..len];
-        rand_bytes(nonce).map_err(|_| Emulator::FAILURE)?;
-        Tpm2bNonce::try_from(&*nonce).map_err(|_| Emulator::FAILURE)
+        rand_bytes(nonce).map_err(|_| Service::FAILURE)?;
+        Tpm2bNonce::try_from(&*nonce).map_err(|_| Service::FAILURE)
     }
 }
 
@@ -176,10 +173,10 @@ pub(super) struct SessionStore {
 
 impl SessionStore {
     pub(super) const LIMIT: u32 = 3;
-    const HANDLE: TpmRc = Emulator::indexed(TpmRcBase::Handle, TpmRcIndex::Handle(1));
+    const HANDLE: TpmRc = Service::indexed(TpmRcBase::Handle, TpmRcIndex::Handle(1));
 
     pub(super) fn count(&self) -> Result<u32, TpmRc> {
-        u32::try_from(self.loaded.iter().flatten().count()).map_err(|_| Emulator::FAILURE)
+        u32::try_from(self.loaded.iter().flatten().count()).map_err(|_| Service::FAILURE)
     }
 
     pub(super) fn handles(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
@@ -222,16 +219,16 @@ impl SessionStore {
         profile: &Profile,
     ) -> Result<TpmStartAuthSessionResponse, TpmRc> {
         if request.handles[1].value() != TpmRh::Null.value() {
-            return Err(Emulator::indexed(TpmRcBase::Handle, TpmRcIndex::Handle(2)));
+            return Err(Service::indexed(TpmRcBase::Handle, TpmRcIndex::Handle(2)));
         }
         let hash = profile.hash(request.auth_hash, 5)?;
         let nonce_len = request.nonce_caller.len();
         if !(16..=hash.size()).contains(&nonce_len) {
-            return Err(Emulator::SIZE);
+            return Err(Service::SIZE);
         }
         let aes = request.symmetric == default_symmetric();
         if !aes && request.symmetric.algorithm != TpmAlgId::Null {
-            return Err(Emulator::indexed(
+            return Err(Service::indexed(
                 TpmRcBase::Symmetric,
                 TpmRcIndex::Parameter(4),
             ));
@@ -247,10 +244,7 @@ impl SessionStore {
                 request.session_type == TpmSe::Trial,
             )?),
             _ => {
-                return Err(Emulator::indexed(
-                    TpmRcBase::Value,
-                    TpmRcIndex::Parameter(3),
-                ));
+                return Err(Service::indexed(TpmRcBase::Value, TpmRcIndex::Parameter(3)));
             }
         };
         let nonce_tpm = Session::nonce(nonce_len)?;
@@ -281,10 +275,10 @@ impl SessionStore {
             current
         } else {
             if request.pcr_digest.len() != session.hash.size() {
-                return Err(Emulator::SIZE);
+                return Err(Service::SIZE);
             }
             if !session.trial && request.pcr_digest != current {
-                return Err(Emulator::VALUE);
+                return Err(Service::VALUE);
             }
             request.pcr_digest
         };
@@ -293,7 +287,7 @@ impl SessionStore {
         request
             .pcrs
             .marshal(&mut selection)
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         session.digest = session
             .hash
             .digest_tpm2b(&[
@@ -302,7 +296,7 @@ impl SessionStore {
                 selection.as_bytes(),
                 &expected,
             ])
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         if !session.trial {
             session.pcr_counter = Some(pcrs.counter());
         }
@@ -344,7 +338,7 @@ impl SessionStore {
     ) -> Result<TpmPolicyCommandCodeResponse, TpmRc> {
         let session = self.session_mut(request.handles[0].value())?;
         if session.command.is_some_and(|code| code != request.code) {
-            return Err(Emulator::VALUE);
+            return Err(Service::VALUE);
         }
         session.digest = session
             .hash
@@ -353,7 +347,7 @@ impl SessionStore {
                 &TpmCc::PolicyCommandCode.value().to_be_bytes(),
                 &request.code.value().to_be_bytes(),
             ])
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         session.command = Some(request.code);
         Ok(TpmPolicyCommandCodeResponse::default())
     }
@@ -367,31 +361,22 @@ impl SessionStore {
             return Err(Self::HANDLE);
         }
         if !request.cp_hash_a.is_empty() {
-            return Err(Emulator::indexed(
-                TpmRcBase::Value,
-                TpmRcIndex::Parameter(2),
-            ));
+            return Err(Service::indexed(TpmRcBase::Value, TpmRcIndex::Parameter(2)));
         }
         if request.expiration.value() != 0 {
-            return Err(Emulator::indexed(
-                TpmRcBase::Value,
-                TpmRcIndex::Parameter(4),
-            ));
+            return Err(Service::indexed(TpmRcBase::Value, TpmRcIndex::Parameter(4)));
         }
-        let invalid = Emulator::indexed(TpmRcBase::Handle, TpmRcIndex::Handle(2));
+        let invalid = Service::indexed(TpmRcBase::Handle, TpmRcIndex::Handle(2));
         let slot = self.slot(handle.value()).ok_or(invalid)?;
         let session = self.loaded[slot].as_mut().ok_or(invalid)?;
         let SessionKind::Policy(policy) = &mut session.kind else {
             return Err(invalid);
         };
         if !request.nonce_tpm.is_empty() && request.nonce_tpm != session.nonce_tpm {
-            return Err(Emulator::indexed(
-                TpmRcBase::Nonce,
-                TpmRcIndex::Parameter(1),
-            ));
+            return Err(Service::indexed(TpmRcBase::Nonce, TpmRcIndex::Parameter(1)));
         }
         policy.digest =
-            Emulator::endorsement_policy(policy.hash, &policy.digest, &request.policy_ref)?;
+            Service::endorsement_policy(policy.hash, &policy.digest, &request.policy_ref)?;
         Ok(TpmPolicySecretResponse {
             policy_ticket: TpmtTkAuth {
                 tag: TpmSt::AuthSecret,
@@ -410,32 +395,32 @@ impl SessionStore {
     ) -> Result<TpmPolicyAuthorizeResponse, TpmRc> {
         let session = self.session_mut(request.handles[0].value())?;
         let (alg, name) = TpmAlgId::unmarshal(&request.key_sign)
-            .map_err(|_| Emulator::indexed(TpmRcBase::Value, TpmRcIndex::Parameter(3)))?;
+            .map_err(|_| Service::indexed(TpmRcBase::Value, TpmRcIndex::Parameter(3)))?;
         let signer_hash = profile.hash(alg, 3)?;
         if name.len() != signer_hash.size() {
-            return Err(Emulator::indexed(TpmRcBase::Size, TpmRcIndex::Parameter(3)));
+            return Err(Service::indexed(TpmRcBase::Size, TpmRcIndex::Parameter(3)));
         }
         if !session.trial {
             if session.digest != request.approved_policy {
-                return Err(Emulator::VALUE);
+                return Err(Service::VALUE);
             }
             let digest = signer_hash
                 .digest_tpm2b(&[&request.approved_policy, &request.policy_ref])
-                .map_err(|_| Emulator::FAILURE)?;
+                .map_err(|_| Service::FAILURE)?;
             objects.check_ticket(&request.check_ticket, &digest, &request.key_sign)?;
         }
         let policy = session
             .hash
             .digest_tpm2b(&[
-                &[0; Emulator::MAX_DIGEST_SIZE][..session.hash.size()],
+                &[0; Service::MAX_DIGEST_SIZE][..session.hash.size()],
                 &TpmCc::PolicyAuthorize.value().to_be_bytes(),
                 &request.key_sign,
             ])
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         session.digest = session
             .hash
             .digest_tpm2b(&[&policy, &request.policy_ref])
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         Ok(TpmPolicyAuthorizeResponse::default())
     }
 
@@ -455,12 +440,12 @@ impl SessionStore {
         let list = &request.p_hash_list;
         let size = session.hash.size();
         if list.len() < 2 || list.iter().any(|digest| digest.len() != size) {
-            return Err(Emulator::SIZE);
+            return Err(Service::SIZE);
         }
         if !session.trial && !list.contains(&session.digest) {
-            return Err(Emulator::VALUE);
+            return Err(Service::VALUE);
         }
-        session.digest = policy_or_digest(session.hash, list).map_err(|_| Emulator::FAILURE)?;
+        session.digest = policy_or_digest(session.hash, list).map_err(|_| Service::FAILURE)?;
         Ok(TpmPolicyOrResponse::default())
     }
 }

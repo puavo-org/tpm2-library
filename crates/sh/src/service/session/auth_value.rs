@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{Emulator, PcrBank, PolicyAuth, Session, SessionKind};
+use super::{PcrBank, PolicyAuth, Service, Session, SessionKind};
 use openssl::memcmp;
 use tpm2_protocol::{
     constant::MAX_DIGEST_SIZE,
@@ -10,7 +10,7 @@ use tpm2_protocol::{
 };
 use zeroize::Zeroizing;
 
-pub(in crate::emulator) struct AuthValue(Zeroizing<[u8; MAX_DIGEST_SIZE]>);
+pub(in crate::service) struct AuthValue(Zeroizing<[u8; MAX_DIGEST_SIZE]>);
 
 impl Default for AuthValue {
     fn default() -> Self {
@@ -47,7 +47,7 @@ impl AuthValue {
         let index = TpmRcIndex::Session(number);
         let admin = cc == TpmCc::ActivateCredential && number == 1;
         let attrs = public.out_public.object_attributes;
-        let failure = Emulator::indexed(
+        let failure = Service::indexed(
             if attrs.contains(TpmaObject::NO_DA) {
                 TpmRcBase::BadAuth
             } else {
@@ -57,16 +57,16 @@ impl AuthValue {
         );
         let required = if let Some(SessionKind::Policy(policy)) = session.map(|s| &s.kind) {
             if policy.trial {
-                return Err(Emulator::indexed(TpmRcBase::Attributes, index));
+                return Err(Service::indexed(TpmRcBase::Attributes, index));
             }
             policy.check_pcrs(pcrs)?;
             if policy.command.map_or(admin, |code| code != cc) {
-                return Err(Emulator::indexed(TpmRcBase::PolicyCc, index));
+                return Err(Service::indexed(TpmRcBase::PolicyCc, index));
             }
             if public.out_public.name_alg != policy.hash.into()
                 || public.out_public.auth_policy != policy.digest
             {
-                return Err(Emulator::indexed(TpmRcBase::PolicyFail, index));
+                return Err(Service::indexed(TpmRcBase::PolicyFail, index));
             }
             policy.auth
         } else {
@@ -87,7 +87,7 @@ impl AuthValue {
                 failure,
             }),
             PolicyAuth::None if !hmac.is_empty() => {
-                Err(Emulator::indexed(TpmRcBase::BadAuth, index))
+                Err(Service::indexed(TpmRcBase::BadAuth, index))
             }
             PolicyAuth::Password if !memcmp::eq(self.0.as_ref(), Self::from(hmac).0.as_ref()) => {
                 Err(failure)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{Emulator, ObjectStore, PcrBank, child::Material};
+use super::{ObjectStore, PcrBank, Service, child::Material};
 use crate::command::Scheme;
 use openssl::{
     ecdsa::EcdsaSig,
@@ -43,13 +43,13 @@ impl Default for Clock {
 impl Clock {
     pub(super) fn millis(&self) -> Result<u64, TpmRc> {
         let elapsed =
-            u64::try_from(self.started.elapsed().as_millis()).map_err(|_| Emulator::FAILURE)?;
-        self.offset.checked_add(elapsed).ok_or(Emulator::FAILURE)
+            u64::try_from(self.started.elapsed().as_millis()).map_err(|_| Service::FAILURE)?;
+        self.offset.checked_add(elapsed).ok_or(Service::FAILURE)
     }
 }
 
 impl ObjectStore {
-    pub(in crate::emulator) fn quote(
+    pub(in crate::service) fn quote(
         &mut self,
         request: &TpmQuoteCommand,
         pcrs: &PcrBank,
@@ -57,10 +57,10 @@ impl ObjectStore {
     ) -> Result<TpmQuoteResponse, TpmRc> {
         let child = self.child(request.handles[0])?;
         let Material::Attestation { key, scheme } = &child.material else {
-            return Err(Emulator::indexed(TpmRcBase::Type, TpmRcIndex::Handle(1)));
+            return Err(Service::indexed(TpmRcBase::Type, TpmRcIndex::Handle(1)));
         };
         if request.in_scheme != TpmtSigScheme::default() && request.in_scheme != (*scheme).into() {
-            return Err(Emulator::indexed(
+            return Err(Service::indexed(
                 TpmRcBase::Scheme,
                 TpmRcIndex::Parameter(2),
             ));
@@ -71,7 +71,7 @@ impl ObjectStore {
         let mut resets = self.clock.reset_count;
         let mut restarts = self.clock.restart_count;
         if !matches!(child.parent.hierarchy, TpmRh::Endorsement | TpmRh::Platform) {
-            let parent = self.primaries.get(&child.parent).ok_or(Emulator::FAILURE)?;
+            let parent = self.primaries.get(&child.parent).ok_or(Service::FAILURE)?;
             let mut mask = [[0; 4]; 4];
             TpmHash::Sha256
                 .kdfa_into(
@@ -82,7 +82,7 @@ impl ObjectStore {
                     128,
                     mask.as_flattened_mut(),
                 )
-                .map_err(|_| Emulator::FAILURE)?;
+                .map_err(|_| Service::FAILURE)?;
             let [high, low, reset, restart] = mask.map(u32::from_be_bytes);
             version = version.wrapping_add((u64::from(high) << 32) | u64::from(low));
             resets = resets.wrapping_add(reset);
@@ -120,33 +120,31 @@ impl ObjectStore {
     ) -> Result<TpmtSignature, TpmRc> {
         let mut bytes = [0; TpmsAttest::SIZE];
         let mut message = TpmWriter::new(&mut bytes);
-        attest
-            .marshal(&mut message)
-            .map_err(|_| Emulator::FAILURE)?;
+        attest.marshal(&mut message).map_err(|_| Service::FAILURE)?;
         let md = scheme.hash().into();
-        let mut signer = Signer::new(md, key).map_err(|_| Emulator::FAILURE)?;
+        let mut signer = Signer::new(md, key).map_err(|_| Service::FAILURE)?;
         if matches!(scheme, Scheme::Rsapss(_)) {
             signer
                 .set_rsa_padding(Padding::PKCS1_PSS)
                 .and_then(|()| signer.set_rsa_mgf1_md(md))
                 .and_then(|()| signer.set_rsa_pss_saltlen(RsaPssSaltlen::DIGEST_LENGTH))
-                .map_err(|_| Emulator::FAILURE)?;
+                .map_err(|_| Service::FAILURE)?;
         }
         let mut signature = [0; MAX_RSA_KEY_BYTES];
         let len = signer
             .sign_oneshot(&mut signature, message.as_bytes())
-            .map_err(|_| Emulator::FAILURE)?;
+            .map_err(|_| Service::FAILURE)?;
         let bytes = &signature[..len];
         let hash = scheme.hash().into();
         let signature = match scheme {
             Scheme::Ecdsa(_) => {
-                let sig = EcdsaSig::from_der(bytes).map_err(|_| Emulator::FAILURE)?;
+                let sig = EcdsaSig::from_der(bytes).map_err(|_| Service::FAILURE)?;
                 let component = |n: &openssl::bn::BigNumRef| {
                     n.to_vec_padded(32)
-                        .map_err(|_| Emulator::FAILURE)?
+                        .map_err(|_| Service::FAILURE)?
                         .as_slice()
                         .try_into()
-                        .map_err(|_| Emulator::FAILURE)
+                        .map_err(|_| Service::FAILURE)
                 };
                 TpmuSignature::Ecdsa(TpmsSignatureEcc {
                     hash,
@@ -157,7 +155,7 @@ impl ObjectStore {
             Scheme::Rsassa(_) | Scheme::Rsapss(_) => {
                 let sig = TpmsSignatureRsa {
                     hash,
-                    sig: bytes.try_into().map_err(|_| Emulator::FAILURE)?,
+                    sig: bytes.try_into().map_err(|_| Service::FAILURE)?,
                 };
                 if matches!(scheme, Scheme::Rsapss(_)) {
                     TpmuSignature::Rsapss(sig)
