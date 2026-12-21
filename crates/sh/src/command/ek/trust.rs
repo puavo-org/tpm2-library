@@ -138,7 +138,6 @@ impl Trust {
             self.issuers.push(issuer)?;
             fetched += 1;
         };
-        discovery.save_issuers();
         status::check(&chain, &self.crls, &mut discovery)
     }
 }

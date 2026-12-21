@@ -197,9 +197,9 @@ Reject revoked certificates and missing or invalid evidence.
 .IP
 Requests use HTTP or HTTPS on standard ports without redirects or proxies.
 The limit is 12 requests per challenge and 8 seconds per request.
-Cache verified downloads under tpm2sh/ek in the user cache directory.
+Downloads are used for one challenge and are not cached on disk.
 .B \-\-offline
-restricts verification to local files and cached data.
+restricts verification to files in the configured CA directory.
 .IP
 The EK must be an X.509 v3 end entity with critical basic constraints,
 authority key identifier and critical key usage for decryption only:

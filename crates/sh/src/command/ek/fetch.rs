@@ -1,16 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use crate::io::read_public_file;
 use anyhow::{Context, Result, bail, ensure};
-use openssl::sha::Sha256;
-use std::{
-    fs,
-    io::{self, Write},
-    net::IpAddr,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{io, net::IpAddr, time::Duration};
 use ureq::{
     Agent,
     config::Config,
@@ -79,20 +71,6 @@ pub(super) enum Resource<'a> {
 }
 
 impl Resource<'_> {
-    fn cache_path(&self, directory: &Path, url: &str) -> PathBuf {
-        let mut hash = Sha256::new();
-        hash.update(url.as_bytes());
-        let kind = match self {
-            Self::Issuer => "issuer",
-            Self::Crl => "crl",
-            Self::Ocsp(request) => {
-                hash.update(request);
-                "ocsp"
-            }
-        };
-        directory.join(format!("{kind}-{}", hex::encode(hash.finish())))
-    }
-
     pub(super) const fn limit(&self) -> usize {
         match self {
             Self::Crl => 16 * 1024 * 1024,
@@ -136,9 +114,7 @@ impl Resource<'_> {
 
 pub(super) struct Discovery {
     agent: Option<Agent>,
-    cache: Option<PathBuf>,
     remaining: usize,
-    pending: Vec<(PathBuf, Vec<u8>)>,
 }
 
 impl Discovery {
@@ -154,73 +130,31 @@ impl Discovery {
         });
         Self {
             agent,
-            cache: dirs::cache_dir().map(|dir| dir.join("tpm2sh/ek")),
             remaining: 12,
-            pending: Vec::new(),
         }
     }
-
-    fn save(path: &Path, data: &[u8]) -> Result<()> {
-        let dir = path.parent().context("missing EK cache directory")?;
-        fs::create_dir_all(dir)?;
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        file.write_all(data)?;
-        file.persist(path)?;
-        Ok(())
-    }
-
-    // Do not persist issuers until the chain terminates at a configured root.
-    pub fn save_issuers(&mut self) {
-        for (path, bytes) in self.pending.drain(..) {
-            if let Err(err) = Self::save(&path, &bytes) {
-                log::warn!("cannot cache EK issuer: {err:#}");
-            }
-        }
-    }
-
     pub fn obtain<'a, T>(
         &mut self,
         resource: Resource<'_>,
         urls: impl Iterator<Item = &'a str>,
         verify: impl Fn(&[u8]) -> Result<T>,
     ) -> Result<T> {
+        let agent = self
+            .agent
+            .as_ref()
+            .context("certificate downloads disabled in offline mode")?;
         let mut last = None;
-        let mut sources = Vec::new();
         for url in urls.take(4) {
-            let path = self.cache.as_ref().map(|dir| resource.cache_path(dir, url));
-            if let Some(path) = &path
-                && path.try_exists()?
+            ensure!(self.remaining > 0, "certificate request limit exceeded");
+            self.remaining -= 1;
+            match resource
+                .download(agent, url)
+                .and_then(|bytes| verify(&bytes))
             {
-                match read_public_file(path, resource.limit()).and_then(|bytes| verify(&bytes)) {
-                    Ok(value) => return Ok(value),
-                    Err(err) => last = Some(err),
-                }
-            }
-            sources.push((url, path));
-        }
-        if let Some(agent) = &self.agent {
-            for (url, path) in sources {
-                ensure!(self.remaining > 0, "certificate request limit exceeded");
-                self.remaining -= 1;
-                match resource
-                    .download(agent, url)
-                    .and_then(|bytes| Ok((verify(&bytes)?, bytes)))
-                {
-                    Ok((value, bytes)) => {
-                        if let Some(path) = path {
-                            if matches!(resource, Resource::Issuer) {
-                                self.pending.push((path, bytes));
-                            } else if let Err(err) = Self::save(&path, &bytes) {
-                                log::warn!("cannot cache EK verification data: {err:#}");
-                            }
-                        }
-                        return Ok(value);
-                    }
-                    Err(err) => last = Some(err),
-                }
+                Ok(value) => return Ok(value),
+                Err(err) => last = Some(err),
             }
         }
-        Err(last
-            .unwrap_or_else(|| anyhow::anyhow!("no usable certificate endpoint or cached data")))
+        Err(last.unwrap_or_else(|| anyhow::anyhow!("no usable certificate endpoint")))
     }
 }

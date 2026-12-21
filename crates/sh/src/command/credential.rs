@@ -295,7 +295,7 @@ pub struct Challenge {
     /// manufacturer CA directory (default: TPM2SH_CA)
     #[argh(option, arg_name = "directory")]
     ca: Option<PathBuf>,
-    /// use only local and cached CA data
+    /// use only files in the CA directory
     #[argh(switch)]
     offline: bool,
     /// private state file for enroll

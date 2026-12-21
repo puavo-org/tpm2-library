@@ -38,7 +38,6 @@ selftest = ["dep:rand", "tpm2-service/in-process"]
 anyhow = "1.0"
 argh = { version = "0.1", default-features = false, features = ["help"] }
 ctrlc = { version = "3.4", features = ["termination"] }
-dirs = "6"
 env_logger = { version = "0.11", default-features = false }
 foreign-types = { version = "0.3", optional = true }
 hex.workspace = true
