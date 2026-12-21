@@ -23,7 +23,7 @@ pub(super) struct PcrBank {
 }
 
 impl PcrBank {
-    pub(super) const COUNT: u32 = 24;
+    pub(super) const COUNT: u32 = crate::pcr::PCR_COUNT as u32;
     pub(super) const WIDTH: u32 = Self::COUNT / 8;
     const READ_LIMIT: usize = 8;
     const LOCALITY: TpmRc = TpmRc::Warn(TpmRcBase::Locality);

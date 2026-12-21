@@ -23,6 +23,9 @@ use tpm2_protocol::{
 
 type Banks = HashMap<TpmAlgId, HashMap<u32, Tpm2bDigest>>;
 
+/// Number of PCRs in each bank of a PC Client platform TPM.
+pub(crate) const PCR_COUNT: u8 = 24;
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PcrIndex(u32);
 
@@ -59,7 +62,8 @@ impl FromStr for PcrSelection {
     type Err = anyhow::Error;
 
     fn from_str(value: &str) -> Result<Self> {
-        let selection = TpmPolicyContext::offline(24).parse_pcr_selection(value)?;
+        let selection =
+            TpmPolicyContext::offline(usize::from(PCR_COUNT)).parse_pcr_selection(value)?;
         for (i, (bank, input)) in selection.iter().zip(value.split('+')).enumerate() {
             attestation_bank(bank.hash)?;
             ensure!(
@@ -96,7 +100,7 @@ impl FromStr for PcrValue {
         let index = index
             .parse::<u32>()
             .ok()
-            .filter(|index| *index < 24)
+            .filter(|index| *index < u32::from(PCR_COUNT))
             .with_context(|| format!("invalid PCR index {index}"))?;
         let mut bytes = [0; MAX_DIGEST_SIZE];
         let bytes = &mut bytes[..hash.size()];

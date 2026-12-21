@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     io::{read_key_input, write_object},
+    pcr::PCR_COUNT,
     task::TaskState,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -353,7 +354,8 @@ pub(super) fn approve(
     KernelPolicy::check(&public, &key, Some(&prefix))?;
     let mut paths = key.take_auth_policy().context("missing authPolicy")?;
     let count = key.policy().len() + paths.iter().map(TpmKeyAuthPolicy::len).sum::<usize>();
-    authority.sign_paths(args, alg, &TpmPolicyContext::offline(24), count, &mut paths)?;
+    let context = TpmPolicyContext::offline(usize::from(PCR_COUNT));
+    authority.sign_paths(args, alg, &context, count, &mut paths)?;
     Ok(key.with_auth_policy(paths))
 }
 

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use crate::{io::read_public_file, pcr::PcrValues};
+use crate::{
+    io::read_public_file,
+    pcr::{PCR_COUNT, PcrValues},
+};
 use anyhow::{Context, Result, ensure};
 use std::{io::Read, path::Path};
 use tpm2_crypto::TpmHash;
@@ -83,7 +86,7 @@ impl<'a> Log<'a> {
 
     fn event(&mut self, hashes: &[TpmHash]) -> Result<Event<'a>> {
         let index = self.word()?;
-        ensure!(index < 24, "invalid PCR index {index}");
+        ensure!(index < u32::from(PCR_COUNT), "invalid PCR index {index}");
         let kind = self.word()?;
         let count = usize::try_from(self.word()?)?;
         ensure!(
