@@ -52,8 +52,13 @@ fn delete_tpm_handles(
         TpmHt::Transient,
         TpmHt::Persistent,
     ] {
-        let Ok(handles) = dev.fetch_handles(class) else {
-            continue;
+        let handles = match dev.fetch_handles(class) {
+            Ok(handles) => handles,
+            Err(e) => {
+                log::error!("listing {class} handles: {e}");
+                failed = true;
+                continue;
+            }
         };
 
         for handle in handles {
