@@ -147,7 +147,7 @@ impl<'a> Replay<'a> {
         let bytes = read_public_file(path, 16 * 1024 * 1024)?;
         let mut log = Log(&bytes);
         let hashes = log.header()?;
-        let mut registers = Vec::new();
+        let mut registers = Vec::with_capacity(baseline.iter().len());
         for pcr in baseline.iter() {
             ensure!(
                 hashes.contains(&pcr.hash),

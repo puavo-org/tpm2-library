@@ -146,7 +146,7 @@ impl PcrValues {
         Ok(text)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = &PcrValue> {
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &PcrValue> {
         self.0.iter()
     }
 
@@ -199,7 +199,7 @@ pub fn read_all_pcrs(device: &mut TpmDevice) -> Result<Banks> {
 impl PcrSelection {
     pub fn values(&self, device: &mut TpmDevice) -> Result<PcrValues> {
         let mut banks = self.read(device)?;
-        let mut values = Vec::new();
+        let mut values = Vec::with_capacity(banks.values().map(HashMap::len).sum());
         for bank in self.0.iter() {
             let hash = attestation_bank(bank.hash)?;
             let digests = banks
