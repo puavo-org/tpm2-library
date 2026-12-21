@@ -262,9 +262,10 @@ impl Load {
     pub(super) fn read_key(input: Option<&std::path::Path>) -> Result<TpmKeyFile> {
         let bytes = read_key_input(input)?;
         match TpmKeyFile::from_pem(&bytes) {
-            Err(TpmKeyError::Pem(_)) => Ok(TpmKeyFile::from_der(&bytes)?),
-            result => Ok(result?),
+            Err(TpmKeyError::Pem(_)) => TpmKeyFile::from_der(&bytes),
+            result => result,
         }
+        .map_err(Into::into)
     }
 
     pub(super) fn parse_public(public: &[u8]) -> Result<Tpm2bPublic> {
