@@ -28,7 +28,8 @@ pub(crate) fn read_file_input(input: Option<&Path>, limit: usize) -> Result<Zero
         return read_binary(input, limit);
     }
 
-    let mut bytes = read_binary(None, limit + 2)?;
+    let stdin_limit = limit.checked_add(2).context("input limit too large")?;
+    let mut bytes = read_binary(None, stdin_limit)?;
     if let Ok(text) = str::from_utf8(&bytes) {
         let trimmed = text.trim_start();
         let start = text.len() - trimmed.len();
@@ -56,7 +57,11 @@ pub(crate) fn read_binary(input: Option<&Path>, limit: usize) -> Result<Zeroizin
 pub(crate) fn read_bounded(reader: impl Read, limit: usize) -> Result<Zeroizing<Vec<u8>>> {
     // Leave spare capacity even after the overflow probe: read_to_end must
     // never grow the allocation and release an unwiped copy of the input.
-    let mut bytes = Zeroizing::new(Vec::with_capacity(limit + 2));
+    let capacity = limit.checked_add(2).context("input limit too large")?;
+    let mut bytes = Zeroizing::new(Vec::new());
+    bytes
+        .try_reserve_exact(capacity)
+        .context("allocating input buffer")?;
     reader.take(limit as u64 + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= limit, "input exceeds {limit} bytes");
     ensure!(!bytes.is_empty(), "unexpected eof");
