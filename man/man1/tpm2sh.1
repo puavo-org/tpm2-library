@@ -568,7 +568,7 @@ rejects
 and
 .BR \-A .
 The server updates
-.I emulator.state
+.I tpm.state
 atomically and rejects corrupt state at startup.
 Protect the file and backups: they contain unencrypted hierarchy keys.
 Use a new directory when changing the profile or state format. Whitespace,
@@ -916,7 +916,7 @@ Context directory to use when the command line omits
 .I /dev/tpmrm0
 Default Linux TPM resource manager device.
 .TP
-.IB directory /emulator.state
+.IB directory /tpm.state
 Persistent state for
 .BR serve .
 Deleting this file changes the TPM identity on the next launch.

@@ -18,8 +18,8 @@ use std::{
 pub(crate) struct StateDirectory(File);
 
 impl StateDirectory {
-    const STATE: &str = "emulator.state";
-    const TEMP: &str = ".emulator.state.tmp";
+    const STATE: &str = "tpm.state";
+    const TEMP: &str = ".tpm.state.tmp";
 
     pub(crate) fn open(path: &Path) -> Result<Self> {
         DirBuilder::new().recursive(true).mode(0o700).create(path)?;
