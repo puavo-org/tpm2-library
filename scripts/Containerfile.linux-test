@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 Jarkko Sakkinen
 
-FROM docker.io/library/rust:1.95
+FROM docker.io/library/rust:1.100
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends cmake golang-go libclang-dev \
