@@ -11,7 +11,7 @@ use crate::{
 use anyhow::{Result, anyhow};
 use argh::FromArgs;
 use tpm2_device::TpmDevice;
-use tpm2_protocol::{basic::TpmUint32, data::TpmHt};
+use tpm2_protocol::data::TpmHt;
 
 /// Delete objects and sessions.
 #[derive(FromArgs, Debug)]
@@ -47,8 +47,8 @@ fn delete_tpm_handles(
     let mut failed = false;
 
     for class in [
-        TpmHt::HmacSession,
-        TpmHt::PolicySession,
+        TpmHt::LOADED_SESSION,
+        TpmHt::SAVED_SESSION,
         TpmHt::Transient,
         TpmHt::Persistent,
     ] {
@@ -62,32 +62,22 @@ fn delete_tpm_handles(
         };
 
         for handle in handles {
-            let handle = handle.into();
-            if !pattern.matches(handle) {
+            if !pattern.matches(handle.value()) {
                 continue;
             }
 
-            let result = match class {
-                TpmHt::HmacSession | TpmHt::PolicySession | TpmHt::Transient => dev
-                    .flush_context(TpmUint32::new(handle))
-                    .map_err(device_err)
-                    .map(|()| {
-                        if class == TpmHt::Transient {
-                            task_state.untrack(TpmUint32::new(handle));
-                        }
-                    }),
-                TpmHt::Persistent => {
-                    let persistent_handle = TpmUint32::new(handle);
-                    task_state.evict_control(dev, persistent_handle, persistent_handle)
-                }
-                _ => Ok(()),
+            let result = if class == TpmHt::Persistent {
+                task_state.evict_control(dev, handle, handle)
+            } else {
+                dev.flush_context(handle).map_err(device_err)
             };
 
             match result {
                 Ok(()) => {
-                    if let Err(e) = writeln!(writer, "{handle:08x}") {
-                        return Err(e.into());
+                    if class == TpmHt::Transient {
+                        task_state.untrack(handle);
                     }
+                    writeln!(writer, "{handle:08x}")?;
                 }
                 Err(e) => {
                     log::error!("{handle:08x}: {e}");
@@ -114,25 +104,18 @@ fn delete_vtpm_handles(
         return Ok(());
     };
 
-    let matched_handles: Vec<u32> = cache
+    let matched_handles: Vec<_> = cache
         .key_iter()
-        .map(|(h, _)| h.value())
-        .filter(|&h| pattern.matches(h))
+        .filter_map(|(handle, _)| pattern.matches(handle.value()).then_some(handle))
         .collect();
-
-    if matched_handles.is_empty() {
-        return Ok(());
-    }
 
     let mut failed = false;
 
     for vhandle in matched_handles {
-        match cache.remove(TpmUint32::new(vhandle)) {
+        match cache.remove(vhandle) {
             Ok(all_deleted_handles) => {
                 for deleted_vhandle in all_deleted_handles {
-                    if let Err(e) = writeln!(writer, "{deleted_vhandle:08x}") {
-                        return Err(e.into());
-                    }
+                    writeln!(writer, "{deleted_vhandle:08x}")?;
                 }
             }
             Err(e) => {
