@@ -320,10 +320,15 @@ impl TpmDevice {
         input: &A,
         policy: &mut TpmPolicySession,
     ) -> Result<&TpmResponse, TpmDeviceError> {
-        self.frame.zeroize();
-        let mut prepared =
-            PreparedAuth([first.prepare(command, input)?, TpmsAuthCommand::default()]);
-        prepared.0[1] = policy.prepare(command, &())?;
+        let mut prepared = PreparedAuth([
+            first
+                .prepare(command, input)
+                .inspect_err(|_| self.frame.zeroize())?,
+            TpmsAuthCommand::default(),
+        ]);
+        prepared.0[1] = policy
+            .prepare(command, &())
+            .inspect_err(|_| self.frame.zeroize())?;
         let sessions = &prepared.0;
         self.exchange(command, sessions, |response| {
             let cc = command.cc();
