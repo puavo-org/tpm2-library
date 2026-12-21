@@ -35,6 +35,7 @@ policy. Save secrets on a volume with persistent ACLs, such as NTFS.
 
 ## Usage
 
+`return-code` works offline. `algorithm` queries the selected TPM.
 ```console
 $ tpm2sh return-code 0x101
 TPM_RC_FAILURE
@@ -42,8 +43,15 @@ $ tpm2sh algorithm
 ```
 
 See [tpm2sh(1)] for signing, sealing and trusted key examples.
-For attestation, try the [client and verifier](examples/attestation) over TCP
-or [verify a guest quote offline](examples/finineon) with a test CA.
+
+The [Bash attestation server](examples/attestation/server.sh) uses `tpm2sh`
+to challenge a client, enroll its attestation key, and verify its quote and
+boot log without a local TPM. On macOS, put GNU `realpath` and `base64`,
+`socat`, and OpenSSL on `PATH`.
+
+To test without TPM hardware, [run a software TPM](examples/finineon) with
+`tpm2sh serve` on a Linux host and use a QEMU guest as the client. The
+example also verifies a guest quote offline with a test CA.
 
 ## License
 
