@@ -890,7 +890,9 @@ The command failed.
 Missing command or invalid command arguments.
 .TP
 .B 130
-Interrupted by SIGINT.
+Interrupted by SIGINT, SIGTERM or SIGHUP.
+.B serve
+exits with status 0 when a signal stops it.
 .SH ENVIRONMENT
 Commands that run without a TPM ignore
 .B TPM2SH_AUTH

@@ -73,7 +73,8 @@ impl TaskStateProgress for CliProgress {
     }
 }
 
-/// Runs one command and exits with status 130 on interruption.
+/// Runs one command and exits with status 130 on interruption. A server
+/// stopped by a signal exits with status 0.
 fn main() -> process::ExitCode {
     let cli = parse_cli();
     if cli.version {
@@ -81,8 +82,12 @@ fn main() -> process::ExitCode {
         return process::ExitCode::SUCCESS;
     }
 
+    #[cfg(target_os = "linux")]
+    let serve = matches!(cli.command, Some(cli::Command::Serve(_)));
+    #[cfg(not(target_os = "linux"))]
+    let serve = false;
     let result = execute_cli(cli);
-    if TEARDOWN.load(Ordering::Relaxed) {
+    if TEARDOWN.load(Ordering::Relaxed) && !serve {
         return 130.into();
     }
     if let Err(err) = result {
@@ -184,7 +189,7 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
         .context(UsageError("missing command; try 'tpm2sh --help'"))?;
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     ctrlc::set_handler(|| TEARDOWN.store(true, Ordering::Relaxed))
-        .context("cannot install Ctrl-C handler")?;
+        .context("cannot install the signal handler")?;
 
     #[cfg(target_os = "linux")]
     if let cli::Command::Serve(serve) = command {
