@@ -146,9 +146,10 @@ impl TaskState<'_> {
     pub fn remove_session(&mut self, device: &mut TpmDevice, vhandle: TpmHandle) -> Result<()> {
         let session = self
             .sessions
-            .remove(&vhandle)
+            .get(&vhandle)
             .ok_or_else(|| anyhow!("handle not found: {vhandle:08x}"))?;
         session.flush(device).map_err(device_err)?;
+        self.sessions.remove(&vhandle);
         Ok(())
     }
 
