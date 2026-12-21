@@ -4,7 +4,7 @@
 
 use crate::{
     cli::Task,
-    command::common::{Password, default_symmetric, parse_import_attributes},
+    command::common::{Password, SensitiveArea, default_symmetric, parse_import_attributes},
     command::policy::{ObjectPolicy, PlainPolicy},
     command::wrap::OuterWrap,
     error::device_err,
@@ -22,13 +22,13 @@ use tpm2_crypto::{
     TpmEccExternalKey, TpmExternalKey, TpmHash, TpmPublicTemplate, TpmRsaExternalKey, tpm_make_name,
 };
 use tpm2_protocol::data::{
-    Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bPrivate, Tpm2bPublic,
-    Tpm2bPublicKeyRsa, Tpm2bSensitive, TpmAlgId, TpmCc, TpmEccCurve, TpmaObject, TpmsEccParms,
-    TpmsEccPoint, TpmsRsaParms, TpmtPublic, TpmtSensitive, TpmtSymDefObject, TpmuPublicId,
-    TpmuPublicParms, TpmuSensitiveComposite, TpmuSymKeyBits,
+    Tpm2bAuth, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bPrivate, Tpm2bPublic, Tpm2bPublicKeyRsa,
+    Tpm2bSensitive, TpmAlgId, TpmCc, TpmEccCurve, TpmaObject, TpmsEccParms, TpmsEccPoint,
+    TpmsRsaParms, TpmtPublic, TpmtSensitive, TpmtSymDefObject, TpmuPublicId, TpmuPublicParms,
+    TpmuSensitiveComposite, TpmuSymKeyBits,
 };
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Import a PEM private key.
 #[derive(FromArgs, Debug)]
@@ -92,8 +92,9 @@ impl Task for Import {
         let (parent_handle, name_alg, auth) =
             task_state.resolve_auth(device, self.parent.into(), TpmCc::Import)?;
 
-        let user_auth = Tpm2bAuth::try_from(self.password.as_deref().unwrap_or_default())?;
-        let (mut public, sensitive) = self.parse_external_key(name_alg)?;
+        let (mut public, mut sensitive) = self.parse_external_key(name_alg)?;
+        let password = self.password.as_deref().unwrap_or_default();
+        sensitive.0.auth_value = Tpm2bAuth::try_from(password)?;
         let policy = ObjectPolicy::plain(
             self.policy.iter().map(Ok),
             task_state,
@@ -102,15 +103,10 @@ impl Task for Import {
         )?;
         public.auth_policy = policy.key_digest()?;
         let object_name = tpm_make_name(&public)?;
-        let sensitive = Tpm2bSensitive::from(TpmtSensitive {
-            sensitive_type: public.object_type,
-            auth_value: user_auth,
-            seed_value: Tpm2bDigest::default(),
-            sensitive,
-        });
         let (parent_public, _) = device.read_public(parent_handle).map_err(device_err)?;
         let (duplicate, in_sym_seed) =
-            Self::build_import_blob(&parent_public, &sensitive, &object_name)?;
+            Self::build_import_blob(&parent_public, &sensitive.0, &object_name)?;
+        drop(sensitive);
         let public = Tpm2bPublic { inner: public };
         let file = if self.loadable {
             let private = task_state.import_key(
@@ -131,7 +127,7 @@ impl Task for Import {
                 Some(&in_sym_seed),
             )?
         }
-        .with_empty_auth(user_auth.is_empty())
+        .with_empty_auth(password.is_empty())
         .with_policy(policy.common)
         .with_auth_policy(policy.paths)
         .with_description(self.description.clone());
@@ -161,15 +157,16 @@ impl Import {
     ) -> Result<(Tpm2bPrivate, Tpm2bEncryptedSecret)> {
         let cipher = Self::parent_cipher(parent)?;
         let hash = TpmHash::try_from(parent.name_alg)?;
-        let (seed, in_sym_seed) = match parent.object_type {
+        let plaintext = Zeroizing::new(write_object(sensitive)?);
+        let (mut seed, in_sym_seed) = match parent.object_type {
             TpmAlgId::Rsa => TpmRsaExternalKey::try_from(parent)?.to_seed(hash)?,
             TpmAlgId::Ecc => TpmEccExternalKey::try_from(parent)?.to_seed(hash)?,
             _ => return Err(anyhow!("invalid parent key type")),
         };
 
-        let plaintext = Zeroizing::new(write_object(sensitive)?);
-        let duplicate = OuterWrap { hash, cipher }.protect(&seed, object_name, &plaintext)?;
-        Ok((duplicate, in_sym_seed))
+        let duplicate = OuterWrap { hash, cipher }.protect(&seed, object_name, &plaintext);
+        seed.as_mut().zeroize();
+        Ok((duplicate?, in_sym_seed))
     }
 
     /// Parses an external PEM private key and resolves its public-area template.
@@ -182,10 +179,7 @@ impl Import {
     /// Returns an error if the input is not valid PEM containing a supported
     /// private key, the key cannot be parsed as RSA or ECC, or `algorithm` does
     /// not match the imported key.
-    fn parse_external_key(
-        &self,
-        name_alg: TpmAlgId,
-    ) -> Result<(TpmtPublic, TpmuSensitiveComposite)> {
+    fn parse_external_key(&self, name_alg: TpmAlgId) -> Result<(TpmtPublic, SensitiveArea)> {
         let input = read_key_input(self.input.as_deref())?;
         let blocks = pem::parse_many(&*input).map_err(|_| anyhow!("invalid PEM input"))?;
         drop(input);
@@ -204,6 +198,13 @@ impl Import {
         let der = der.ok_or_else(|| anyhow!("no supported private key found in PEM"))?;
         let key = PKey::private_key_from_der(&der).context("invalid DER private key")?;
         drop(der);
+        let area = |sensitive_type, sensitive| {
+            SensitiveArea(Tpm2bSensitive::from(TpmtSensitive {
+                sensitive_type,
+                sensitive,
+                ..Default::default()
+            }))
+        };
         let ec_ids = [
             Id::EC,
             #[cfg(feature = "openssl")]
@@ -212,21 +213,17 @@ impl Import {
         match key.id() {
             Id::RSA | Id::RSA_PSS => {
                 let (key, private) = TpmRsaExternalKey::from_private_key(key.rsa()?.as_ref())?;
+                let sensitive = area(TpmAlgId::Rsa, TpmuSensitiveComposite::Rsa(private));
                 let template =
                     self.resolve_import_template(ImportKeyShape::Rsa(key.key_bits()), name_alg)?;
-                Ok((
-                    key.to_public(&template),
-                    TpmuSensitiveComposite::Rsa(private),
-                ))
+                Ok((key.to_public(&template), sensitive))
             }
             id if ec_ids.contains(&id) => {
                 let (key, private) = TpmEccExternalKey::from_private_key(key.ec_key()?.as_ref())?;
+                let sensitive = area(TpmAlgId::Ecc, TpmuSensitiveComposite::Ecc(private));
                 let template = self
                     .resolve_import_template(ImportKeyShape::Ecc(key.curve().into()), name_alg)?;
-                Ok((
-                    key.to_public(&template),
-                    TpmuSensitiveComposite::Ecc(private),
-                ))
+                Ok((key.to_public(&template), sensitive))
             }
             _ => bail!("expected an RSA or EC private key"),
         }

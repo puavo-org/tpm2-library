@@ -19,10 +19,11 @@ use tpm2_protocol::{
     basic::{TpmHandle, TpmUint16, TpmUint32},
     constant::MAX_DIGEST_SIZE,
     data::{
-        Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bPublic, Tpm2bSensitiveCreate, TpmAlgId,
-        TpmCc, TpmEccCurve, TpmHt, TpmRcBase, TpmRh, TpmaObject, TpmlDigest, TpmlPcrSelection,
-        TpmsEccParms, TpmsEccPoint, TpmtEccScheme, TpmtKdfScheme, TpmtPublic, TpmtSymDefObject,
-        TpmuPublicId, TpmuPublicParms, TpmuSymKeyBits, TpmuSymMode,
+        Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bPublic, Tpm2bSensitive,
+        Tpm2bSensitiveCreate, TpmAlgId, TpmCc, TpmEccCurve, TpmHt, TpmRcBase, TpmRh, TpmaObject,
+        TpmlDigest, TpmlPcrSelection, TpmsEccParms, TpmsEccPoint, TpmtEccScheme, TpmtKdfScheme,
+        TpmtPublic, TpmtSymDefObject, TpmuPublicId, TpmuPublicParms, TpmuSensitiveComposite,
+        TpmuSymKeyBits, TpmuSymMode,
     },
     frame::{
         TpmCreateCommand, TpmCreatePrimaryCommand, TpmCreatePrimaryResponse, TpmCreateResponse,
@@ -344,6 +345,23 @@ pub fn create_storage_primary(
 pub(crate) fn clear_sensitive(input: &mut Tpm2bSensitiveCreate) {
     input.inner.user_auth.as_mut().zeroize();
     input.inner.data.as_mut().zeroize();
+}
+
+/// Wipes decoded private material on every exit, including validation errors.
+pub(crate) struct SensitiveArea(pub(crate) Tpm2bSensitive);
+
+impl Drop for SensitiveArea {
+    fn drop(&mut self) {
+        self.0.auth_value.as_mut().zeroize();
+        self.0.seed_value.as_mut().zeroize();
+        match &mut self.0.sensitive {
+            TpmuSensitiveComposite::Rsa(key) | TpmuSensitiveComposite::Bits(key) => {
+                key.as_mut().zeroize();
+            }
+            TpmuSensitiveComposite::Ecc(key) => key.as_mut().zeroize(),
+            TpmuSensitiveComposite::Sym(key) => key.as_mut().zeroize(),
+        }
+    }
 }
 
 /// Record the hierarchy rather than the temporary handle for a generated parent.
