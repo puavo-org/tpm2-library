@@ -83,16 +83,14 @@ impl Parser<'_> {
             node.ty().is_none() && node.children().is_none(),
             "{name} takes only arguments"
         );
-        node.entries()
-            .iter()
-            .try_for_each(|entry| {
-                ensure!(
-                    entry.name().is_none() && entry.ty().is_none(),
-                    "{name} takes only positional arguments"
-                );
-                Ok(())
-            })
-            .map(|()| node.entries())
+        let entries = node.entries();
+        for entry in entries {
+            ensure!(
+                entry.name().is_none() && entry.ty().is_none(),
+                "{name} takes only positional arguments"
+            );
+        }
+        Ok(entries)
     }
 
     fn ascii_bytes(node: &KdlNode) -> Result<&[u8]> {
