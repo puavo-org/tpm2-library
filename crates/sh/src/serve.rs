@@ -3,6 +3,7 @@
 
 use crate::{
     cli::UsageError,
+    host::serve::Endpoint,
     service::{PersistentService, Profile},
 };
 use anyhow::{Context, Result};
@@ -69,6 +70,7 @@ impl Serve {
         let mut service =
             PersistentService::open(directory, self.startup_clear, profile, issuer)
                 .with_context(|| format!("cannot open TPM state in {}", directory.display()))?;
-        crate::host::serve::run(self.socket.as_deref(), &mut service)
+        let endpoint = Endpoint::open(self.socket.as_deref())?;
+        endpoint.run(&mut service)
     }
 }
