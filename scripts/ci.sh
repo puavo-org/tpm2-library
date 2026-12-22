@@ -58,18 +58,18 @@ awk 'length > 80 { print FILENAME ":" FNR ": line exceeds 80 columns"; bad = 1 }
 	END { exit bad }' README.md crates/*/README.md crates/*/examples/*/README.md
 
 printf '==> cargo build\n'
-$CARGO build --workspace --locked
+"$CARGO" build --workspace --locked
 
 printf '==> protocol wire models\n'
-$CARGO test -p tpm2-protocol --locked --test message --test return_code
+"$CARGO" test -p tpm2-protocol --locked --test message --test return_code
 
 printf '==> cargo fmt --check\n'
-$CARGO fmt --check
+"$CARGO" fmt --check
 
 for backend in aws-lc aws-lc-fips openssl; do
 	backend_flags=(--locked --no-default-features --features "$backend")
 	printf '==> %s: HTTPS provider\n' "$backend"
-	providers=$($CARGO tree "${backend_flags[@]}" -p tpm2sh --edges normal --prefix none \
+	providers=$("$CARGO" tree "${backend_flags[@]}" -p tpm2sh --edges normal --prefix none \
 		| awk '$1 == "ring" || $1 == "aws-lc-rs" {print $1}' | sort -u)
 	case $backend in
 		openssl) expected=ring ;;
@@ -77,18 +77,18 @@ for backend in aws-lc aws-lc-fips openssl; do
 	esac
 	[[ $providers == "$expected" ]] || die "$backend: expected only $expected, found: $providers"
 	printf '==> %s: software TPM selftest\n' "$backend"
-	$CARGO run "${backend_flags[@]}" -p tpm2sh --features selftest -- selftest --seed 0x1234
+	"$CARGO" run "${backend_flags[@]}" -p tpm2sh --features selftest -- selftest --seed 0x1234
 
 	flags=("${backend_flags[@]}" --workspace --features "tpm2sh/selftest,tpm2-service/dispatcher")
 	printf '==> %s: cargo clippy\n' "$backend"
-	$CARGO clippy "${flags[@]}" --all-targets
+	"$CARGO" clippy "${flags[@]}" --all-targets
 
 	printf '==> %s: cargo doc\n' "$backend"
 	RUSTDOCFLAGS="${RUSTDOCFLAGS:-} -D warnings" \
-		$CARGO doc "${flags[@]}" --no-deps
+		"$CARGO" doc "${flags[@]}" --no-deps
 
 	printf '==> %s: cargo test --doc\n' "$backend"
-	$CARGO test "${flags[@]}" --doc
+	"$CARGO" test "${flags[@]}" --doc
 done
 
 if [[ -n "${CI_MSRV:-}" ]]; then
@@ -97,8 +97,8 @@ if [[ -n "${CI_MSRV:-}" ]]; then
 	printf '==> MSRV cargo +%s\n' "$version"
 	require_command rustup
 	rustup toolchain install "$version"
-	cargo +"$version" build --workspace --locked
-	cargo +"$version" test -p tpm2-protocol --locked --test message --test return_code
+	"$CARGO" +"$version" build --workspace --locked
+	"$CARGO" +"$version" test -p tpm2-protocol --locked --test message --test return_code
 fi
 
 finish_ci
