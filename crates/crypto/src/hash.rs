@@ -338,16 +338,14 @@ impl TpmHash {
     ) -> Result<Vec<u8>, TpmCryptoError> {
         let (key_bytes, _) = checked_kdf_key_bits(key_bits)?;
         let mut key_stream = vec![0; key_bytes];
-        let len = self
-            .kdfa_into(
-                hmac_key,
-                label,
-                context_a,
-                context_b,
-                key_bits,
-                &mut key_stream,
-            )
-            .inspect_err(|_| key_stream.zeroize())?;
+        let len = self.kdfa_into(
+            hmac_key,
+            label,
+            context_a,
+            context_b,
+            key_bits,
+            &mut key_stream,
+        )?;
         key_stream.truncate(len);
         Ok(key_stream)
     }
@@ -355,6 +353,8 @@ impl TpmHash {
     /// Implements `KDFa` into `output`.
     ///
     /// Returns the number of bytes written to `output`.
+    /// On error, any prefix written by this call is zeroized; the rest of
+    /// `output` is unchanged.
     ///
     /// # Errors
     ///
@@ -403,11 +403,14 @@ impl TpmHash {
                 key_bits_bytes.as_slice(),
             ];
 
-            let mut signer = Signer::new(md, &pkey)?;
-            for chunk in &hmac_payload {
-                signer.update(chunk)?;
-            }
-            let len = signer.sign(&mut block[..block_len])?;
+            let len = Signer::new(md, &pkey)
+                .and_then(|mut signer| {
+                    for chunk in &hmac_payload {
+                        signer.update(chunk)?;
+                    }
+                    signer.sign(&mut block[..block_len])
+                })
+                .inspect_err(|_| output[..offset].zeroize())?;
 
             let remaining = key_bytes - offset;
             let to_take = remaining.min(len);
@@ -441,9 +444,7 @@ impl TpmHash {
     ) -> Result<Vec<u8>, TpmCryptoError> {
         let (key_bytes, _) = checked_kdf_key_bits(key_bits)?;
         let mut key_stream = vec![0; key_bytes];
-        let len = self
-            .kdfe_into(z, label, context_u, context_v, key_bits, &mut key_stream)
-            .inspect_err(|_| key_stream.zeroize())?;
+        let len = self.kdfe_into(z, label, context_u, context_v, key_bits, &mut key_stream)?;
         key_stream.truncate(len);
         Ok(key_stream)
     }
@@ -451,6 +452,8 @@ impl TpmHash {
     /// Implements `KDFe` into `output`.
     ///
     /// Returns the number of bytes written to `output`.
+    /// On error, any prefix written by this call is zeroized; the rest of
+    /// `output` is unchanged.
     ///
     /// # Errors
     ///
@@ -493,11 +496,14 @@ impl TpmHash {
                 context_v,
             ];
 
-            hasher.digest_init(md)?;
-            for chunk in &digest_payload {
-                hasher.digest_update(chunk)?;
-            }
-            let len = self.finalize(&mut hasher, &mut *block)?;
+            let len = (|| {
+                hasher.digest_init(md)?;
+                for chunk in &digest_payload {
+                    hasher.digest_update(chunk)?;
+                }
+                self.finalize(&mut hasher, &mut *block)
+            })()
+            .inspect_err(|_| output[..offset].zeroize())?;
 
             let remaining = key_bytes - offset;
             let to_take = remaining.min(len);
