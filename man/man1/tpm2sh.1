@@ -438,11 +438,13 @@ With a cache, retire the transient record and keep its descendants.
 .TP
 .BI "delete " pattern
 Flush matching sessions and transient objects, evict matching persistent
-objects, and remove matching cache entries and their descendants.
+objects, and remove matching cache entries and their transient descendants.
+Persistent descendants must be matched separately.
+If a requested persistent eviction cannot be verified, leave the cache intact.
+Report each deleted handle once.
 A question mark matches one hexadecimal digit.
 A single asterisk matches the remaining digits needed to fill a handle.
 Quote patterns to prevent shell expansion.
-The command can remove persistent objects even with a cache in use.
 .SS Measurements
 .TP
 .B extend \fR[\fB\-\-data\fI hex\fR] \fIbank\fB:\fIindex
