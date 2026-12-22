@@ -53,6 +53,7 @@ policy. Save secrets on a volume with persistent ACLs, such as NTFS.
 ## Usage
 
 `return-code` works offline. `algorithm` queries the selected TPM.
+
 ```console
 $ tpm2sh return-code 0x101
 TPM_RC_FAILURE
