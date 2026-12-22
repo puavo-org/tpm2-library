@@ -364,7 +364,7 @@ impl Drop for SensitiveArea {
     }
 }
 
-/// Record the hierarchy rather than the temporary handle for a generated parent.
+/// Record the requested parent, not the physical handle used by the command.
 pub(super) fn create_child(
     state: &mut TaskState,
     device: &mut TpmDevice,

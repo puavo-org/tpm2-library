@@ -118,7 +118,7 @@ impl Task for Load {
         let (device, task_state) = context.parts()?;
         let (parent_handle, parent_public, mut auth) = match self.parent {
             Parent::Hierarchy(hierarchy) => {
-                // The hierarchy names the parent in the cache.
+                // A generated hierarchy parent has no cache entry.
                 let handle = create_storage_primary(task_state, device, hierarchy)?;
                 (handle, TpmtPublic::default(), Auth::default())
             }

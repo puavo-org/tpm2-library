@@ -216,15 +216,15 @@ impl Seal {
         writer: &mut dyn std::io::Write,
         device: &mut TpmDevice,
     ) -> Result<()> {
-        let (parent_phys_handle, auth, key_parent) = match self.parent {
+        let (parent_phys_handle, auth) = match self.parent {
             Parent::Hierarchy(hierarchy) => {
                 let handle = create_storage_primary(task_state, device, hierarchy)?;
-                (handle, Auth::default(), self.parent.handle())
+                (handle, Auth::default())
             }
             Parent::Object(parent) => {
                 let (handle, _, auth) =
                     task_state.resolve_auth(device, parent.into(), TpmCc::Create)?;
-                (handle, auth, handle)
+                (handle, auth)
             }
         };
 
@@ -237,7 +237,7 @@ impl Seal {
             &mut create_cmd,
             &auth,
             TpmKeyType::SealedData,
-            key_parent,
+            self.parent.handle(),
         )?
         .with_policy(policy.common)
         .with_auth_policy(policy.paths)

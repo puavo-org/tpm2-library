@@ -189,7 +189,7 @@ impl Create {
             &mut create_cmd,
             &auth,
             TpmKeyType::Loadable,
-            parent_phys_handle,
+            self.parent.into(),
         )?
         .with_description(self.description.clone())
         .with_policy(policy.common)

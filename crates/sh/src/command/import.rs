@@ -89,8 +89,9 @@ impl Task for Import {
         _is_tty: bool,
     ) -> Result<()> {
         let (device, task_state) = context.parts()?;
+        let parent = self.parent.into();
         let (parent_handle, name_alg, auth) =
-            task_state.resolve_auth(device, self.parent.into(), TpmCc::Import)?;
+            task_state.resolve_auth(device, parent, TpmCc::Import)?;
 
         let (mut public, mut sensitive) = self.parse_external_key(name_alg)?;
         let password = self.password.as_deref().unwrap_or_default();
@@ -117,11 +118,11 @@ impl Task for Import {
                 &in_sym_seed,
                 &auth,
             )?;
-            TpmKeyFile::from_parts(TpmKeyType::Loadable, parent_handle, &public, &private, None)?
+            TpmKeyFile::from_parts(TpmKeyType::Loadable, parent, &public, &private, None)?
         } else {
             TpmKeyFile::from_parts(
                 TpmKeyType::Importable,
-                parent_handle,
+                parent,
                 &public,
                 &duplicate,
                 Some(&in_sym_seed),
