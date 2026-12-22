@@ -163,11 +163,12 @@ impl TpmPolicyExpression {
     }
 
     /// Reconstructs an expression from a sequence of TPM policy commands.
+    /// Runtime policy session handles are not part of the expression.
     ///
     /// # Errors
     ///
-    /// Returns a [`TpmPolicyError`] variant if an unexpected command is found
-    /// or if the sequence of commands is logically inconsistent.
+    /// Returns a [`TpmPolicyError`] if a command or its parameters cannot be
+    /// represented in the policy language, or if the sequence is inconsistent.
     pub fn from_commands<'a>(
         command_list: impl IntoIterator<Item = &'a TpmCommand>,
     ) -> Result<TpmPolicyExpression, TpmPolicyError> {
@@ -185,10 +186,18 @@ impl TpmPolicyExpression {
                     selections: cmd.pcrs,
                     digest: Some(cmd.pcr_digest),
                 }),
-                TpmCommand::PolicySecret(cmd) => current_branch.push(Self::Secret {
-                    auth_handle: cmd.handles[0],
-                    copy_ref: (!cmd.policy_ref.is_empty()).then_some(cmd.policy_ref),
-                }),
+                TpmCommand::PolicySecret(cmd) => {
+                    if !cmd.nonce_tpm.is_empty()
+                        || !cmd.cp_hash_a.is_empty()
+                        || cmd.expiration.value() != 0
+                    {
+                        return Err(TpmPolicyError::UnsupportedPolicySecretParameters);
+                    }
+                    current_branch.push(Self::Secret {
+                        auth_handle: cmd.handles[0],
+                        copy_ref: (!cmd.policy_ref.is_empty()).then_some(cmd.policy_ref),
+                    });
+                }
                 TpmCommand::PolicyOr(cmd) => {
                     let list = digests.get_or_insert(&cmd.p_hash_list);
                     if *list != &cmd.p_hash_list || current_branch.is_empty() {

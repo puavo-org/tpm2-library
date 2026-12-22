@@ -67,8 +67,9 @@ impl VtpmPolicyCommand {
     /// # Errors
     ///
     /// Returns [`InvalidCc`](crate::VtpmError::InvalidCc) when the command is
-    /// not supported, or [`Unmarshal`](crate::VtpmError::Unmarshal) when the
-    /// frame is malformed.
+    /// not supported, [`Unmarshal`](crate::VtpmError::Unmarshal) when the frame
+    /// is malformed, or [`VtpmError::UnsupportedPolicySecretParameters`] when
+    /// the cache format cannot preserve the `PolicySecret` parameters.
     pub fn from_command(command: &TpmCommand, object_name: &Tpm2bName) -> Result<Self, VtpmError> {
         let view = TpmCommandView::cast(command).map_err(VtpmError::Unmarshal)?;
         let cc = view.cc();
@@ -98,6 +99,12 @@ impl VtpmPolicyCommand {
                 let inner = command
                     .unmarshal::<TpmPolicySecretCommand>()
                     .map_err(VtpmError::Unmarshal)?;
+                if !inner.nonce_tpm.is_empty()
+                    || !inner.cp_hash_a.is_empty()
+                    || inner.expiration.value() != 0
+                {
+                    return Err(VtpmError::UnsupportedPolicySecretParameters);
+                }
                 let [object_handle_hint, _] = inner.handles;
                 return Ok(Self::Secret(VtpmPolicySecretCommand {
                     object_handle_hint,

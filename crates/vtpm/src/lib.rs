@@ -331,6 +331,10 @@ pub enum VtpmError {
     #[error("too many policies: {0}")]
     TooManyPolicies(usize),
 
+    /// A replayable `PolicySecret` cannot preserve these TPM parameters.
+    #[error("PolicySecret requires an empty nonce and cpHashA and zero expiration")]
+    UnsupportedPolicySecretParameters,
+
     /// Unmarshaling a TPM protocol encoded object failed.
     #[error("unmarshal")]
     Unmarshal(#[source] TpmError),

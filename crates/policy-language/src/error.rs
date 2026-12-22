@@ -95,4 +95,8 @@ pub enum TpmPolicyError {
     /// A complete expression was followed by another token.
     #[error("unexpected token: {0}")]
     UnexpectedToken(String),
+
+    /// `PolicySecret` uses parameters that `secret(...)` cannot represent.
+    #[error("PolicySecret requires an empty nonce and cpHashA and zero expiration")]
+    UnsupportedPolicySecretParameters,
 }
