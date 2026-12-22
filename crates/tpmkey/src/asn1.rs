@@ -2,11 +2,59 @@
 // Copyright (c) 2025 Opinsys Oy
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
+use crate::EncodedField;
 use rasn::{
     AsnType, Decode, Decoder, Encode, Encoder,
-    prelude::ObjectIdentifier,
-    types::{OctetString, Utf8String},
+    types::{Constraints, Identifier, ObjectIdentifier, OctetString, Tag, Utf8String},
 };
+use zeroize::Zeroizing;
+
+// Give rasn's OCTET STRING codec zeroizing storage for the TPM blobs.
+impl AsnType for EncodedField {
+    const TAG: Tag = OctetString::TAG;
+    const IDENTIFIER: Identifier = OctetString::IDENTIFIER;
+}
+
+impl Decode for EncodedField {
+    fn decode_with_tag_and_constraints<D: Decoder>(
+        decoder: &mut D,
+        tag: Tag,
+        constraints: &Constraints,
+    ) -> Result<Self, D::Error> {
+        decoder.decode_octet_string(tag, constraints)
+    }
+}
+
+impl Encode for EncodedField {
+    fn encode_with_tag_and_constraints<'b, E: Encoder<'b>>(
+        &self,
+        encoder: &mut E,
+        tag: Tag,
+        constraints: &Constraints,
+        identifier: Identifier,
+    ) -> Result<(), E::Error> {
+        encoder
+            .encode_octet_string(
+                tag,
+                constraints,
+                self.bytes(),
+                identifier.or(Self::IDENTIFIER),
+            )
+            .map(drop)
+    }
+}
+
+impl From<&[u8]> for EncodedField {
+    fn from(bytes: &[u8]) -> Self {
+        Self::from(bytes.to_vec())
+    }
+}
+
+impl From<Vec<u8>> for EncodedField {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(Zeroizing::new(bytes))
+    }
+}
 
 /// A single policy command step, directly compatible with ASN.1.
 #[derive(AsnType, Decode, Encode, Clone, Debug, Eq, PartialEq)]
@@ -28,14 +76,14 @@ pub(crate) struct TpmAuthPolicyAsn1 {
 
 /// A TPM key struct directly compatible with ASN.1 DER encoding.
 #[derive(AsnType, Decode, Encode, Clone, Debug, Eq, PartialEq)]
-pub(crate) struct TpmKeyAsn1 {
+pub(crate) struct TpmKeyAsn1<Blob> {
     pub key_type: ObjectIdentifier,
     #[rasn(tag(explicit(context, 0)))]
     pub empty_auth: Option<bool>,
     #[rasn(tag(explicit(context, 1)))]
     pub policy: Option<Vec<TpmKeyCommandAsn1>>,
     #[rasn(tag(explicit(context, 2)))]
-    pub secret: Option<OctetString>,
+    pub secret: Option<Blob>,
     #[rasn(tag(explicit(context, 3)))]
     pub auth_policy: Option<Vec<TpmAuthPolicyAsn1>>,
     #[rasn(tag(explicit(context, 4)))]
@@ -43,6 +91,6 @@ pub(crate) struct TpmKeyAsn1 {
     #[rasn(tag(explicit(context, 5)))]
     pub rsa_parent: Option<bool>,
     pub parent: u32,
-    pub pubkey: OctetString,
-    pub privkey: OctetString,
+    pub pubkey: Blob,
+    pub privkey: Blob,
 }

@@ -89,7 +89,7 @@ use pem::{EncodeConfig, LineEnding, Pem};
 use rasn::{
     Codec,
     error::DecodeError,
-    types::{ObjectIdentifier, OctetString, Utf8String},
+    types::{ObjectIdentifier, Utf8String},
 };
 use std::{borrow::Cow, fmt};
 use tpm2_protocol::{
@@ -179,10 +179,6 @@ impl EncodedField {
         let len = writer.len();
         buf.truncate(len);
         Ok(Self(buf))
-    }
-
-    fn copy(bytes: &[u8]) -> Self {
-        Self(Zeroizing::new(bytes.to_vec()))
     }
 
     fn bytes(&self) -> &[u8] {
@@ -487,7 +483,7 @@ impl TpmKeyFile {
         Self::from_asn1(asn1)
     }
 
-    fn to_asn1(&self) -> TpmKeyAsn1 {
+    fn to_asn1(&self) -> TpmKeyAsn1<&EncodedField> {
         let policy = (!self.policy.is_empty())
             .then(|| self.policy.iter().map(TpmKeyCommandAsn1::from).collect());
         let auth_policy = self
@@ -497,19 +493,19 @@ impl TpmKeyFile {
             key_type: self.kind.oid(),
             empty_auth: self.empty_auth.then_some(true),
             policy,
-            secret: self.secret().map(OctetString::from_slice),
+            secret: self.secret.as_ref(),
             auth_policy,
             description: self.description.as_deref().map(Utf8String::from),
             rsa_parent: self.rsa_parent.then_some(true),
             parent: self.parent.into(),
-            pubkey: OctetString::from_slice(self.public()),
-            privkey: OctetString::from_slice(self.private()),
+            pubkey: &self.public,
+            privkey: &self.private,
         }
     }
 
-    fn from_asn1(asn1: TpmKeyAsn1) -> Result<Self, TpmKeyError> {
-        let public_alg = tpm_public_alg(&asn1.pubkey).map_err(TpmKeyError::Unmarshal)?;
-        tpm_private(&asn1.privkey).map_err(TpmKeyError::Unmarshal)?;
+    fn from_asn1(asn1: TpmKeyAsn1<EncodedField>) -> Result<Self, TpmKeyError> {
+        let public_alg = tpm_public_alg(asn1.pubkey.bytes()).map_err(TpmKeyError::Unmarshal)?;
+        tpm_private(asn1.privkey.bytes()).map_err(TpmKeyError::Unmarshal)?;
 
         let kind = TpmKeyType::from_oid(asn1.key_type)?;
         kind.validate_algorithm(public_alg)?;
@@ -520,7 +516,7 @@ impl TpmKeyFile {
             return Err(TpmKeyError::InvalidParent(asn1.parent));
         }
 
-        kind.validate_secret(asn1.secret.as_deref())?;
+        kind.validate_secret(asn1.secret.as_ref().map(EncodedField::bytes))?;
 
         let policy = asn1
             .policy
@@ -541,14 +537,14 @@ impl TpmKeyFile {
 
         Ok(Self {
             kind,
-            public: EncodedField::copy(&asn1.pubkey),
-            private: EncodedField::copy(&asn1.privkey),
+            public: asn1.pubkey,
+            private: asn1.privkey,
             public_alg,
             parent: TpmHandle::new(asn1.parent),
             empty_auth: asn1.empty_auth.unwrap_or_default(),
             policy,
             auth_policy,
-            secret: asn1.secret.as_deref().map(EncodedField::copy),
+            secret: asn1.secret,
             description: asn1.description,
             rsa_parent: asn1.rsa_parent.unwrap_or_default(),
         })
