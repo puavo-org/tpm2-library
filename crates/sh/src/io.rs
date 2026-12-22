@@ -77,14 +77,35 @@ pub(crate) fn read_public_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn stage_private(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> Result<tempfile::TempPath> {
+    let dir = path.parent().context("missing output directory")?;
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let (file, staged) = tempfile::Builder::new()
+        .make_in(dir, create_private)?
+        .into_parts();
+    // On Windows, close the exclusive handle before TempPath tries to unlink it.
+    let mut file = file;
+    #[cfg(windows)]
+    crate::host::io::check_private_volume(&file)?;
+    write(&mut file)?;
+    Ok(staged)
+}
+
 /// Stage a new private file beside its destination.
 pub(crate) fn stage_binary(path: &Path, parts: &[&[u8]]) -> Result<tempfile::TempPath> {
-    let dir = path.parent().context("missing output directory")?;
-    let mut file = tempfile::Builder::new().make_in(dir, create_private)?;
-    for part in parts {
-        file.write_all(part)?;
-    }
-    Ok(file.into_temp_path())
+    stage_private(path, |file| {
+        for part in parts {
+            file.write_all(part)?;
+        }
+        Ok(())
+    })
 }
 
 pub(crate) fn write_new(path: &Path, parts: &[&[u8]]) -> Result<()> {
@@ -173,16 +194,12 @@ impl<'a> KeyOutput<'a> {
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => return Err(err.into()),
         }
-        let dir = path
-            .parent()
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let mut file = tempfile::Builder::new().make_in(dir, create_private)?;
-        file.write_all(data)?;
-        file.as_file().sync_all()?;
-        file.into_temp_path()
-            .persist(path)
-            .map_err(|err| err.error)?;
+        stage_private(path, |file| {
+            file.write_all(data)?;
+            file.sync_all()
+        })?
+        .persist(path)
+        .map_err(|err| err.error)?;
         Ok(())
     }
 }

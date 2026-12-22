@@ -11,10 +11,7 @@ pub(crate) fn open_transport() -> Result<TpmTbsDevice, TpmDeviceError> {
 
 pub(crate) fn create_private(path: &Path) -> io::Result<fs::File> {
     use std::{
-        os::windows::{
-            ffi::OsStrExt,
-            io::{AsRawHandle, FromRawHandle},
-        },
+        os::windows::{ffi::OsStrExt, io::FromRawHandle},
         ptr::null_mut,
     };
     use windows_sys::{
@@ -26,10 +23,7 @@ pub(crate) fn create_private(path: &Path) -> io::Result<fs::File> {
                 },
                 SECURITY_ATTRIBUTES,
             },
-            Storage::FileSystem::{
-                CREATE_NEW, CreateFileW, FILE_READ_ATTRIBUTES, GetVolumeInformationByHandleW,
-            },
-            System::SystemServices::FILE_PERSISTENT_ACLS,
+            Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_READ_ATTRIBUTES},
         },
         core::w,
     };
@@ -60,7 +54,7 @@ pub(crate) fn create_private(path: &Path) -> io::Result<fs::File> {
     };
     // SAFETY: The name and descriptor stay live through CreateFileW. Capture
     // its error before freeing the descriptor allocated by the converter.
-    let file = unsafe {
+    unsafe {
         let handle = CreateFileW(
             name.as_ptr(),
             GENERIC_WRITE | FILE_READ_ATTRIBUTES,
@@ -77,7 +71,15 @@ pub(crate) fn create_private(path: &Path) -> io::Result<fs::File> {
         };
         LocalFree(descriptor);
         result
-    }?;
+    }
+}
+
+pub(crate) fn check_private_volume(file: &fs::File) -> io::Result<()> {
+    use std::{os::windows::io::AsRawHandle, ptr::null_mut};
+    use windows_sys::Win32::{
+        Storage::FileSystem::GetVolumeInformationByHandleW,
+        System::SystemServices::FILE_PERSISTENT_ACLS,
+    };
     let mut flags = 0;
     // SAFETY: The file owns the live handle and only the flags are requested.
     if unsafe {
@@ -98,5 +100,5 @@ pub(crate) fn create_private(path: &Path) -> io::Result<fs::File> {
     if flags & FILE_PERSISTENT_ACLS == 0 {
         return Err(io::Error::other("output volume does not support file ACLs"));
     }
-    Ok(file)
+    Ok(())
 }
