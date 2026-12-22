@@ -39,6 +39,7 @@ session() {
 	cd -- "$work"
 	export TPM2SH_VTPM="$PWD/cache"
 	local ek ak nonce selection verdict
+	local max_event_log=$((16 * 1024 * 1024)) size
 
 	ek=$(tpm2sh create-primary --ek rsa-2048:sha256)
 	tpm2sh create "$ek" ecc-nist-p256:sha256:ecdsa -O ak.tpm \
@@ -52,7 +53,12 @@ session() {
 	read -r -t 90 -n 256 nonce selection
 	[[ $nonce =~ ^[0-9a-f]{32,128}$ && $selection =~ ^[a-z0-9:,+]{1,128}$ ]]
 	tpm2sh quote "$ak" --nonce "$nonce" --pcrs "$selection" -O quote.bin >&2
-	cp -- "$log" boot.log
+	head -c "$((max_event_log + 1))" -- "$log" > boot.log
+	size=$(wc -c < boot.log)
+	if (( size > max_event_log )); then
+		printf 'Event log exceeds 16 MiB\n' >&2
+		return 1
+	fi
 	send quote.bin
 	send boot.log
 	IFS= read -r -t 90 -n 16 verdict
