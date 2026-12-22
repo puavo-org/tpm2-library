@@ -606,12 +606,11 @@ macro_rules! tpm_dispatch {
                 cc: TpmCc,
                 response: &'a $crate::frame::TpmResponse,
             ) -> $crate::TpmResult<TpmResponseOutcome<'a>> {
+                response.validate(cc)?;
                 let rc = response.rc()?;
                 if !matches!(rc, $crate::data::TpmRc::Fmt0($crate::data::TpmRcBase::Success)) {
                     return Ok(TpmResponseOutcome::Rejected(rc));
                 }
-
-                response.validate(cc)?;
 
                 Ok(TpmResponseOutcome::Dispatched(match cc {
                     $(TpmCc::$variant => Self::$variant(response),)*
