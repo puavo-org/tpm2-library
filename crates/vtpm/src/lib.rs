@@ -47,9 +47,10 @@
 //! # Reconcile persistent objects
 //!
 //! [`VtpmCache::from_snapshot`] takes a map from every persistent handle on the
-//! TPM to its Name and removes records of missing or replaced objects together
-//! with their descendants. A partial snapshot removes valid records, so open
-//! the cache with [`VtpmCache::new`] when discovery fails.
+//! TPM to its Name. It removes missing or replaced records, keeping their
+//! transient descendants if another live persistent handle has the same Name.
+//! A partial snapshot removes valid records, so open the cache with
+//! [`VtpmCache::new`] when discovery fails.
 //! [`VtpmCache::remove`] deletes a record and its transient descendants from
 //! the cache and returns their handles, leaving the objects on the TPM.
 //!
@@ -347,14 +348,14 @@ pub struct VtpmCache<'a> {
     // Keep multi-kilobyte contexts out of spare buckets and table relocations.
     contexts: HashMap<TpmHandle, Box<VtpmKey>>,
 
-    /// Map from `Tpm2bName` to live handles.
-    handles: HashMap<Tpm2bName, TpmHandle>,
+    /// Cached handles grouped by Name.
+    handles: HashMap<Tpm2bName, Vec<TpmHandle>>,
 
-    /// Reverse index from virtual handles to the name they published in
-    /// `handles`. Two contexts may share a public area, and therefore a name, so
-    /// removals must only drop a mapping that still points back at the handle
-    /// being removed.
+    /// Name of every cached record, including duplicates.
     names: HashMap<TpmHandle, Tpm2bName>,
+
+    /// Live persistent handles reported by the caller, independent of cached records.
+    persistent_handles: HashMap<Tpm2bName, Vec<TpmHandle>>,
 
     /// Set of virtual handles, which must be persisted.
     dirty: BTreeSet<TpmHandle>,
@@ -391,7 +392,11 @@ impl<'a> VtpmCache<'a> {
         let mut cache = Self {
             contexts: HashMap::new(),
             names: HashMap::new(),
-            handles,
+            handles: HashMap::new(),
+            persistent_handles: handles
+                .into_iter()
+                .map(|(name, handle)| (name, vec![handle]))
+                .collect(),
             dirty: BTreeSet::new(),
             cache_dir,
             next_virtual_handle: TRANSIENT_START,
@@ -407,7 +412,8 @@ impl<'a> VtpmCache<'a> {
 
     /// Opens a cache using a complete snapshot of persistent handles and Names.
     /// Unlike [`Self::new`], this removes records for missing or replaced
-    /// persistent objects and their descendants. Never pass a partial snapshot.
+    /// persistent objects, keeping transient descendants if another live
+    /// persistent handle has the same Name. Never pass a partial snapshot.
     ///
     /// # Errors
     ///
@@ -421,7 +427,7 @@ impl<'a> VtpmCache<'a> {
             Self::check_persistent(handle)?;
         }
         let mut cache = Self::new(cache_dir, HashMap::new())?;
-        let stale: Vec<_> = cache
+        let mut stale: Vec<_> = cache
             .names
             .iter()
             .filter_map(|(&handle, name)| {
@@ -430,12 +436,21 @@ impl<'a> VtpmCache<'a> {
                 .then_some(handle)
             })
             .collect();
+        stale.sort_unstable();
+        for (handle, name) in snapshot {
+            cache
+                .persistent_handles
+                .entry(name)
+                .or_default()
+                .push(handle);
+        }
         for handle in stale {
             log::debug!("dropping stale persistent entry {handle:08x}");
-            cache.remove(handle)?;
-        }
-        for (handle, name) in snapshot {
-            cache.handles.entry(name).or_insert(handle);
+            if cache.persistent_handles.contains_key(&cache.names[&handle]) {
+                cache.remove_record(handle)?;
+            } else {
+                cache.remove(handle)?;
+            }
         }
         Ok(cache)
     }
@@ -448,42 +463,48 @@ impl<'a> VtpmCache<'a> {
         Ok(())
     }
 
-    /// Publishes `name` as the lookup key for `virtual_handle`.
-    ///
-    /// Any name previously published by this handle is retired first, so a
-    /// handle whose public area changed never leaves a dangling mapping behind.
     fn publish_name(&mut self, virtual_handle: TpmHandle, name: Tpm2bName) {
+        if self.names.get(&virtual_handle) == Some(&name) {
+            return;
+        }
         self.unpublish_name(virtual_handle);
-        self.handles.insert(name, virtual_handle);
+        self.handles.entry(name).or_default().push(virtual_handle);
         self.names.insert(virtual_handle, name);
     }
 
-    /// Retires the name published by `virtual_handle`.
-    ///
-    /// The `handles` entry is only dropped when it still resolves to this
-    /// handle. Contexts that share a public area therefore cannot delete each
-    /// other's mapping, and persistent handles supplied to [`Self::new`] are
-    /// left untouched.
     fn unpublish_name(&mut self, virtual_handle: TpmHandle) {
         let Some(name) = self.names.remove(&virtual_handle) else {
             return;
         };
 
-        if self.handles.get(&name) == Some(&virtual_handle) {
-            self.handles.remove(&name);
+        if let Entry::Occupied(mut entry) = self.handles.entry(name) {
+            entry.get_mut().retain(|&handle| handle != virtual_handle);
+            if entry.get().is_empty() {
+                entry.remove();
+            }
         }
     }
 
-    /// Resolves a TPM Name, including persistent handles without a cache record.
-    #[must_use]
-    pub fn handle_by_name(&self, name: &Tpm2bName) -> Option<TpmHandle> {
-        self.handles.get(name).copied()
+    fn cached_handle_by_name(&self, name: &Tpm2bName) -> Option<TpmHandle> {
+        self.handles.get(name)?.iter().copied().min()
     }
 
-    /// Returns the cached object published under this TPM Name.
+    fn persistent_handle_by_name(&self, name: &Tpm2bName) -> Option<TpmHandle> {
+        self.persistent_handles.get(name)?.iter().copied().min()
+    }
+
+    /// Resolves a TPM Name to the lowest cached handle with that Name, or to
+    /// the lowest known live persistent handle if no cached record matches.
+    #[must_use]
+    pub fn handle_by_name(&self, name: &Tpm2bName) -> Option<TpmHandle> {
+        self.cached_handle_by_name(name)
+            .or_else(|| self.persistent_handle_by_name(name))
+    }
+
+    /// Returns the cached object with the lowest handle under this TPM Name.
     #[must_use]
     pub fn find_by_name(&self, target_name: &Tpm2bName) -> Option<&VtpmKey> {
-        self.find_by_handle(self.handle_by_name(target_name)?)
+        self.find_by_handle(self.cached_handle_by_name(target_name)?)
     }
 
     /// Finds a VTPM key corresponding to a virtual handle.
@@ -517,7 +538,11 @@ impl<'a> VtpmCache<'a> {
         let mut visited = HashSet::new();
 
         if TpmHt::from_handle(target_handle.value()) == Some(TpmHt::Persistent)
-            && self.handles.values().any(|&h| h == target_handle)
+            && (self.contexts.contains_key(&target_handle)
+                || self
+                    .persistent_handles
+                    .values()
+                    .any(|handles| handles.contains(&target_handle)))
         {
             return Ok(vec![target_handle]);
         }
@@ -532,23 +557,27 @@ impl<'a> VtpmCache<'a> {
             };
             chain.push(current_virtual_handle);
 
-            if key.parent.object_type == TpmAlgId::Null {
+            if TpmHt::from_handle(current_virtual_handle.value()) == Some(TpmHt::Persistent)
+                || key.parent.object_type == TpmAlgId::Null
+            {
                 break;
             }
 
-            if let Some((&parent_virtual_handle, _)) = self
+            if let Some(parent_virtual_handle) = self
                 .contexts
                 .iter()
-                .find(|(_, parent_key)| parent_key.public == key.parent)
+                .filter_map(|(&handle, parent_key)| {
+                    (parent_key.public == key.parent).then_some(handle)
+                })
+                .min()
             {
                 current_virtual_handle = parent_virtual_handle;
             } else {
                 let parent_name = tpm_make_name(&key.parent)?;
                 let parent = self
-                    .handles
-                    .get(&parent_name)
+                    .persistent_handle_by_name(&parent_name)
                     .ok_or(VtpmError::ParentNotFound)?;
-                chain.push(*parent);
+                chain.push(parent);
                 break;
             }
         }
@@ -723,6 +752,13 @@ impl<'a> VtpmCache<'a> {
 
         let name = tpm_make_name(&key.public)?;
 
+        // A replaced record must not fall back to the old Name of this handle.
+        self.persistent_handles.retain(|known_name, handles| {
+            if *known_name != name {
+                handles.retain(|&known_handle| known_handle != handle);
+            }
+            !handles.is_empty()
+        });
         self.contexts.insert(handle, Box::new(key));
         self.publish_name(handle, name);
         self.dirty.insert(handle);
