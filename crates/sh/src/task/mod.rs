@@ -397,8 +397,8 @@ impl TaskState<'_> {
 
     /// Resolves an object Name to its virtual or physical handle.
     ///
-    /// Without a vTPM cache, the name is looked up from the persistent and
-    /// transient handles of the TPM.
+    /// Prefers `hint` if its Name is already known to match. Without a vTPM
+    /// cache, searches the hinted handle's class first.
     ///
     /// # Errors
     ///
@@ -407,15 +407,31 @@ impl TaskState<'_> {
         &self,
         device: &mut TpmDevice,
         name: &Tpm2bName,
+        hint: TpmHandle,
     ) -> Result<TpmHandle> {
         if let Some(cache) = &self.cache {
+            if cache.has_handle_with_name(hint, name) {
+                return Ok(hint);
+            }
             if let Some(handle) = cache.handle_by_name(name) {
                 return Ok(handle);
             }
         } else {
-            for class in [TpmHt::Persistent, TpmHt::Transient] {
+            let classes = if TpmHt::from_handle(hint.value()) == Some(TpmHt::Transient) {
+                [TpmHt::Transient, TpmHt::Persistent]
+            } else {
+                [TpmHt::Persistent, TpmHt::Transient]
+            };
+            for class in classes {
                 let names = fetch_device_names(device, class)?;
-                if let Some((&handle, _)) = names.iter().find(|(_, n)| *n == name) {
+                if names.get(&hint) == Some(name) {
+                    return Ok(hint);
+                }
+                if let Some(handle) = names
+                    .into_iter()
+                    .filter_map(|(handle, found)| (found == *name).then_some(handle))
+                    .min()
+                {
                     return Ok(handle);
                 }
             }
@@ -635,9 +651,17 @@ impl TaskState<'_> {
             log::warn!("PolicySecret uses handle hint {hint:08x} without an object Name");
             (hint, Auth::default())
         } else {
-            let vhandle = self.resolve_handle_by_name(device, &name)?;
+            let vhandle = self.resolve_handle_by_name(device, &name, hint)?;
             let handle = self.load_key_by_handle(device, vhandle)?;
-            self.names.insert(handle, name);
+            if vhandle == hint && self.cache.is_some() {
+                // The hint matched metadata, which may no longer describe the
+                // live object. Check it before using handle-specific auth.
+                let (public, live_name) = device.read_public(handle).map_err(device_err)?;
+                anyhow::ensure!(live_name == name, "object Name mismatch: {handle:08x}");
+                self.remember_object_name(handle, &public, live_name)?;
+            } else {
+                self.names.insert(handle, name);
+            }
             (handle, self.auth_for(vhandle))
         };
 
