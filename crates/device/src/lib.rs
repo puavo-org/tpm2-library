@@ -1145,6 +1145,9 @@ impl TpmHmacSession {
 }
 
 /// An active policy or trial session.
+///
+/// Cloning copies the local state but refers to the same TPM session. Flushing
+/// either copy invalidates the other; prefer borrowing the original session.
 #[derive(Debug, Clone)]
 #[must_use = "flush the session when it is no longer needed"]
 pub struct TpmPolicySession(TpmSessionState);
