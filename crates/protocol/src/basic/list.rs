@@ -135,10 +135,12 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
     }
 
     /// Returns an iterator over typed borrowed items.
+    /// Item errors are relative to the start of the list.
     #[must_use]
     pub fn items<T: TpmCast + ?Sized>(&self) -> TpmlIter<'_, T> {
         TpmlIter {
             buf: self.items_bytes(),
+            list_len: self.len(),
             remaining: self.count(),
             _marker: PhantomData,
         }
@@ -205,10 +207,11 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
         let count = Self::validate_header(buf)?;
         let mut cursor = &buf[TPML_COUNT_LEN..];
         for _ in 0..count {
-            let (_, tail) = T::cast_prefix_field(cursor)?;
+            let offset = buf.len() - cursor.len();
+            let (_, tail) = T::cast_prefix_field(cursor).map_err(|e| e.rebase(offset))?;
             if tail.len() > cursor.len() {
                 return Err(TpmError::IntegerTooLarge {
-                    offset: buf.len() - cursor.len(),
+                    offset,
                     value: crate::tpm_value(tail.len()),
                 });
             }
@@ -248,6 +251,7 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
 /// Borrowed iterator over a typed TPML item area.
 pub struct TpmlIter<'a, T: TpmCast + ?Sized> {
     buf: &'a [u8],
+    list_len: usize,
     remaining: usize,
     _marker: PhantomData<&'a T>,
 }
@@ -268,9 +272,10 @@ impl<'a, T: TpmCast + ?Sized> Iterator for TpmlIter<'a, T> {
                 Some(Ok(item))
             }
             Err(err) => {
+                let offset = self.list_len.saturating_sub(self.buf.len());
                 self.buf = &[];
                 self.remaining = 0;
-                Some(Err(err))
+                Some(Err(err.rebase(offset)))
             }
         }
     }
@@ -446,7 +451,8 @@ impl<T: TpmUnmarshal + Copy, const CAPACITY: usize> TpmUnmarshal for TpmList<T, 
         let mut list = Self::new();
 
         for _ in 0..count {
-            let (item, tail) = T::unmarshal(cursor)?;
+            let (item, tail) = T::unmarshal(cursor)
+                .map_err(|e| e.rebase(buffer.len().saturating_sub(cursor.len())))?;
             list.try_push(item)?;
             cursor = tail;
         }
