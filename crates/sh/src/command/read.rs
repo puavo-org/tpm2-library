@@ -18,7 +18,7 @@ use openssl::{
     pkey::{Id as PKeyId, PKey, Public},
     x509::X509,
 };
-use std::path::PathBuf;
+use std::{borrow::Cow, path::PathBuf};
 use strum::Display;
 use tabled::Tabled;
 use tpm2_crypto::{
@@ -52,7 +52,7 @@ struct HandleRow {
     #[tabled(rename = "CLASS")]
     class: HandleClass,
     #[tabled(rename = "DETAILS")]
-    details: String,
+    details: Cow<'static, str>,
 }
 
 /// Read memory and non-volatile storage.
@@ -285,7 +285,7 @@ impl Read {
             rows.push(HandleRow {
                 handle,
                 class: HandleClass::Persistent,
-                details: format!("{hierarchy}:{details}"),
+                details: format!("{hierarchy}:{details}").into(),
             });
         }
         Ok(())
@@ -302,7 +302,7 @@ impl Read {
             rows.push(HandleRow {
                 handle,
                 class: HandleClass::Transient,
-                details,
+                details: details.into(),
             });
         }
         Ok(())
@@ -334,7 +334,7 @@ impl Read {
             rows.push(HandleRow {
                 handle: vhandle,
                 class: HandleClass::Transient,
-                details: format!("{parent_str}:{details}"),
+                details: format!("{parent_str}:{details}").into(),
             });
         }
         Ok(())
@@ -353,7 +353,7 @@ impl Read {
                 rows.push(HandleRow {
                     handle,
                     class: HandleClass::Session,
-                    details: kind.to_owned(),
+                    details: Cow::Borrowed(kind),
                 });
             }
         }
@@ -369,7 +369,8 @@ impl Read {
             rows.push(HandleRow {
                 handle,
                 class: HandleClass::NvIndex,
-                details: Self::fetch_nv_details(session, device, handle).unwrap_or_default(),
+                details: Self::fetch_nv_details(session, device, handle)
+                    .map_or(Cow::Borrowed(""), Cow::Owned),
             });
         }
         Ok(())
