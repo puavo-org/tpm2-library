@@ -192,10 +192,10 @@ impl QemuListener {
     where
         E::Error: Into<Box<dyn Error + Send + Sync>>,
     {
-        let connection = self.accept(shutdown);
+        let connection = self.accept(shutdown)?;
         self.unlink()?;
         drop(self);
-        if let Some(control) = connection? {
+        if let Some(control) = connection {
             Qemu::from_stream(control)?.run(engine, shutdown)?;
         }
         Ok(())
@@ -210,14 +210,22 @@ impl QemuListener {
     }
 
     fn unlink(&mut self) -> Result<()> {
-        let Some(socket_id) = self.socket_id.take() else {
+        let Some(socket_id) = self.socket_id else {
             return Ok(());
         };
-        let current = fs::symlink_metadata(&self.path)?;
-        if !current.file_type().is_socket() || socket_id != (current.dev(), current.ino()) {
-            return Err(io::Error::other("control socket was replaced").into());
+        let removal = fs::symlink_metadata(&self.path).and_then(|current| {
+            if !current.file_type().is_socket() || socket_id != (current.dev(), current.ino()) {
+                self.socket_id = None;
+                return Err(io::Error::other("control socket was replaced"));
+            }
+            fs::remove_file(&self.path)
+        });
+        match removal {
+            Ok(()) => (),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => (),
+            Err(err) => return Err(err.into()),
         }
-        fs::remove_file(&self.path)?;
+        self.socket_id = None;
         Ok(())
     }
 }
