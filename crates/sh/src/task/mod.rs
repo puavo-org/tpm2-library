@@ -6,6 +6,7 @@ mod authorize;
 use std::{
     collections::{HashMap, HashSet},
     fmt,
+    io::Write,
     path::Path,
 };
 
@@ -170,32 +171,39 @@ impl TaskState<'_> {
         Ok(())
     }
 
-    /// Publishes a tracked transient object and returns the handle that refers
-    /// to it.
+    /// Writes and flushes the handle for a tracked transient object.
     ///
-    /// With a vTPM cache, the object context is saved to the cache and the
-    /// virtual handle is returned. Without a cache, the object is untracked so
-    /// that it stays loaded and its physical handle is returned.
+    /// With a vTPM cache, save the context before writing its virtual handle.
+    /// Without a cache, leave the object loaded only after its physical handle
+    /// is successfully delivered.
     ///
     /// # Errors
     ///
-    /// Returns an error if saving the context or a cache operation fails.
-    pub fn save_transient(
+    /// Returns an error if saving the context, updating the cache, or writing
+    /// or flushing the handle fails.
+    pub(crate) fn publish_transient(
         &mut self,
         device: &mut TpmDevice,
+        writer: &mut dyn Write,
         handle: TpmHandle,
         public: TpmtPublic,
         parent_public: TpmtPublic,
         policy: Vec<VtpmPolicyCommand>,
-    ) -> Result<TpmHandle> {
-        let Some(cache) = self.cache.as_mut() else {
-            self.untrack(handle);
-            return Ok(handle);
+    ) -> Result<()> {
+        let output_handle = if let Some(cache) = &mut self.cache {
+            let context = device.save_context(handle).map_err(device_err)?;
+            let vhandle = cache.save_transient(context, public, parent_public, policy)?;
+            cache.flush()?;
+            vhandle
+        } else {
+            handle
         };
-        let context = device.save_context(handle).map_err(device_err)?;
-        let handle = cache.save_transient(context, public, parent_public, policy)?;
-        cache.flush()?;
-        Ok(handle)
+        writeln!(writer, "{output_handle:08x}")?;
+        writer.flush()?;
+        if self.cache.is_none() {
+            self.untrack(handle);
+        }
+        Ok(())
     }
 
     /// Returns the authorization for a handle, or the default empty password.

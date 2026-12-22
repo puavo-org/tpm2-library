@@ -170,16 +170,14 @@ impl Task for Load {
         let object_handle = response.unmarshal::<TpmLoadResponse>()?.handles[0];
         task_state.track(device, object_handle)?;
 
-        let vhandle = task_state.save_transient(
+        task_state.publish_transient(
             device,
+            writer,
             object_handle,
             cmd.in_public.inner,
             parent_public,
             policy_blob,
-        )?;
-
-        writeln!(writer, "{vhandle:08x}")?;
-        Ok(())
+        )
     }
 
     #[cfg(target_os = "linux")]
