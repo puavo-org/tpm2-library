@@ -7,9 +7,9 @@ use crate::TpmKeyType;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum TpmKeyError {
-    /// Decoding ASN.1 DER encoded data failed.
+    /// Decoding ASN.1 BER encoded data failed.
     #[error("ASN.1 decode")]
-    Asn1Decode(#[from] rasn::der::de::DecodeError),
+    Asn1Decode(#[from] rasn::error::DecodeError),
 
     /// Encoding ASN.1 DER encoded data failed.
     #[error("ASN.1 encode")]

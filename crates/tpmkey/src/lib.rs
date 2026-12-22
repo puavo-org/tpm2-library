@@ -86,7 +86,11 @@ pub use policy::*;
 
 use crate::asn1::{TpmAuthPolicyAsn1, TpmKeyAsn1, TpmKeyCommandAsn1};
 use pem::{EncodeConfig, LineEnding, Pem};
-use rasn::types::{ObjectIdentifier, OctetString, Utf8String};
+use rasn::{
+    Codec,
+    error::DecodeError,
+    types::{ObjectIdentifier, OctetString, Utf8String},
+};
 use std::{borrow::Cow, fmt};
 use tpm2_protocol::{
     TpmMarshal, TpmSized, TpmWriter,
@@ -394,7 +398,7 @@ impl TpmKeyFile {
     /// Returns [`InvalidPemTag`](TpmKeyError::InvalidPemTag) when the PEM tag is
     /// not `TSS2 PRIVATE KEY`.
     /// Returns [`Asn1Decode`](TpmKeyError::Asn1Decode) when ASN.1
-    /// DER decoding fails.
+    /// BER decoding fails or the payload has bytes after the `TPMKey` value.
     /// Returns [`Unmarshal`](TpmKeyError::Unmarshal) when the embedded
     /// `TPM2B_PUBLIC` or `TPM2B_PRIVATE` is malformed.
     /// Returns [`InvalidOid`](TpmKeyError::InvalidOid) when the ASN.1 OID is not a
@@ -455,12 +459,12 @@ impl TpmKeyFile {
         rasn::der::encode(&asn1).map_err(TpmKeyError::Asn1Encode)
     }
 
-    /// Decodes a DER-encoded `TPMKey` file.
+    /// Decodes exactly one BER or DER `TPMKey` value.
     ///
     /// # Errors
     ///
     /// Returns [`Asn1Decode`](TpmKeyError::Asn1Decode) when ASN.1
-    /// DER decoding fails.
+    /// BER decoding fails or there are bytes after the `TPMKey` value.
     /// Returns [`Unmarshal`](TpmKeyError::Unmarshal) when the embedded
     /// `TPM2B_PUBLIC` or `TPM2B_PRIVATE` is malformed.
     /// Returns [`InvalidOid`](TpmKeyError::InvalidOid) when the ASN.1 OID is not a
@@ -476,7 +480,10 @@ impl TpmKeyFile {
     /// Returns [`InvalidParent`](TpmKeyError::InvalidParent) when `rsaParent`
     /// is set for a non-permanent parent handle.
     pub fn from_der(der_bytes: &[u8]) -> Result<Self, TpmKeyError> {
-        let asn1: TpmKeyAsn1 = rasn::ber::decode(der_bytes).map_err(TpmKeyError::Asn1Decode)?;
+        let (asn1, remainder) = rasn::ber::decode_with_remainder(der_bytes)?;
+        if !remainder.is_empty() {
+            return Err(DecodeError::unexpected_extra_data(remainder.len(), Codec::Ber).into());
+        }
         Self::from_asn1(asn1)
     }
 
