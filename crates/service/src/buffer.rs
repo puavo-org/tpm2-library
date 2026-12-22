@@ -30,6 +30,7 @@ impl Reply {
     }
 
     pub(crate) fn truncate(&mut self, len: usize) {
+        self.0[len..].zeroize();
         self.0.truncate(len);
     }
 
