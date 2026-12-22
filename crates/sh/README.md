@@ -61,14 +61,13 @@ $ tpm2sh algorithm
 
 See [tpm2sh(1)] for signing, sealing and trusted key examples.
 
-The [Bash attestation server](examples/attestation/server.sh) uses `tpm2sh`
-to challenge a client, enroll its attestation key, and verify its quote and
-boot log without a local TPM. On macOS, put GNU `realpath` and `base64`,
-`socat`, and OpenSSL on `PATH`.
+## Examples
 
-To test without TPM hardware, [run a software TPM](examples/finineon) with
-`tpm2sh serve` on a Linux host and use a QEMU guest as the client. The
-example also verifies a guest quote offline with a test CA.
+- [Remote attestation](examples/attestation): Enroll an attestation key and
+  verify a client's quote and boot log. Includes both Bash scripts and a
+  sequence diagram. The verifier needs no local TPM.
+- [Software TPM for QEMU](examples/finineon): Run `tpm2sh serve` on a Linux
+  host and verify a guest quote offline with a test CA.
 
 ## License
 

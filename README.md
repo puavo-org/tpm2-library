@@ -3,9 +3,10 @@
 Rust libraries for the Trusted Platform Module (TPM) 2.0 and [tpm2sh(1)],
 a command-line utility for Linux, macOS and Windows.
 
-[tpm2sh] covers installation and the first commands. [tpm2sh(1)] describes
-remote attestation, policies, kernel trusted keys and the internal software
-TPM for QEMU or the Linux vTPM proxy.
+[tpm2sh] covers installation and the first commands. The [remote attestation
+example](crates/sh/examples/attestation) shows the client and verifier
+exchange. [tpm2sh(1)] also describes policies, kernel trusted keys and the
+internal software TPM for QEMU or the Linux vTPM proxy.
 
 ## Libraries
 
