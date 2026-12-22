@@ -72,7 +72,7 @@ pub use hmac::TpmHmacAuth;
 pub use host::posix::transport::{TpmPosixDevice, TpmPosixDeviceBuilder};
 #[cfg(windows)]
 pub use host::windows::transport::TpmTbsDevice;
-pub use transport::{TpmStreamTransport, TpmTransport, read_frame, write_frame};
+pub use transport::{TpmStreamTransport, TpmTransport, read_frame, read_frame_or_eof, write_frame};
 
 use log::{debug, trace};
 use openssl::{error::ErrorStack, rand::rand_bytes};
@@ -796,22 +796,27 @@ impl TpmResponder {
     ///
     /// # Errors
     ///
-    /// Propagates transport errors except [`std::io::ErrorKind::UnexpectedEof`]
-    /// while receiving a command, which ends the loop with `Ok(())`.
+    /// Propagates errors from [`TpmTransport::recv_or_eof`] and
+    /// [`TpmTransport::send`]. With [`TpmStreamTransport`], a truncated frame
+    /// returns [`UnexpectedEof`](std::io::ErrorKind::UnexpectedEof).
     pub fn serve<H>(&mut self, mut handler: H) -> Result<(), TpmDeviceError>
     where
         H: FnMut(&[u8]) -> Vec<u8>,
     {
-        loop {
-            let response = match self.recv_command() {
-                Ok(command) => Zeroizing::new(handler(command)),
-                Err(TpmDeviceError::Io(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                    return Ok(());
-                }
-                Err(e) => return Err(e),
-            };
-            self.send_response(&response)?;
-        }
+        // Own the zeroizing buffer locally so it is wiped even on unwind.
+        let mut command = std::mem::take(&mut self.command);
+        command.as_mut_slice().zeroize();
+        let result = (|| {
+            while let Some(frame) = self.transport.recv_or_eof(&mut command)? {
+                let response = Zeroizing::new(handler(frame));
+                command.zeroize();
+                self.transport.send(&response)?;
+            }
+            Ok(())
+        })();
+        command.zeroize();
+        self.command = command;
+        result
     }
 }
 

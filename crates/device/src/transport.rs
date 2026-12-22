@@ -3,7 +3,7 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
 use crate::TpmDeviceError;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use tpm2_protocol::{TpmUnmarshal, basic::TpmUint32, constant::TPM_MAX_COMMAND_SIZE};
 use zeroize::Zeroize;
 
@@ -33,6 +33,29 @@ pub trait TpmTransport {
     /// [`Unmarshal`](crate::TpmDeviceError::Unmarshal) when the frame envelope
     /// is malformed.
     fn recv(&mut self, buf: &mut Vec<u8>) -> Result<(), TpmDeviceError>;
+
+    /// Receives one complete frame, borrowing it from `buf`, or returns `None` at EOF.
+    ///
+    /// The default treats any [`UnexpectedEof`](io::ErrorKind::UnexpectedEof)
+    /// from [`Self::recv`] as a disconnect. Transports that distinguish clean
+    /// EOF from a truncated frame should override this method.
+    ///
+    /// # Errors
+    ///
+    /// Propagates transport errors other than those treated as a disconnect.
+    fn recv_or_eof<'a>(
+        &mut self,
+        buf: &'a mut Vec<u8>,
+    ) -> Result<Option<&'a [u8]>, TpmDeviceError> {
+        match self.recv(buf) {
+            Ok(()) => Ok(Some(buf)),
+            Err(TpmDeviceError::Io(err)) if err.kind() == io::ErrorKind::UnexpectedEof => {
+                buf.zeroize();
+                Ok(None)
+            }
+            Err(err) => Err(err),
+        }
+    }
 }
 
 pub(crate) const TPM_HEADER_SIZE: usize = tpm2_protocol::frame::TPM_HEADER_SIZE as usize;
@@ -70,18 +93,45 @@ pub(crate) fn frame_size(header: &[u8]) -> Result<usize, TpmDeviceError> {
 /// [`InvalidFrameSize`](crate::TpmDeviceError::InvalidFrameSize) when the
 /// header declares an out-of-range size.
 pub fn read_frame<R: Read>(reader: &mut R, buf: &mut Vec<u8>) -> Result<(), TpmDeviceError> {
+    read_frame_or_eof(reader, buf)?
+        .map(|_| ())
+        .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof).into())
+}
+
+/// Reads one complete TPM frame, returning `None` on EOF before any frame byte.
+///
+/// Returns the frame borrowed from `buf`, or empties `buf` on EOF or error.
+///
+/// # Errors
+///
+/// Returns the same errors as [`read_frame`], except that a clean EOF is not
+/// an error. EOF within a header or body still returns `UnexpectedEof`.
+pub fn read_frame_or_eof<'a, R: Read>(
+    reader: &mut R,
+    buf: &'a mut Vec<u8>,
+) -> Result<Option<&'a [u8]>, TpmDeviceError> {
     buf.as_mut_slice().zeroize();
     buf.resize(TPM_HEADER_SIZE, 0);
-    let result = reader
-        .read_exact(buf)
-        .map_err(TpmDeviceError::Io)
-        .and_then(|()| {
-            let size = frame_size(buf)?;
-            buf.resize(size, 0);
-            reader.read_exact(&mut buf[TPM_HEADER_SIZE..])?;
-            Ok(())
-        });
-    result.inspect_err(|_| buf.zeroize())
+    let result = (|| {
+        let count = loop {
+            match reader.read(buf) {
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => (),
+                result => break result?,
+            }
+        };
+        if count == 0 {
+            return Ok(None);
+        }
+        reader.read_exact(&mut buf[count..])?;
+        let size = frame_size(buf)?;
+        buf.resize(size, 0);
+        reader.read_exact(&mut buf[TPM_HEADER_SIZE..])?;
+        Ok(Some(size))
+    })();
+    if !matches!(result, Ok(Some(_))) {
+        buf.zeroize();
+    }
+    result.map(|size| size.map(|size| &buf[..size]))
 }
 
 /// Writes one complete marshaled TPM frame to a blocking stream and flushes it.
@@ -124,5 +174,12 @@ impl<S: Read + Write> TpmTransport for TpmStreamTransport<S> {
 
     fn recv(&mut self, buf: &mut Vec<u8>) -> Result<(), TpmDeviceError> {
         read_frame(&mut self.stream, buf)
+    }
+
+    fn recv_or_eof<'a>(
+        &mut self,
+        buf: &'a mut Vec<u8>,
+    ) -> Result<Option<&'a [u8]>, TpmDeviceError> {
+        read_frame_or_eof(&mut self.stream, buf)
     }
 }

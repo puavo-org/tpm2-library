@@ -67,7 +67,7 @@ use std::{
     time::Duration,
     vec::Vec,
 };
-use tpm2_device::{TpmDeviceError, read_frame, write_frame};
+use tpm2_device::{TpmDeviceError, read_frame_or_eof, write_frame};
 use tpm2_protocol::{
     TpmError,
     constant::TPM_MAX_COMMAND_SIZE,
@@ -361,9 +361,9 @@ impl Qemu {
                     return Ok(());
                 }
             } else if let Some(data) = &mut self.data {
-                match read_frame(data, &mut frame) {
-                    Ok(()) => {
-                        let reply = service.dispatch(engine, &frame, &mut response)?;
+                match read_frame_or_eof(data, &mut frame) {
+                    Ok(Some(command)) => {
+                        let reply = service.dispatch(engine, command, &mut response)?;
                         frame.zeroize();
                         write_frame(data, reply)?;
                         response.as_mut_slice().zeroize();
@@ -373,11 +373,7 @@ impl Qemu {
                         write_frame(data, &reply)?;
                         self.data = None;
                     }
-                    Err(TpmDeviceError::Io(err))
-                        if err.kind() == std::io::ErrorKind::UnexpectedEof =>
-                    {
-                        self.data = None;
-                    }
+                    Ok(None) => self.data = None,
                     Err(err) => return Err(err.into()),
                 }
             }
