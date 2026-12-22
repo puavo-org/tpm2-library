@@ -59,11 +59,14 @@ impl Daemon {
         drop(ready_reader);
         setsid().context("cannot create a session")?;
         chdir("/").context("cannot change directory to /")?;
-        if let Some(path) = &pid_file {
-            fs::write(path, format!("{}\n", process::id()))
+        let mut daemon = Self { pid_file: None };
+        if let Some(path) = pid_file {
+            let mut file = File::create_new(&path)
+                .with_context(|| format!("cannot create {}", path.display()))?;
+            let path = daemon.pid_file.insert(path);
+            writeln!(file, "{}", process::id())
                 .with_context(|| format!("cannot write {}", path.display()))?;
         }
-        let daemon = Self { pid_file };
         dup2_stdin(&null)?;
         dup2_stdout(&null)?;
         // SAFETY: The identifier is a static C string.
