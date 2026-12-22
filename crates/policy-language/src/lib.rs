@@ -55,9 +55,10 @@
 //!
 //! # PCR values
 //!
-//! [`TpmPolicyContextBuilder::with_pcr_bank`] supplies the PCR values of a
-//! bank. Every bank must have the same number of registers. A PCR without a
-//! value results in [`TpmPolicyError::MissingPcrDigest`].
+//! [`TpmPolicyContextBuilder::with_pcr_bank`] supplies the known PCR values of
+//! a bank. Banks may be sparse; the highest configured index determines the
+//! selection width. Compiling without an explicit digest requires a value for
+//! every selected PCR, or returns [`TpmPolicyError::MissingPcrDigest`].
 //! [`TpmPolicyContext::parse_pcr_selection`] converts a selection such as
 //! `sha256:0,7+sha384:2` without reading PCRs.
 //!
@@ -138,19 +139,24 @@ impl TpmPolicyContext {
     }
 
     /// Takes ownership of resolved Names and PCR banks without rebuilding the maps.
+    /// The highest configured index determines the selection width for all banks.
     ///
     /// # Errors
     ///
-    /// Returns [`TpmPolicyError::PcrCountMismatch`] if the banks differ in size.
+    /// Returns [`TpmPolicyError::PcrIndexTooLarge`] if a configured index exceeds
+    /// the maximum supported by the TPM PCR selection bitmap.
     pub fn new(
         names: HashMap<TpmHandle, Tpm2bName>,
         pcrs: HashMap<TpmAlgId, HashMap<u32, Tpm2bDigest>>,
     ) -> Result<Self, TpmPolicyError> {
-        let mut banks = pcrs.values();
-        let pcr_count = banks.next().map_or(0, HashMap::len);
-        if banks.any(|bank| bank.len() != pcr_count) {
-            return Err(TpmPolicyError::PcrCountMismatch);
-        }
+        let pcr_count = if let Some(index) = pcrs.values().flat_map(HashMap::keys).copied().max() {
+            if index >= u32::from(TPM_PCR_SELECT_MAX) * 8 {
+                return Err(TpmPolicyError::PcrIndexTooLarge);
+            }
+            index as usize + 1
+        } else {
+            0
+        };
 
         Ok(Self {
             names,
@@ -190,7 +196,7 @@ impl TpmPolicyContextBuilder {
         self
     }
 
-    /// Adds or replaces a PCR bank.
+    /// Adds or replaces the known PCR values for a bank.
     #[must_use]
     pub fn with_pcr_bank<I>(mut self, alg: TpmAlgId, pcrs: I) -> Self
     where
@@ -204,8 +210,8 @@ impl TpmPolicyContextBuilder {
     ///
     /// # Errors
     ///
-    /// Returns [`TpmPolicyError::PcrCountMismatch`] if the PCR banks have
-    /// different numbers of registers.
+    /// Returns [`TpmPolicyError::PcrIndexTooLarge`] if a configured index exceeds
+    /// the maximum supported by the TPM PCR selection bitmap.
     pub fn build(self) -> Result<TpmPolicyContext, TpmPolicyError> {
         TpmPolicyContext::new(self.names, self.pcrs)
     }
