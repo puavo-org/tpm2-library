@@ -125,14 +125,16 @@ where
 fn private_component<const N: usize>(
     value: &openssl::bn::BigNumRef,
 ) -> Result<tpm2_protocol::basic::TpmBuffer<N>, TpmCryptoError> {
+    // Round up without the signed addition in `BigNumRef::num_bytes`.
+    let len = value.num_bits().cast_unsigned().div_ceil(8) as usize;
+    let max = N.min(usize::from(u16::MAX));
+    let invalid_size = TpmCryptoError::InvalidPrivateKeySize { len, max };
+    if len > max {
+        return Err(invalid_size);
+    }
+
     let bytes = zeroize::Zeroizing::new(value.to_vec());
-    bytes
-        .as_slice()
-        .try_into()
-        .map_err(|_| TpmCryptoError::InvalidPrivateKeySize {
-            len: bytes.len(),
-            max: N,
-        })
+    bytes.as_slice().try_into().map_err(|_| invalid_size)
 }
 
 /// Computes an object's Name from its public area.
