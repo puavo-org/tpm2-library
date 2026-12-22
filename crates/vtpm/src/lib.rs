@@ -50,8 +50,8 @@
 //! TPM to its Name and removes records of missing or replaced objects together
 //! with their descendants. A partial snapshot removes valid records, so open
 //! the cache with [`VtpmCache::new`] when discovery fails.
-//! [`VtpmCache::remove`] deletes a record and its descendants from the cache
-//! and returns their handles, leaving the objects on the TPM.
+//! [`VtpmCache::remove`] deletes a record and its transient descendants from
+//! the cache and returns their handles, leaving the objects on the TPM.
 //!
 //! # Files and limits
 //!
@@ -557,7 +557,10 @@ impl<'a> VtpmCache<'a> {
         Ok(chain)
     }
 
-    /// Removes a cached object and its descendants in breadth-first order.
+    /// Removes a cached object and its transient descendants, returning their
+    /// handles in breadth-first order. Persistent objects are independent roots
+    /// and must be removed separately. Deletion works from the leaves towards
+    /// the root so that a partial failure can be retried from the same handle.
     ///
     /// # Errors
     ///
@@ -570,12 +573,18 @@ impl<'a> VtpmCache<'a> {
 
         let mut children = HashMap::<Tpm2bName, Vec<TpmHandle>>::new();
         for (child, key) in self.key_iter() {
-            if child != handle && key.parent.object_type != TpmAlgId::Null {
+            if child != handle
+                && TpmHt::from_handle(child.value()) == Some(TpmHt::Transient)
+                && key.parent.object_type != TpmAlgId::Null
+            {
                 children
                     .entry(tpm_make_name(&key.parent)?)
                     .or_default()
                     .push(child);
             }
+        }
+        for siblings in children.values_mut() {
+            siblings.sort_unstable();
         }
 
         // Use the Name to find candidates and compare public areas before deletion.
@@ -588,13 +597,23 @@ impl<'a> VtpmCache<'a> {
                     candidates.extract_if(.., |child| self.contexts[child].parent == key.public),
                 );
             }
-            key.delete(self.cache_dir)?;
-            self.contexts.remove(&next);
-            self.dirty.remove(&next);
-            self.unpublish_name(next);
             index += 1;
         }
+
+        for &next in handles.iter().rev() {
+            self.remove_record(next)?;
+        }
         Ok(handles)
+    }
+
+    fn remove_record(&mut self, handle: TpmHandle) -> Result<(), VtpmError> {
+        if let Some(key) = self.contexts.get(&handle) {
+            key.delete(self.cache_dir)?;
+            self.contexts.remove(&handle);
+            self.dirty.remove(&handle);
+            self.unpublish_name(handle);
+        }
+        Ok(())
     }
 
     /// Flushes all dirty contexts to disk.
