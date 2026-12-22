@@ -226,14 +226,19 @@ impl TpmExternalKey for TpmRsaExternalKey {
 impl TpmRsaExternalKey {
     /// Generates a SHA-256 credential seed and encrypts it with RSA-OAEP.
     ///
+    /// Leaves `seed` unchanged on error.
+    ///
     /// # Errors
     /// Returns an error if generation, encryption or TPM encoding fails.
     pub fn credential_seed(
         &self,
         seed: &mut [u8; 32],
     ) -> Result<Tpm2bEncryptedSecret, TpmCryptoError> {
-        rand_bytes(seed)?;
-        self.oaep(MessageDigest::sha256(), seed, b"IDENTITY\0")
+        let mut generated = Zeroizing::new([0; 32]);
+        rand_bytes(&mut generated[..])?;
+        let secret = self.oaep(MessageDigest::sha256(), &generated[..], b"IDENTITY\0")?;
+        seed.copy_from_slice(&generated[..]);
+        Ok(secret)
     }
 
     /// Performs RSA-OAEP.

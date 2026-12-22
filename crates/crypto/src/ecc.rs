@@ -314,12 +314,15 @@ impl TpmExternalKey for TpmEccExternalKey {
 impl TpmEccExternalKey {
     /// Derives a SHA-256 credential seed and returns the ephemeral public point.
     ///
+    /// Leaves `seed` unchanged on error.
+    ///
     /// # Errors
     /// Returns an error if key agreement, derivation or TPM encoding fails.
     pub fn credential_seed(
         &self,
         seed: &mut [u8; 32],
     ) -> Result<Tpm2bEncryptedSecret, TpmCryptoError> {
+        // The seed fits in one SHA-256 block, which KDFe only copies on success.
         self.ecdh(TpmHash::Sha256, seed, b"IDENTITY")
     }
 
@@ -363,6 +366,7 @@ impl TpmEccExternalKey {
             .map_err(TpmCryptoError::Openssl)?;
         let mut z = Zeroizing::new([0; MAX_ECC_KEY_BYTES]);
         let len = deriver.derive(&mut *z).map_err(TpmCryptoError::Openssl)?;
+        let secret = Self::encrypted_secret(&ephemeral)?;
         name_alg.kdfe_into(
             &z[..len],
             label,
@@ -371,7 +375,7 @@ impl TpmEccExternalKey {
             seed.len() * 8,
             seed,
         )?;
-        Self::encrypted_secret(&ephemeral)
+        Ok(secret)
     }
 }
 
