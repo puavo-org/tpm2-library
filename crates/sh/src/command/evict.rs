@@ -7,7 +7,7 @@ use crate::{
     handle::{PersistentHandle, TransientHandle},
     task::TaskContext,
 };
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use argh::FromArgs;
 
 /// Make a transient object persistent.
@@ -35,31 +35,10 @@ impl Task for Evict {
         let persistent = self.persistent.into();
         let loaded = task_state.load_key_by_handle(dev, transient)?;
 
-        let cached = task_state
-            .cache
-            .as_ref()
-            .map(|cache| {
-                cache
-                    .find_by_handle(transient)
-                    .map(|key| {
-                        (
-                            key.public().clone(),
-                            key.parent().clone(),
-                            key.policy().to_vec(),
-                        )
-                    })
-                    .ok_or_else(|| anyhow!("unknown handle: {}", self.transient))
-            })
-            .transpose()?;
-
         task_state.evict_control(dev, loaded, persistent)?;
 
-        if let Some(cache) = task_state.cache.as_mut()
-            && let Some((public, parent, policy)) = cached
-        {
-            cache.save_persistent(persistent, public, parent, policy)?;
-            cache.flush()?;
-            cache.remove(transient)?;
+        if let Some(cache) = &mut task_state.cache {
+            cache.promote_transient(transient, persistent)?;
         }
         Ok(())
     }

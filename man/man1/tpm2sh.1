@@ -434,6 +434,7 @@ On Windows, the file has an owner-only access control list (ACL).
 .TP
 .BI "evict " "transient persistent"
 Save a persistent copy of the transient object at the specified handle.
+With a cache, retire the transient record and keep its descendants.
 .TP
 .BI "delete " pattern
 Flush matching sessions and transient objects, evict matching persistent

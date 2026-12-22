@@ -852,6 +852,41 @@ impl<'a> VtpmCache<'a> {
         Ok(())
     }
 
+    /// Moves a cached transient object's metadata to its new persistent handle.
+    ///
+    /// Call this only after `TPM2_EvictControl` makes the object persistent.
+    /// Flushes the persistent record before retiring only the transient record;
+    /// descendants refer to the parent by public area and do not need rewriting.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the source record is missing, either handle has the
+    /// wrong type, or saving or retiring a record fails.
+    pub fn promote_transient(
+        &mut self,
+        transient: TpmHandle,
+        persistent: TpmHandle,
+    ) -> Result<(), VtpmError> {
+        let ht = transient.as_bytes()[0];
+        if ht != TpmHt::Transient.value() {
+            return Err(VtpmError::InvalidHandleType(ht));
+        }
+        let key = self
+            .find_by_handle(transient)
+            .ok_or(VtpmError::HandleNotFound(transient))?;
+        self.save_persistent(
+            persistent,
+            key.public.clone(),
+            key.parent.clone(),
+            key.policy.clone(),
+        )?;
+        self.flush()?;
+        // Persist the rename before unlinking the transient record.
+        #[cfg(unix)]
+        File::open(self.cache_dir)?.sync_all()?;
+        self.remove_record(transient)
+    }
+
     /// Marks a context as dirty.
     pub fn mark_dirty(&mut self, handle: TpmHandle) {
         self.dirty.insert(handle);
