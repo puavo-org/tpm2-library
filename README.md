@@ -25,8 +25,8 @@ The `dispatcher` feature requires `alloc` and the host adapters require `std`.
 
 ## Build
 
-Run `make` with Rust and the OpenSSL development files installed.
-For the library documentation, run `cargo doc --workspace --no-deps`.
+Run `make` with Rust 1.95 or later, `pkg-config`, and the OpenSSL development
+files. Build the library documentation with `cargo doc --workspace --no-deps`.
 
 On Linux, build `tpm2sh` with AWS-LC instead of OpenSSL:
 
