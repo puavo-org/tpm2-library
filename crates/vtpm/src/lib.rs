@@ -24,17 +24,17 @@
 //! ```
 //!
 //! [`VtpmCache::new`] creates the directory if needed. Its second argument maps
-//! Names to persistent handles. An empty map skips the comparison with live
-//! objects.
+//! Names to known persistent handles without reconciling records.
 //!
 //! # Save and reload a transient object
 //!
 //! 1. Run `TPM2_ContextSave` on the loaded object and pass the context, the
 //!    public areas of the object and its parent and the replay policy to
 //!    [`VtpmCache::save_transient`].
-//! 2. Call [`VtpmCache::flush`] before handing the returned virtual handle to
-//!    another process. Dropping the cache only logs write failures. A failed
-//!    flush keeps the previous record and can be retried.
+//! 2. Call [`VtpmCache::flush`] to check for write errors, then drop the cache
+//!    before handing the returned virtual handle to another process. Dropping
+//!    the cache only logs write failures. A failed flush keeps the previous
+//!    record and can be retried.
 //! 3. Reopen the directory and call [`VtpmCache::find_by_handle`] or
 //!    [`VtpmCache::find_by_name`]. [`VtpmCache::fetch_ancestors`] lists the
 //!    handles from the root to the requested object.
@@ -46,15 +46,24 @@
 //!
 //! # Reconcile persistent objects
 //!
-//! [`VtpmCache::from_snapshot`] takes a map from every persistent handle on the
-//! TPM to its Name. It removes missing or replaced records, keeping their
-//! transient descendants if another live persistent handle has the same Name.
-//! A partial snapshot removes valid records, so open the cache with
-//! [`VtpmCache::new`] when discovery fails.
+//! [`VtpmCache::reconcile_persistent`] takes a map from every persistent handle
+//! on the TPM to its Name. It removes missing or replaced records, keeping
+//! their transient descendants if another live persistent handle has the
+//! same Name. Open the cache before collecting the snapshot to serialize
+//! discovery with other users of the same cache.
+//! [`VtpmCache::from_snapshot`] is for callers that already have a snapshot and
+//! can ensure it is still current. Do not reconcile if discovery fails: a
+//! partial snapshot removes valid records.
 //! [`VtpmCache::remove`] deletes a record and its transient descendants from
 //! the cache and returns their handles, leaving the objects on the TPM.
 //!
 //! # Files and limits
+//!
+//! Opening the cache takes an exclusive advisory lock on `.lock` until the
+//! cache is dropped, including its final flush. A second open fails immediately
+//! instead of waiting. Use a private, writable directory on a filesystem that
+//! supports file locking. Do not remove or replace `.lock` while the cache may
+//! be in use.
 //!
 //! Each file is named after the eight-digit handle, for example
 //! `80000000.bin`. A record holds at most 16 KiB, including the context, the
@@ -69,9 +78,11 @@ mod policy;
 
 pub use policy::*;
 
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::{
     collections::{BTreeSet, HashMap, HashSet, hash_map::Entry},
-    fs::{self, File},
+    fs::{self, File, TryLockError},
     io::{self, Read, Write},
     mem::size_of,
     path::{Path, PathBuf},
@@ -284,6 +295,20 @@ impl VtpmKey {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum VtpmError {
+    /// Another instance already holds the cache lock.
+    #[error("vTPM cache is already in use: {0}")]
+    CacheBusy(PathBuf),
+
+    /// The cache lock file could not be opened or locked.
+    #[error("cannot open or acquire exclusive advisory lock at {path}")]
+    CacheLock {
+        /// Path to the lock file.
+        path: PathBuf,
+        /// Underlying open or lock error, including unsupported file locking.
+        #[source]
+        source: io::Error,
+    },
+
     /// A cryptographic operation failed.
     #[error("crypto")]
     Crypto(#[from] TpmCryptoError),
@@ -365,6 +390,9 @@ pub struct VtpmCache<'a> {
 
     /// Next available virtual handle.
     next_virtual_handle: u32,
+
+    // Drop last, after teardown and the other fields. Leave the file in place.
+    _lock: File,
 }
 
 impl<'a> VtpmCache<'a> {
@@ -374,10 +402,10 @@ impl<'a> VtpmCache<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`Io`](crate::VtpmError::Io) when reading the cache directory
-    /// or cache files fails.
-    /// Returns [`Marshal`](crate::VtpmError::Marshal) when cleaning up a stale
-    /// context fails.
+    /// Returns [`VtpmError::CacheBusy`] if the cache is already open (without
+    /// waiting) or [`VtpmError::CacheLock`] if opening or locking the lock file
+    /// fails. Returns [`VtpmError::Io`] if creating or reading the directory or
+    /// reading cache records fails.
     /// Returns [`InvalidHandleType`](crate::VtpmError::InvalidHandleType) if
     /// the provided handles map contains non-persistent handles.
     pub fn new(
@@ -389,6 +417,7 @@ impl<'a> VtpmCache<'a> {
         }
 
         fs::create_dir_all(cache_dir)?;
+        let lock = Self::lock_directory(cache_dir)?;
         let mut cache = Self {
             contexts: HashMap::new(),
             names: HashMap::new(),
@@ -400,6 +429,7 @@ impl<'a> VtpmCache<'a> {
             dirty: BTreeSet::new(),
             cache_dir,
             next_virtual_handle: TRANSIENT_START,
+            _lock: lock,
         };
         cache.load()?;
 
@@ -410,24 +440,69 @@ impl<'a> VtpmCache<'a> {
         Ok(cache)
     }
 
+    fn lock_directory(cache_dir: &Path) -> Result<File, VtpmError> {
+        let path = cache_dir.join(".lock");
+        let mut options = File::options();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let file = options.open(&path).map_err(|source| VtpmError::CacheLock {
+            path: path.clone(),
+            source,
+        })?;
+        match file.try_lock() {
+            Ok(()) => Ok(file),
+            Err(TryLockError::WouldBlock) => Err(VtpmError::CacheBusy(cache_dir.to_path_buf())),
+            Err(TryLockError::Error(source)) => Err(VtpmError::CacheLock { path, source }),
+        }
+    }
+
     /// Opens a cache using a complete snapshot of persistent handles and Names.
-    /// Unlike [`Self::new`], this removes records for missing or replaced
-    /// persistent objects, keeping transient descendants if another live
-    /// persistent handle has the same Name. Never pass a partial snapshot.
+    /// Unlike [`Self::new`], this removes stale records as described by
+    /// [`Self::reconcile_persistent`]. Never pass a partial or stale snapshot.
+    /// To collect it under the cache lock, open the cache with [`Self::new`]
+    /// and then reconcile it.
     ///
     /// # Errors
     ///
-    /// Returns an error for non-persistent handles or if opening the cache or
-    /// removing stale records fails.
+    /// Returns an error for non-persistent handles, if opening the cache fails
+    /// (including [`VtpmError::CacheBusy`] on contention), or if removing stale
+    /// records fails.
     pub fn from_snapshot(
         cache_dir: &'a Path,
         snapshot: HashMap<TpmHandle, Tpm2bName>,
     ) -> Result<Self, VtpmError> {
-        for &handle in snapshot.keys() {
-            Self::check_persistent(handle)?;
-        }
+        Self::check_snapshot(&snapshot)?;
         let mut cache = Self::new(cache_dir, HashMap::new())?;
-        let mut stale: Vec<_> = cache
+        cache.apply_snapshot(snapshot)?;
+        Ok(cache)
+    }
+
+    /// Replaces the known live persistent handles and removes stale records.
+    /// Descendants are kept if another live persistent handle has the same Name.
+    /// Collect the complete snapshot while this cache holds its directory lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for non-persistent handles or if removing stale records
+    /// fails.
+    pub fn reconcile_persistent(
+        &mut self,
+        snapshot: HashMap<TpmHandle, Tpm2bName>,
+    ) -> Result<(), VtpmError> {
+        Self::check_snapshot(&snapshot)?;
+        self.apply_snapshot(snapshot)
+    }
+
+    fn check_snapshot(snapshot: &HashMap<TpmHandle, Tpm2bName>) -> Result<(), VtpmError> {
+        snapshot
+            .keys()
+            .copied()
+            .try_for_each(Self::check_persistent)
+    }
+
+    fn apply_snapshot(&mut self, snapshot: HashMap<TpmHandle, Tpm2bName>) -> Result<(), VtpmError> {
+        let mut stale: Vec<_> = self
             .names
             .iter()
             .filter_map(|(&handle, name)| {
@@ -437,22 +512,22 @@ impl<'a> VtpmCache<'a> {
             })
             .collect();
         stale.sort_unstable();
+        self.persistent_handles.clear();
         for (handle, name) in snapshot {
-            cache
-                .persistent_handles
+            self.persistent_handles
                 .entry(name)
                 .or_default()
                 .push(handle);
         }
         for handle in stale {
             log::debug!("dropping stale persistent entry {handle:08x}");
-            if cache.persistent_handles.contains_key(&cache.names[&handle]) {
-                cache.remove_record(handle)?;
+            if self.persistent_handles.contains_key(&self.names[&handle]) {
+                self.remove_record(handle)?;
             } else {
-                cache.remove(handle)?;
+                self.remove(handle)?;
             }
         }
-        Ok(cache)
+        Ok(())
     }
 
     fn check_persistent(handle: TpmHandle) -> Result<(), VtpmError> {

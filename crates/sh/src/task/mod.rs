@@ -98,9 +98,9 @@ pub struct TaskState<'a> {
 impl<'a> TaskContext<'a> {
     /// Creates a task context and validates cached persistent handles.
     ///
-    /// If a TPM device is available, this scans persistent entries in the vTPM
-    /// cache and drops those that no longer exist in the TPM or whose public
-    /// area has changed.
+    /// If a TPM device and cache are available, this collects the persistent
+    /// Names under the cache lock and drops cached entries that no longer exist
+    /// in the TPM or whose public area has changed.
     ///
     /// # Errors
     ///
@@ -112,13 +112,14 @@ impl<'a> TaskContext<'a> {
         progress: Option<Box<dyn TaskStateProgress>>,
         auth_map: HashMap<TpmHandle, Auth>,
     ) -> Result<Self> {
-        let cache = match (cache_dir, device.as_deref_mut()) {
-            (Some(dir), Some(dev)) => {
-                let names = fetch_device_names(dev, TpmHt::Persistent)?;
-                Some(VtpmCache::from_snapshot(dir, names)?)
+        let cache = if let Some(dir) = cache_dir {
+            let mut cache = VtpmCache::new(dir, HashMap::new())?;
+            if let Some(dev) = device.as_deref_mut() {
+                cache.reconcile_persistent(fetch_device_names(dev, TpmHt::Persistent)?)?;
             }
-            (Some(dir), None) => Some(VtpmCache::new(dir, HashMap::new())?),
-            (None, _) => None,
+            Some(cache)
+        } else {
+            None
         };
         let state = TaskState {
             cache,

@@ -79,6 +79,12 @@ Save contexts in
 .I directory
 and assign virtual handles to transient objects.
 Create the directory if necessary.
+Use a private, writable directory on a filesystem that supports advisory
+file locking.
+A command fails immediately if another instance is using the same cache.
+Do not remove or replace the
+.B .lock
+file while the cache may be in use.
 .TP
 .BI "\-A, \-\-auth " auth
 Authorize an existing handle.
