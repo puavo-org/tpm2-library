@@ -24,13 +24,13 @@ pub(crate) struct Daemon {
 
 impl Daemon {
     /// Fork and return in the child once it has a new session, `/` as its
-    /// working directory, its PID in `pid_file` and standard streams on
-    /// `/dev/null`. The parent exits with status 0 when the child is ready.
-    /// Otherwise it waits for the child to report the failure on the
-    /// original standard error and exits with status 1.
+    /// working directory, its PID in `pid_file`, a signal handler installed,
+    /// and standard streams on `/dev/null`. The parent exits with status 0
+    /// when the child is ready. Otherwise it waits for the child to report the
+    /// failure on the original standard error and exits with status 1.
     ///
-    /// The caller must be single-threaded and must have finished all setup
-    /// that the invoker waits for.
+    /// The caller must be single-threaded and must have finished all other
+    /// setup that the invoker waits for.
     pub(crate) fn detach(pid_file: Option<&Path>) -> Result<Self> {
         let null = File::options()
             .read(true)
@@ -67,6 +67,7 @@ impl Daemon {
             writeln!(file, "{}", process::id())
                 .with_context(|| format!("cannot write {}", path.display()))?;
         }
+        crate::handle_signals()?;
         dup2_stdin(&null)?;
         dup2_stdout(&null)?;
         // SAFETY: The identifier is a static C string.

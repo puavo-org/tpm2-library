@@ -94,7 +94,6 @@ impl Serve {
             return endpoint.run(&mut service);
         }
         let _daemon = Daemon::detach(self.pid_file.as_deref())?;
-        crate::handle_signals()?;
         endpoint
             .run(&mut service)
             .inspect_err(|err| log::error!("{err:#}"))

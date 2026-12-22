@@ -265,7 +265,7 @@ fn log_builder() -> env_logger::Builder {
 /// Set [`TEARDOWN`] on SIGINT, SIGTERM or SIGHUP.
 ///
 /// The handler runs on its own thread, so `serve` installs it only after
-/// detaching from the terminal.
+/// forking, before the child reports readiness.
 fn handle_signals() -> Result<()> {
     ctrlc::set_handler(|| TEARDOWN.store(true, Ordering::Relaxed))
         .context("cannot install the signal handler")
