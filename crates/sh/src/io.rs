@@ -13,7 +13,7 @@ use std::{
 
 use tpm2_protocol::{TpmError, TpmMarshal, TpmSized, TpmWriter, constant::TPM_MAX_COMMAND_SIZE};
 use tpm2_tpmkey::TpmKeyFile;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 // PEM and DER containers can include descriptions and multiple policy paths.
 const MAX_KEY_INPUT: usize = 64 * 1024;
@@ -36,6 +36,7 @@ pub(crate) fn read_file_input(input: Option<&Path>, limit: usize) -> Result<Zero
         if start != 0 {
             bytes.copy_within(start..start + len, 0);
         }
+        bytes[len..].zeroize();
         bytes.truncate(len);
     }
     ensure!(bytes.len() <= limit, "input exceeds {limit} bytes");
