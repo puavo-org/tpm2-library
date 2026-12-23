@@ -90,11 +90,13 @@ impl VtpmPolicyCommand {
             | TpmCommandView::PolicyCpHash(_)
             | TpmCommandView::PolicyNameHash(_)
             | TpmCommandView::PolicyTemplate(_)
-            | TpmCommandView::PolicyNvWritten(_) => parameters()?.to_vec(),
-            TpmCommandView::PolicyAuthValue(_)
+            | TpmCommandView::PolicyNvWritten(_)
+            | TpmCommandView::PolicyAuthValue(_)
             | TpmCommandView::PolicyPassword(_)
             | TpmCommandView::PolicyGetDigest(_)
-            | TpmCommandView::PolicyPhysicalPresence(_) => Vec::new(),
+            | TpmCommandView::PolicyPhysicalPresence(_) => {
+                return Self::from_parts(cc, parameters()?);
+            }
             TpmCommandView::PolicySecret(_) => {
                 let inner = command
                     .unmarshal::<TpmPolicySecretCommand>()
