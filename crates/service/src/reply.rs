@@ -3,6 +3,7 @@
 
 use tpm2_protocol::{
     TpmError,
+    constant::TPM_MAX_COMMAND_SIZE,
     data::{TpmRc, TpmRcBase, TpmSt},
     frame::{TPM_HEADER_SIZE, TpmResponse},
 };
@@ -41,17 +42,20 @@ impl TpmOutcome {
                         value: 0,
                     });
                 }
-                buffer.zeroize();
                 let frame = Self::status_frame(rc);
                 buffer[..frame.len()].copy_from_slice(&frame);
                 frame.len()
             }
         };
-        let bytes = buffer.get(..len).ok_or(TpmError::BufferOverflow {
-            offset: 0,
-            needed: len,
-            available: buffer.len(),
-        })?;
+        let (bytes, unused) = buffer
+            .split_at_mut_checked(len)
+            .ok_or(TpmError::BufferOverflow {
+                offset: 0,
+                needed: len,
+                available: TPM_MAX_COMMAND_SIZE,
+            })?;
+        // An engine may use the rest of the response as scratch space.
+        unused.zeroize();
         if bytes == Self::status_frame(TpmRc::Fmt0(TpmRcBase::BadTag)) {
             return Ok(len);
         }

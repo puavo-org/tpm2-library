@@ -120,6 +120,7 @@ impl TpmService {
     /// Execute one complete command and return the validated prefix of `response`.
     /// TPM rejections, including invalid command envelopes, are wire replies.
     /// Only the first [`TPM_MAX_COMMAND_SIZE`] bytes of `response` are used.
+    /// Scratch bytes after the reply in that region are wiped before return.
     ///
     /// # Errors
     /// Reject a smaller buffer before invoking the engine. An engine failure or

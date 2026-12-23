@@ -154,9 +154,11 @@ impl NamedPipe {
                     TpmServiceError::Protocol(err) => err.into(),
                 });
             command.zeroize();
-            let written = reply.map(|reply| write_frame(&mut self.0, reply));
-            response.zeroize();
-            match written? {
+            let reply = reply?;
+            let len = reply.len();
+            let written = write_frame(&mut self.0, reply);
+            response[..len].zeroize();
+            match written {
                 Ok(()) => (),
                 Err(TpmDeviceError::Io(err)) if cancelled(&err) => break,
                 Err(TpmDeviceError::Io(err)) if disconnected(&err) => {

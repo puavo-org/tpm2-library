@@ -183,7 +183,7 @@ impl VtpmProxy {
                     io::Error::new(io::ErrorKind::WriteZero, "short vTPM proxy reply").into(),
                 );
             }
-            response.zeroize();
+            response[..written].zeroize();
         }
         Ok(())
     }

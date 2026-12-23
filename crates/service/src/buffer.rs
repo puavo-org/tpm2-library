@@ -30,8 +30,6 @@ impl Reply {
     }
 
     pub(crate) fn truncate(&mut self, len: usize) {
-        // The engine may have written past the end of the validated reply.
-        self.0[len..].zeroize();
         self.0.truncate(len);
     }
 

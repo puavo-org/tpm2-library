@@ -428,8 +428,9 @@ impl Qemu {
                     Ok(Some(command)) => {
                         let reply = service.dispatch(engine, command, &mut response)?;
                         frame.zeroize();
+                        let len = reply.len();
                         write_frame(data, reply)?;
-                        response.as_mut_slice().zeroize();
+                        response[..len].zeroize();
                     }
                     Err(TpmDeviceError::InvalidFrameSize(_)) => {
                         let reply = TpmOutcome::status_frame(TpmRc::Fmt0(TpmRcBase::CommandSize));
