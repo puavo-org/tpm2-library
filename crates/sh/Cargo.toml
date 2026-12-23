@@ -60,12 +60,16 @@ ureq = { version = "~3.5.2", default-features = false, features = ["rustls-no-pr
 x509-cert = { version = "0.2.5", default-features = false, features = ["pem", "std"] }
 zeroize.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 kdl = { version = "6.7", default-features = false, features = ["span"] }
 libc = "0.2.177"
+rustix = { version = "1.1", features = ["fs", "process"] }
+tpm2-service = { workspace = true, features = ["qemu"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 rand = { version = "0.10", default-features = false, optional = true }
-rustix = { version = "1.1", features = ["fs", "process", "stdio"] }
-tpm2-service = { workspace = true, features = ["qemu", "vtpm-proxy"] }
+rustix = { version = "1.1", features = ["stdio"] }
+tpm2-service = { workspace = true, features = ["vtpm-proxy"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [

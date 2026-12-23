@@ -84,7 +84,7 @@ impl Service {
         }
     }
 
-    #[cfg(feature = "selftest")]
+    #[cfg(all(target_os = "linux", feature = "selftest"))]
     pub(crate) fn selftest() -> anyhow::Result<Self> {
         let profile = include_str!("../../examples/finineon/profile.kdl").parse()?;
         Ok(Self::new(profile, ObjectStore::default()))

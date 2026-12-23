@@ -1,7 +1,8 @@
 # tpm2sh
 
 [tpm2sh(1)] manages TPM 2.0 keys, seals data and verifies attestations.
-On Linux it can also serve a software TPM to QEMU or the kernel.
+It can also serve a software TPM to QEMU on Linux and macOS or to the
+kernel vTPM proxy on Linux.
 
 ## Installation
 

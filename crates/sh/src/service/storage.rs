@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jarkko Sakkinen
 
 use super::{ObjectStore, Profile, Service};
-use crate::{host::service::storage::StateDirectory, io::read_bounded};
+use crate::{host::storage::StateDirectory, io::read_bounded};
 use anyhow::{Context, Result};
 use std::path::Path;
 use tpm2_protocol::{data::TpmRc, frame::TpmCommand};

@@ -117,7 +117,7 @@ pub enum Command {
     Seal(Seal),
     #[cfg(all(target_os = "linux", feature = "selftest"))]
     Selftest(crate::selftest::Selftest),
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     Serve(crate::serve::Serve),
     Sign(Sign),
     Unseal(Unseal),
@@ -149,7 +149,7 @@ impl Command {
             Self::Selftest(_) => {
                 return Err(anyhow::anyhow!("invalid input: selftest cannot be nested"));
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             Self::Serve(_) => {
                 return Err(anyhow::anyhow!("invalid input: serve cannot be nested"));
             }

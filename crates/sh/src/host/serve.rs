@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (c) 2026 Jarkko Sakkinen
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::TEARDOWN;
+use crate::service::PersistentService;
+use anyhow::{Context, Result};
+#[cfg(target_os = "linux")]
+use std::io::{self, Write};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::path::Path;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use tpm2_service::qemu::{Qemu, QemuListener};
+#[cfg(target_os = "linux")]
+use tpm2_service::vtpm_proxy::VtpmProxy;
+
+pub(crate) enum Endpoint {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    Qemu(QemuListener),
+    #[cfg(target_os = "linux")]
+    VtpmProxy(VtpmProxy),
+}
+
+impl Endpoint {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn qemu(socket: &Path) -> Result<Self> {
+        let listener = Qemu::listen(socket)
+            .with_context(|| format!("cannot listen on {}", socket.display()))?;
+        Ok(Self::Qemu(listener))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn vtpm_proxy() -> Result<Self> {
+        let (proxy, device) = VtpmProxy::create().context("cannot create TPM via /dev/vtpmx")?;
+        writeln!(io::stdout().lock(), "/dev/tpm{}", device.number)?;
+        Ok(Self::VtpmProxy(proxy))
+    }
+
+    pub(crate) fn run(self, service: &mut PersistentService) -> Result<()> {
+        match self {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Self::Qemu(listener) => listener.serve(service, &TEARDOWN).context("serving QEMU"),
+            #[cfg(target_os = "linux")]
+            Self::VtpmProxy(proxy) => proxy
+                .run(service, &TEARDOWN)
+                .context("serving Linux vTPM proxy"),
+        }
+    }
+}

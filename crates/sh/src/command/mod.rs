@@ -32,11 +32,11 @@ pub use algorithm::*;
 pub use common::*;
 pub use create::*;
 pub use create_primary::*;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use credential::AttestationKey;
 pub use credential::{Activate, Challenge, Enroll};
 pub use delete::*;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use ek::{ECC_EK_CERT, EndorsementKey, RSA_EK_CERT};
 pub use evict::*;
 pub use extend::*;

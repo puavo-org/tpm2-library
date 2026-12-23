@@ -50,13 +50,10 @@ and
 .B seal \-\-approve
 do not open a TPM.
 .P
-On Linux,
 .B serve
-runs the internal software TPM for QEMU or the kernel vTPM proxy without
-opening the host TPM.
-It runs in the foreground unless
-.B \-\-daemon
-is given.
+runs the internal software TPM without opening the host TPM. It serves QEMU
+on Linux and macOS and the kernel vTPM proxy on Linux. Only Linux supports
+.BR \-\-daemon .
 .P
 The resource manager releases transient objects when the device closes.
 To use a transient handle across invocations, give each command the same
@@ -519,8 +516,7 @@ and
 " | \-\-vtpm\-proxy) " \
 "[\-\-ca\-cert " file " \-\-ca\-key " file "] " \
 "[\-\-daemon [\-\-pid\-file " file "]] " profile
-Run the internal software TPM on Linux with either a QEMU socket or the
-kernel vTPM proxy.
+Run the internal software TPM. Choose one endpoint supported by the host.
 Read a KDL profile of up to 16 KiB, such as
 .IR crates/sh/examples/finineon/profile.kdl .
 The profile requires three blocks named after TPM2_GetCapability categories:
@@ -589,8 +585,7 @@ The profile must enable CreatePrimary, PolicySecret and NV_Read.
 The server issues one low-range EK certificate per enabled key family.
 The certificate records the manufacturer ID, vendor string as the TPM model
 and both firmware words as the TPM version.
-The server discards the CA key before opening the socket or creating the
-TPM device.
+The server discards the CA key before opening the endpoint.
 Omit both options on subsequent starts.
 .IP
 Read the DER certificates from NV indices 01c00002 (RSA) and 01c0000a (ECC)
@@ -598,8 +593,9 @@ using the index or owner handle with an empty password.
 The indices are write-locked.
 Without provisioning, the indices are absent.
 .IP
-The server creates and locks the state directory. You must own it and
-other users must not have write access.
+The server creates and locks the state directory. Use a private path
+with no permissions or ACLs that let other users modify it or read its
+contents.
 .B serve
 rejects
 .B \-\-vtpm
@@ -612,9 +608,12 @@ Protect the file and backups: they contain unencrypted hierarchy keys.
 Use a new directory when changing the profile or state format. Whitespace,
 comments and node order do not affect profile identity.
 .IP
-For
-.BR \-s " or " \-\-socket ,
-choose an unused Unix socket path in a private directory.
+On Linux and macOS, use
+.BR \-s " or " \-\-socket
+with an unused Unix socket path in a private directory.
+On macOS, the socket's parent directory must belong to the current user
+and have no group or other permission bits. Do not grant access through
+ACLs.
 The owner-only socket accepts one QEMU connection and is then unlinked.
 The server exits on disconnect or shutdown.
 Use
@@ -635,7 +634,7 @@ is valid only with
 .BR \-\-socket .
 Stopping the server removes both device nodes.
 .IP
-With
+On Linux, with
 .BR \-d " or " \-\-daemon ,
 the server opens its state and starts listening on the socket or creates
 the device before it detaches from the terminal.
@@ -1123,6 +1122,16 @@ Use
 instead of
 .B tpm\-crb
 for the TIS interface.
+On an Apple Silicon Mac, choose a socket in a directory created with
+.B mkdir \-m 700
+and omit
+.BR \-\-daemon .
+Keep the server running in one terminal. In another terminal, use
+.B qemu\-system\-aarch64
+with
+.BR "\-machine virt" ,
+.B "\-device tpm\-tis\-device,tpmdev=tpm0"
+and an ARM64 guest and firmware.
 Run
 .B tpm2sh read \-\-pcrs sha256:0
 inside the guest to check the connection.

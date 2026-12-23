@@ -7,11 +7,10 @@
 //! Device commands use a Unix character device or Windows TPM Base Services.
 //! A context directory lets later invocations reuse a virtual handle.
 //!
-//! On Linux, `serve` connects the software TPM to QEMU or the kernel vTPM
-//! proxy through `tpm2-service`. Its state directory holds persistent TPM keys.
-//! With `--daemon`, it detaches from the terminal once it is ready and logs to
-//! syslog. The optional `selftest` command runs the same software TPM in
-//! process without opening a socket or device.
+//! `serve` exposes a persistent software TPM to QEMU on Linux and macOS.
+//! Linux also supports the kernel vTPM proxy and can detach as a daemon. The
+//! optional Linux `selftest` command runs the same software TPM in process
+//! without opening a socket or device.
 
 #![deny(clippy::all)]
 #![deny(clippy::pedantic)]
@@ -25,9 +24,9 @@ pub mod io;
 pub mod pcr;
 #[cfg(all(target_os = "linux", feature = "selftest"))]
 mod selftest;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod serve;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod service;
 pub mod task;
 
@@ -83,9 +82,9 @@ fn main() -> process::ExitCode {
         return process::ExitCode::SUCCESS;
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let serve = matches!(cli.command, Some(cli::Command::Serve(_)));
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let serve = false;
     let result = execute_cli(cli);
     if TEARDOWN.load(Ordering::Relaxed) && !serve {
@@ -189,7 +188,7 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
         .as_ref()
         .context(UsageError("missing command; try 'tpm2sh --help'"))?;
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let cli::Command::Serve(serve) = command {
         ensure!(
             cli.vtpm.is_none() && cli.auth.is_empty(),
