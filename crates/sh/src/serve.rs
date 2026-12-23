@@ -25,6 +25,10 @@ use std::path::PathBuf;
     target_os = "macos",
     argh(usage = "[options] --state <dir> --socket <path> <profile>")
 )]
+#[cfg_attr(
+    windows,
+    argh(usage = "[options] --state <dir> --pipe <name> <profile>")
+)]
 pub struct Serve {
     /// chip profile (KDL file)
     #[argh(positional)]
@@ -40,6 +44,10 @@ pub struct Serve {
     /// QEMU control socket
     #[argh(option, short = 's', arg_name = "path")]
     socket: PathBuf,
+    #[cfg(windows)]
+    /// local named pipe (name only, without the pipe namespace prefix)
+    #[argh(option, arg_name = "name")]
+    pipe: String,
     #[cfg(target_os = "linux")]
     /// create a Linux TPM device instead of a socket
     #[argh(switch)]
@@ -100,6 +108,8 @@ impl Serve {
         };
         #[cfg(target_os = "macos")]
         let endpoint = Endpoint::qemu(&self.socket);
+        #[cfg(windows)]
+        let endpoint = Endpoint::pipe(&self.pipe);
         endpoint
     }
 
@@ -119,11 +129,14 @@ impl Serve {
                 .context("cannot install the logger")?;
             crate::handle_signals()?;
         }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let startup_clear = self.startup_clear;
+        #[cfg(windows)]
+        let startup_clear = true;
         let directory = &self.state;
         let issuer = self.ca_cert.as_deref().zip(self.ca_key.as_deref());
-        let mut service =
-            PersistentService::open(directory, self.startup_clear, profile, issuer)
-                .with_context(|| format!("cannot open TPM state in {}", directory.display()))?;
+        let mut service = PersistentService::open(directory, startup_clear, profile, issuer)
+            .with_context(|| format!("cannot open TPM state in {}", directory.display()))?;
         let endpoint = self.endpoint()?;
         #[cfg(target_os = "linux")]
         if self.daemon {

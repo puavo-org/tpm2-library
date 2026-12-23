@@ -4,13 +4,14 @@
 
 //! Manage TPM 2.0 objects, policies, and measurements on Linux, macOS and Windows.
 //!
-//! Device commands use a Unix character device or Windows TPM Base Services.
-//! A context directory lets later invocations reuse a virtual handle.
+//! Device commands use a Unix character device, Windows TPM Base Services, or
+//! a local Windows named pipe. A context directory lets later invocations reuse
+//! a virtual handle.
 //!
-//! `serve` exposes a persistent software TPM to QEMU on Linux and macOS.
-//! Linux also supports the kernel vTPM proxy and can detach as a daemon. The
-//! optional Linux `selftest` command runs the same software TPM in process
-//! without opening a socket or device.
+//! `serve` exposes a persistent software TPM to QEMU on Linux and macOS or to
+//! local named pipe clients on Windows. Linux also supports the kernel vTPM
+//! proxy and can detach as a daemon. The optional Linux `selftest` command
+//! runs the same software TPM in process without opening a socket or device.
 
 #![deny(clippy::all)]
 #![deny(clippy::pedantic)]
@@ -24,9 +25,9 @@ pub mod io;
 pub mod pcr;
 #[cfg(all(target_os = "linux", feature = "selftest"))]
 mod selftest;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod serve;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod service;
 pub mod task;
 
@@ -82,9 +83,9 @@ fn main() -> process::ExitCode {
         return process::ExitCode::SUCCESS;
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let serve = matches!(cli.command, Some(cli::Command::Serve(_)));
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let serve = false;
     let result = execute_cli(cli);
     if TEARDOWN.load(Ordering::Relaxed) && !serve {
@@ -188,11 +189,16 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
         .as_ref()
         .context(UsageError("missing command; try 'tpm2sh --help'"))?;
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     if let cli::Command::Serve(serve) = command {
         ensure!(
             cli.vtpm.is_none() && cli.auth.is_empty(),
             UsageError("serve takes neither --vtpm nor --auth")
+        );
+        #[cfg(windows)]
+        ensure!(
+            cli.pipe.is_none(),
+            UsageError("specify the listen pipe after serve")
         );
         return serve.run();
     }
@@ -239,12 +245,15 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
         let device_path = device_path.as_deref().context(UsageError(
             "specify a TPM device with --device or TPM2SH_DEVICE",
         ))?;
-        let transport = host::io::open_transport(
-            #[cfg(unix)]
-            device_path,
-        )
-        .map_err(device_err)?;
-        let mut device = TpmDevice::new(Box::new(transport));
+        #[cfg(unix)]
+        let mut device = TpmDevice::new(Box::new(
+            host::io::open_transport(device_path).map_err(device_err)?,
+        ));
+        #[cfg(windows)]
+        let mut device = TpmDevice::new(match cli.pipe.as_deref() {
+            Some(pipe) => Box::new(host::pipe::NamedPipe::connect(pipe)?),
+            None => Box::new(host::io::open_transport().map_err(device_err)?),
+        });
         run_task(
             command,
             Some(&mut device),

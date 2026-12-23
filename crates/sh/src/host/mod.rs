@@ -19,9 +19,11 @@ mod posix {
 #[cfg(windows)]
 mod windows {
     pub mod io;
+    pub mod pipe;
+    pub mod storage;
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) mod serve;
 
 #[cfg(target_os = "linux")]
@@ -31,4 +33,4 @@ pub(crate) use posix::io;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use posix::storage;
 #[cfg(windows)]
-pub(crate) use windows::io;
+pub(crate) use windows::{io, pipe, storage};

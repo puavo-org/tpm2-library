@@ -4,6 +4,7 @@ tpm2sh \- manage TPM 2.0 objects and measurements or serve a software TPM
 .SH SYNOPSIS
 .SY tpm2sh
 .OP \-d device
+.OP \-\-pipe name
 .OP \-\-vtpm directory
 .RB [ \-A
 .IR auth ]...
@@ -13,7 +14,7 @@ tpm2sh \- manage TPM 2.0 objects and measurements or serve a software TPM
 .SY tpm2sh
 .B serve
 .BI "\-\-state " directory
-.BI "(\-\-socket " path " [\-\-startup\-clear] | \-\-vtpm\-proxy)"
+.BI "(\-\-socket " path " [\-\-startup\-clear] | \-\-vtpm\-proxy | \-\-pipe " name ")"
 .BI "[\-\-ca\-cert " file " \-\-ca\-key " file "]"
 .RB [ \-\-daemon
 .RB [ \-\-pid\-file
@@ -52,7 +53,8 @@ do not open a TPM.
 .P
 .B serve
 runs the internal software TPM without opening the host TPM. It serves QEMU
-on Linux and macOS and the kernel vTPM proxy on Linux. Only Linux supports
+on Linux and macOS, the kernel vTPM proxy on Linux, and local named pipe
+clients on Windows. Only Linux supports
 .BR \-\-daemon .
 .P
 The resource manager releases transient objects when the device closes.
@@ -70,6 +72,10 @@ On Unix, open the TPM character device at
 .IR device .
 Overrides
 .BR TPM2SH_DEVICE .
+.TP
+.BI "\-\-pipe " name
+On Windows, connect to the local software TPM pipe with this name instead of
+using TBS. Give the same name as on the server, without a pipe path prefix.
 .TP
 .BI "\-\-vtpm " directory
 Save contexts in
@@ -513,7 +519,7 @@ and
 .BR \-A .
 .TP
 .BI "serve \-\-state " directory " (\-\-socket " path " [\-\-startup\-clear]" \
-" | \-\-vtpm\-proxy) " \
+" | \-\-vtpm\-proxy | \-\-pipe " name ") " \
 "[\-\-ca\-cert " file " \-\-ca\-key " file "] " \
 "[\-\-daemon [\-\-pid\-file " file "]] " profile
 Run the internal software TPM. Choose one endpoint supported by the host.
@@ -595,7 +601,8 @@ Without provisioning, the indices are absent.
 .IP
 The server creates and locks the state directory. Use a private path
 with no permissions or ACLs that let other users modify it or read its
-contents.
+contents. On Windows, let the server create the directory on a drive
+with persistent ACLs, such as NTFS.
 .B serve
 rejects
 .B \-\-vtpm
@@ -633,6 +640,13 @@ The kernel starts the TPM, so
 is valid only with
 .BR \-\-socket .
 Stopping the server removes both device nodes.
+.IP
+On Windows, use
+.BI "\-\-pipe " name
+with a local pipe name, without a path prefix. Only the server owner can
+connect. The TPM starts when the server starts, and the server accepts
+successive clients until stopped. This endpoint is not a QEMU backend and
+does not register with TBS.
 .IP
 On Linux, with
 .BR \-d " or " \-\-daemon ,
@@ -1140,6 +1154,13 @@ If Linux reports
 and starts the TPM manually, add
 .B \-\-startup\-clear
 to the server command on the next launch.
+.SS Serve a local software TPM on Windows
+Run the server in one terminal and read a PCR from another terminal as the
+same user:
+.EX
+tpm2sh serve \-\-state .\evirtual\-tpm \-\-pipe test\-tpm profile.kdl
+tpm2sh \-\-pipe test\-tpm read \-\-pcrs sha256:0
+.EE
 .SS Sign a file with an ECDSA key
 Create a signing key and restrict its use to TPM2_Sign:
 .P

@@ -76,6 +76,10 @@ pub struct TopLevel {
     /// TPM device path
     #[argh(option, short = 'd', from_str_fn(parse_path))]
     pub device: Option<PathBuf>,
+    #[cfg(windows)]
+    /// connect to a local software TPM named pipe instead of Windows TBS
+    #[argh(option, arg_name = "name")]
+    pub pipe: Option<String>,
 
     /// context directory (default: TPM2SH_VTPM)
     #[argh(option, arg_name = "directory", from_str_fn(parse_path))]
@@ -117,7 +121,7 @@ pub enum Command {
     Seal(Seal),
     #[cfg(all(target_os = "linux", feature = "selftest"))]
     Selftest(crate::selftest::Selftest),
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     Serve(crate::serve::Serve),
     Sign(Sign),
     Unseal(Unseal),
@@ -149,7 +153,7 @@ impl Command {
             Self::Selftest(_) => {
                 return Err(anyhow::anyhow!("invalid input: selftest cannot be nested"));
             }
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             Self::Serve(_) => {
                 return Err(anyhow::anyhow!("invalid input: serve cannot be nested"));
             }

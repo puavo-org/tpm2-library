@@ -1,8 +1,8 @@
 # tpm2sh
 
 [tpm2sh(1)] manages TPM 2.0 keys, seals data and verifies attestations.
-It can also serve a software TPM to QEMU on Linux and macOS or to the
-kernel vTPM proxy on Linux.
+It can also serve a software TPM to QEMU on Linux and macOS, the Linux
+kernel vTPM proxy, or a local named pipe on Windows.
 
 ## Installation
 
@@ -48,8 +48,9 @@ Expand-Archive $zip -DestinationPath .
 .\tpm2sh\tpm2sh.exe algorithm
 ```
 
-TPM commands require TPM Base Services and may be restricted by Windows
-policy. Save secrets on a volume with persistent ACLs, such as NTFS.
+TPM commands use TPM Base Services by default and may be restricted by
+Windows policy. Use `--pipe` to connect to a local `tpm2sh serve` instance
+instead. Save secrets on a volume with persistent ACLs, such as NTFS.
 
 ## Usage
 

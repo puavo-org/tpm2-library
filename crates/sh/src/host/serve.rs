@@ -3,6 +3,8 @@
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::TEARDOWN;
+#[cfg(windows)]
+use crate::host::pipe::NamedPipe;
 use crate::service::PersistentService;
 use anyhow::{Context, Result};
 #[cfg(target_os = "linux")]
@@ -19,6 +21,8 @@ pub(crate) enum Endpoint {
     Qemu(QemuListener),
     #[cfg(target_os = "linux")]
     VtpmProxy(VtpmProxy),
+    #[cfg(windows)]
+    Pipe(NamedPipe),
 }
 
 impl Endpoint {
@@ -36,6 +40,11 @@ impl Endpoint {
         Ok(Self::VtpmProxy(proxy))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn pipe(name: &str) -> Result<Self> {
+        NamedPipe::listen(name).map(Self::Pipe)
+    }
+
     pub(crate) fn run(self, service: &mut PersistentService) -> Result<()> {
         match self {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -44,6 +53,8 @@ impl Endpoint {
             Self::VtpmProxy(proxy) => proxy
                 .run(service, &TEARDOWN)
                 .context("serving Linux vTPM proxy"),
+            #[cfg(windows)]
+            Self::Pipe(pipe) => pipe.serve(service).context("serving Windows named pipe"),
         }
     }
 }
