@@ -17,6 +17,9 @@ use std::{
     time::Duration,
 };
 
+#[cfg(all(test, target_os = "linux", feature = "aws-lc-fips"))]
+mod https;
+
 struct Endpoint;
 
 impl Endpoint {
