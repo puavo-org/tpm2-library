@@ -58,11 +58,18 @@ for file in "${artifacts[@]}"; do
 		assets+=("$name")
 	done
 	printf '%s\n' "$commit" | cmp -s - "$work/$file.commit" || die "Wrong commit: $file"
-	(cd "$work" && shasum -a 256 "$file" | cmp -s - "$file.sha256") || die "Wrong checksum: $file"
 done
-(cd "$work" && shasum -a 256 "${assets[@]}") | jq -Rn '
+(cd "$work" && shasum -a 256 "${assets[@]}") > "$work/checksums"
+while IFS= read -r checksum; do
+	file=${checksum#*  }
+	case "$file" in
+		*.sha256|*.commit) continue ;;
+	esac
+	printf '%s\n' "$checksum" | cmp -s - "$work/$file.sha256" || die "Wrong checksum: $file"
+done < "$work/checksums"
+jq -Rn '
 	[inputs | split("  ") | {key: .[1], value: ("sha256:" + .[0])}] | from_entries
-' > "$work/expected.json"
+' < "$work/checksums" > "$work/expected.json"
 
 check_tag() {
 	local remote
