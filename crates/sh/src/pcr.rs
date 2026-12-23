@@ -6,7 +6,7 @@
 
 use crate::{
     error::device_err,
-    io::{parse_u32, read_public_file, write_hex},
+    io::{parse_u32, read_public_file},
 };
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -141,10 +141,18 @@ impl PcrValues {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
-        let mut text = Vec::new();
+        const MAX_LINE_OVERHEAD: usize = "sha256:23 \n".len();
+        let capacity = self
+            .iter()
+            .map(|value| MAX_LINE_OVERHEAD + 2 * value.digest.as_ref().len())
+            .sum();
+        let mut text = Vec::with_capacity(capacity);
         for value in &self.0 {
             write!(text, "{}:{} ", value.hash, value.index)?;
-            write_hex(&mut text, &value.digest)?;
+            let digest = value.digest.as_ref();
+            let start = text.len();
+            text.resize(start + 2 * digest.len(), 0);
+            hex::encode_to_slice(digest, &mut text[start..])?;
             text.push(b'\n');
         }
         Ok(text)
