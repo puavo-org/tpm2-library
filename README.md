@@ -1,5 +1,27 @@
 # tpm2-library
 
+```mermaid
+flowchart TB
+    sh["tpm2sh"] --> crypto["tpm2-crypto"]
+    sh --> device["tpm2-device"]
+    sh --> policy["tpm2-policy-language"]
+    sh --> protocol["tpm2-protocol"]
+    sh --> service["tpm2-service"]
+    sh --> tpmkey["tpm2-tpmkey"]
+    sh --> vtpm["tpm2-vtpm"]
+
+    crypto --> protocol
+    device --> crypto
+    device --> protocol
+    policy --> crypto
+    policy --> protocol
+    service -.-> device
+    service --> protocol
+    tpmkey --> protocol
+    vtpm --> crypto
+    vtpm --> protocol
+```
+
 Rust libraries for the Trusted Platform Module (TPM) 2.0 and [tpm2sh(1)],
 a command-line utility for Linux, macOS and Windows.
 
