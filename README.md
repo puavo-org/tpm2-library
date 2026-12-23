@@ -1,25 +1,59 @@
 # tpm2-library
 
 ```mermaid
-flowchart TB
-    sh["tpm2sh"] --> crypto["tpm2-crypto"]
-    sh --> device["tpm2-device"]
-    sh --> policy["tpm2-policy-language"]
-    sh --> protocol["tpm2-protocol"]
-    sh --> service["tpm2-service"]
-    sh --> tpmkey["tpm2-tpmkey"]
-    sh --> vtpm["tpm2-vtpm"]
+---
+config:
+  block:
+    padding: 4
+---
+block-beta
+    columns 4
+    block:entry
+        columns 1
+        entryTitle["Entry points"]
+        sh("tpm2sh")
+        service("tpm2-service")
+        space
+    end
+    block:logic
+        columns 1
+        servicesTitle["Services"]
+        device("tpm2-device")
+        policy("tpm2-policy-language")
+        vtpm("tpm2-vtpm")
+    end
+    block:primitives
+        columns 1
+        primitivesTitle["Primitives"]
+        crypto("tpm2-crypto")
+        tpmkey("tpm2-tpmkey")
+        space
+    end
+    block:wire
+        columns 1
+        protocolTitle["Protocol"]
+        protocol("tpm2-protocol")
+        space:2
+    end
 
-    crypto --> protocol
-    device --> crypto
-    device --> protocol
-    policy --> crypto
-    policy --> protocol
-    service -.-> device
-    service --> protocol
-    tpmkey --> protocol
-    vtpm --> crypto
-    vtpm --> protocol
+    classDef layer fill:#94a3b812,stroke:#94a3b870,rx:10,ry:10
+    classDef heading fill:none,stroke:none,font-weight:bold
+    classDef blue fill:#dbeafe,stroke:#6395d5,color:#173e70
+    classDef teal fill:#d4f4ec,stroke:#54a795,color:#154e48
+    classDef violet fill:#ebe5ff,stroke:#9983d0,color:#443178
+    classDef slate fill:#e7edf3,stroke:#8b98a5,color:#24374a
+    classDef inner rx:14px,ry:14px,padding-block:4px
+    classDef left display:block,min-width:10em,text-align:left
+
+    class entry,logic,primitives,wire layer
+    class entryTitle,servicesTitle,primitivesTitle,protocolTitle heading
+    class sh,service blue
+    class device,policy,vtpm teal
+    class crypto,tpmkey violet
+    class protocol slate
+    class entryTitle,servicesTitle,primitivesTitle,protocolTitle left
+    class sh,service,device,policy,vtpm,crypto,tpmkey,protocol left
+    class sh,service,device,policy,vtpm,crypto,tpmkey,protocol inner
 ```
 
 Rust libraries for the Trusted Platform Module (TPM) 2.0 and [tpm2sh(1)],
