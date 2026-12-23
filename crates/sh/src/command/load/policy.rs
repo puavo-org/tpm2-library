@@ -7,15 +7,15 @@ use anyhow::{Context, Result, bail, ensure};
 use tpm2_crypto::{TpmHash, tpm_make_name};
 use tpm2_protocol::{
     TpmUnmarshal,
-    basic::TpmHandle,
-    constant::{MAX_DIGEST_SIZE, TPM_PCR_SELECT_MAX},
-    data::{Tpm2bDigest, TpmAlgId, TpmCc, TpmlDigest, TpmtPublic, TpmuSignature},
+    basic::{TpmHandle, TpmList},
+    constant::MAX_DIGEST_SIZE,
+    data::{Tpm2bDigest, TpmAlgId, TpmCc, TpmsPcrSelection, TpmtPublic, TpmuSignature},
     frame::{TpmPolicyCounterTimerCommand, TpmUnmarshalBody},
 };
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyPolicyCommand};
-use tpm2_vtpm::{MAX_POLICY_COMMANDS, VtpmPolicyAuthorizeCommand};
+use tpm2_vtpm::{MAX_POLICY_COMMANDS, VtpmPolicyAuthorizeCommand, VtpmPolicyParameters};
 
-const MAX_PCR_BANKS: u32 = 16;
+type KernelPcrBanks = TpmList<TpmsPcrSelection, 16>;
 
 pub(in crate::command) fn check_limits(alg: TpmAlgId, count: usize) -> Result<()> {
     ensure!(
@@ -186,15 +186,13 @@ impl KernelPolicy {
         body: &[u8],
         paths: &[tpm2_tpmkey::TpmKeyAuthPolicy],
     ) -> Result<Tpm2bDigest> {
-        let (list, rest) = TpmlDigest::unmarshal(body).context("malformed PolicyOR")?;
+        let digests = VtpmPolicyParameters::or_digests(body, self.hash)
+            .context("malformed PolicyOR digest list")?;
         ensure!(
-            rest.is_empty()
-                && (2..=8).contains(&list.len())
-                && list.iter().all(|d| d.as_ref().len() == self.hash.size()),
-            "malformed PolicyOR digest list"
+            paths.len() == digests.len(),
+            "PolicyOR branch count mismatch"
         );
-        ensure!(paths.len() == list.len(), "PolicyOR branch count mismatch");
-        for (path, expected) in paths.iter().zip(list.iter()) {
+        for (path, expected) in paths.iter().zip(digests) {
             ensure!(!path.is_empty(), "empty PolicyOR branch");
             let mut digest = Tpm2bDigest::try_from(self.zero())?;
             for cmd in path.policy() {
@@ -204,9 +202,13 @@ impl KernelPolicy {
                 );
                 digest = self.step(&digest, cmd.cc(), cmd.body())?;
             }
-            ensure!(digest == *expected, "PolicyOR branch digest mismatch");
+            ensure!(
+                digest.as_ref() == expected,
+                "PolicyOR branch digest mismatch"
+            );
         }
-        Ok(crate::command::policy_or_digest(self.hash, &list)?)
+        let code = TpmCc::PolicyOr.value().to_be_bytes();
+        Ok(self.hash.digest_tpm2b(&[self.zero(), &code, body])?)
     }
 
     fn step(&mut self, previous: &Tpm2bDigest, cc: TpmCc, body: &[u8]) -> Result<Tpm2bDigest> {
@@ -214,10 +216,12 @@ impl KernelPolicy {
         let code = cc.value().to_be_bytes();
         match cc {
             TpmCc::PolicyPcr => {
-                let (selection, digest) = self.pcr(body).ok_or_else(malformed)?;
-                Ok(self
-                    .hash
-                    .digest_tpm2b(&[previous, &code, selection, digest])?)
+                let (banks, digest) = KernelPcrBanks::unmarshal(body).with_context(malformed)?;
+                ensure!(
+                    !banks.is_empty() && digest.len() == self.hash.size(),
+                    malformed()
+                );
+                Ok(self.hash.digest_tpm2b(&[previous, &code, body])?)
             }
             TpmCc::PolicyCommandCode => {
                 ensure!(body.len() == size_of::<u32>(), malformed());
@@ -256,31 +260,5 @@ impl KernelPolicy {
             }
             _ => bail!("kernel TPMKey policies do not support {cc:?}"),
         }
-    }
-
-    /// Returns the selection and digest in policy hash order. Older files
-    /// store a sized digest before the selection, as on the TPM wire.
-    fn pcr<'a>(&self, body: &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
-        let size = self.hash.size();
-        let (prefix, rest) = body.split_first_chunk::<2>()?;
-        let (selection, digest) = if usize::from(u16::from_be_bytes(*prefix)) == size {
-            let (digest, selection) = rest.split_at_checked(size)?;
-            (selection, digest)
-        } else {
-            body.split_at(body.len().checked_sub(size)?)
-        };
-        let (count, mut banks) = selection.split_first_chunk::<4>()?;
-        let count = u32::from_be_bytes(*count);
-        if !(1..=MAX_PCR_BANKS).contains(&count) {
-            return None;
-        }
-        for _ in 0..count {
-            let ([_, _, len], rest) = banks.split_first_chunk::<3>()?;
-            if *len > TPM_PCR_SELECT_MAX {
-                return None;
-            }
-            banks = rest.get(usize::from(*len)..)?;
-        }
-        banks.is_empty().then_some((selection, digest))
     }
 }

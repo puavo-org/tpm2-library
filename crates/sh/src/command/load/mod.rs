@@ -17,7 +17,7 @@ use argh::FromArgs;
 use std::path::PathBuf;
 use tpm2_protocol::{
     TpmUnmarshal,
-    data::{Tpm2bEncryptedSecret, Tpm2bPrivate, Tpm2bPublic, TpmCc, TpmtPublic},
+    data::{Tpm2bEncryptedSecret, Tpm2bPrivate, Tpm2bPublic, TpmAlgId, TpmCc, TpmtPublic},
     frame::{TpmLoadCommand, TpmLoadResponse},
 };
 use tpm2_tpmkey::{TpmKeyAuthPolicy, TpmKeyError, TpmKeyFile, TpmKeyPolicyCommand};
@@ -26,6 +26,7 @@ use tpm2_vtpm::{MAX_POLICY_COMMANDS, VtpmError, VtpmPolicyCommand};
 pub(super) fn replay_policy(
     commands: &[TpmKeyPolicyCommand],
     paths: &[TpmKeyAuthPolicy],
+    alg: TpmAlgId,
 ) -> Result<Vec<VtpmPolicyCommand>> {
     let mut common = commands.iter();
     let policy_or = if paths.is_empty() {
@@ -44,7 +45,7 @@ pub(super) fn replay_policy(
     }
     let mut policy = Vec::with_capacity(count);
     for cmd in replay {
-        policy.push(VtpmPolicyCommand::from_parts(cmd.cc(), cmd.body())?);
+        policy.push(VtpmPolicyCommand::from_parts(cmd.cc(), cmd.body(), alg)?);
     }
     Ok(policy)
 }
@@ -111,7 +112,7 @@ impl Task for Load {
             let prefix = tpm_key.policy().first().context("missing PolicyOR")?;
             policy::KernelPolicy::new(public.name_alg)?.policy_or(prefix.body(), paths)?;
         }
-        let policy_blob = replay_policy(tpm_key.policy(), paths)?;
+        let policy_blob = replay_policy(tpm_key.policy(), paths, public.name_alg)?;
 
         let private = Self::parse_private(tpm_key.private())?;
 

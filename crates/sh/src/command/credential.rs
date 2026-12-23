@@ -498,7 +498,7 @@ impl Task for Activate {
         state.remember_object_name(ek, &public, ek_name)?;
         let policy = CreatePrimary::ek_policy()?;
         credential.validate_ek(&public, &policy.digest)?;
-        let steps = replay_policy(&policy.common, &policy.paths)?;
+        let steps = replay_policy(&policy.common, &policy.paths, public.name_alg)?;
         let (ak, key, auth) =
             state.resolve_auth_with(device, self.attestation_key.into(), cc, |public| {
                 AttestationKey::try_from(public)

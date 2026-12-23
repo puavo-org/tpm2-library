@@ -203,6 +203,7 @@ fn policy_step(
     cmd: &TpmCommandValue,
     auths: &TpmAuthCommands,
     context: &TpmPolicyContext,
+    alg: TpmAlgId,
 ) -> Result<TpmKeyPolicyCommand> {
     let name = if let TpmCommandValue::PolicySecret(secret) = cmd {
         let handle = secret.handles[0];
@@ -224,7 +225,8 @@ fn policy_step(
     let mut frame = Zeroizing::new([0; TPM_MAX_COMMAND_SIZE]);
     let mut writer = TpmWriter::new(&mut *frame);
     cmd.marshal_frame(tag, auths, &mut writer)?;
-    let step = VtpmPolicyCommand::from_command(TpmCommand::cast(writer.as_bytes())?, &name)?;
+    let command = TpmCommand::cast(writer.as_bytes())?;
+    let step = VtpmPolicyCommand::from_command(command, &name, alg)?;
     Ok(TpmKeyPolicyCommand::new(step.cc(), step.into_body()?))
 }
 
@@ -240,12 +242,13 @@ impl ObjectPolicy {
         }
         let context = policy_context(state, device)?;
         let compiled = PlainPolicy::compile(expressions, alg, &context)?;
-        Self::from_compiled(&compiled, &context)
+        Self::from_compiled(&compiled, &context, alg)
     }
 
     pub(super) fn from_compiled(
         compiled: &TpmCompiledPolicy,
         context: &TpmPolicyContext,
+        alg: TpmAlgId,
     ) -> Result<Self> {
         let commands = compiled.commands();
         if let Some(index) = commands
@@ -266,10 +269,10 @@ impl ObjectPolicy {
                 or_command = Some((cmd, auths));
                 continue;
             }
-            steps.push(policy_step(cmd, auths, context)?);
+            steps.push(policy_step(cmd, auths, context, alg)?);
         }
         if let Some((cmd, auths)) = or_command {
-            steps.insert(0, policy_step(cmd, auths, context)?);
+            steps.insert(0, policy_step(cmd, auths, context, alg)?);
         }
         Ok(Self {
             digest: compiled.digest(),
@@ -308,7 +311,7 @@ impl ObjectPolicy {
                     ),
                     "invalid signed policy suffix"
                 );
-                common.push(policy_step(cmd, auths, &context)?);
+                common.push(policy_step(cmd, auths, &context, alg)?);
             }
         }
         let authority = first.authority()?;
@@ -414,7 +417,7 @@ impl Authority {
             check_limits(alg, count)?;
             let mut steps = Vec::with_capacity(compiled.commands().len() + 1);
             for (cmd, auths) in compiled.commands() {
-                steps.push(policy_step(cmd, auths, context)?);
+                steps.push(policy_step(cmd, auths, context, alg)?);
             }
             policies.push((compiled.digest(), steps));
         }

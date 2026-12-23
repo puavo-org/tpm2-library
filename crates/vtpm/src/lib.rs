@@ -96,7 +96,7 @@ use tpm2_protocol::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-const VERSION: u32 = 0x0000_0004;
+const VERSION: u32 = 0x0000_0005;
 const TRANSIENT_START: u32 = TpmHt::Transient.first_handle();
 const TRANSIENT_END: u32 = TRANSIENT_START | 0x00ff_ffff;
 
@@ -197,7 +197,7 @@ impl VtpmKey {
             context,
             policy: Vec::new(),
         };
-        let (policy, tail) = vtpm_unmarshal_policy_list(tail)?;
+        let (policy, tail) = vtpm_unmarshal_policy_list(tail, key.public.name_alg)?;
         if !tail.is_empty() {
             return Err(VtpmError::Unmarshal(TpmError::TrailingData {
                 offset: buffer.len() - tail.len(),
@@ -224,6 +224,13 @@ impl VtpmKey {
             policy,
         };
         key.serialized_len()?;
+        for command in &key.policy {
+            if let VtpmPolicyCommand::Parameters(params) = command
+                && params.alg != key.public.name_alg
+            {
+                return Err(VtpmError::InvalidPolicy(params.cc()));
+            }
+        }
         Ok(key)
     }
 

@@ -113,8 +113,9 @@ impl CreatePrimary {
             copy_ref: None,
         };
         let context = TpmPolicyContext::default();
-        let compiled = expression.compile(TpmAlgId::Sha256, &context)?;
-        ObjectPolicy::from_compiled(&compiled, &context)
+        let alg = TpmAlgId::Sha256;
+        let compiled = expression.compile(alg, &context)?;
+        ObjectPolicy::from_compiled(&compiled, &context, alg)
     }
 
     /// Builds the TPM2_CreatePrimary command.
@@ -169,7 +170,7 @@ impl CreatePrimary {
         device: &mut TpmDevice,
     ) -> Result<()> {
         let (mut cmd, policy) = self.build_command(task_state, device)?;
-        let policy_blob = replay_policy(&policy.common, &policy.paths)?;
+        let policy_blob = replay_policy(&policy.common, &policy.paths, cmd.in_public.name_alg)?;
         let auth = task_state.auth_for(cmd.handles[0]);
         cmd.in_sensitive.inner.user_auth =
             Tpm2bAuth::try_from(self.password.as_deref().unwrap_or_default())?;

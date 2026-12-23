@@ -3,11 +3,15 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
 use crate::VtpmError;
+use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
     TpmError, TpmMarshal, TpmSized, TpmUnmarshal, TpmWriter,
     basic::{Tpm2b, TpmHandle, TpmInt32, TpmUint32},
     constant::MAX_DIGEST_SIZE,
-    data::{Tpm2bDigest, Tpm2bName, Tpm2bPublic, TpmCc, TpmlPcrSelection, TpmtSignature},
+    data::{
+        Tpm2bDigest, Tpm2bName, Tpm2bPublic, TpmAlgId, TpmCc, TpmlDigest, TpmlPcrSelection,
+        TpmtSignature,
+    },
     frame::{
         TpmCommand, TpmCommandValue, TpmCommandView, TpmPolicyAuthValueCommand,
         TpmPolicyCommandCodeCommand, TpmPolicyCounterTimerCommand, TpmPolicyCpHashCommand,
@@ -31,36 +35,37 @@ pub enum VtpmPolicyCommand {
     Authorize(Box<VtpmPolicyAuthorizeCommand>),
     /// `TPM2_PolicySecret` with the Name of the authorizing object.
     Secret(VtpmPolicySecretCommand),
-    /// Another policy command stored as its parameter area.
+    /// Another policy command stored in `CommandPolicy` order.
     Parameters(VtpmPolicyParameters),
 }
 
 impl VtpmPolicyCommand {
-    /// Decodes a command from its command code and cache record body.
+    /// Decodes a `CommandPolicy` body using the object's Name algorithm.
     ///
     /// # Errors
     ///
     /// Returns [`InvalidCc`](crate::VtpmError::InvalidCc) when `cc` is not
     /// supported. Returns [`InvalidPolicy`](crate::VtpmError::InvalidPolicy)
     /// or [`Unmarshal`](crate::VtpmError::Unmarshal) when `body` is malformed.
-    pub fn from_parts(cc: TpmCc, body: &[u8]) -> Result<Self, VtpmError> {
+    pub fn from_parts(cc: TpmCc, body: &[u8], alg: TpmAlgId) -> Result<Self, VtpmError> {
         match cc {
             TpmCc::PolicyAuthorize => {
                 unmarshal_exact(cc, body).map(|auth| Self::Authorize(Box::new(auth)))
             }
             TpmCc::PolicySecret => unmarshal_exact(cc, body).map(Self::Secret),
             _ => {
-                VtpmPolicyParameters::decode(cc, body)?;
+                VtpmPolicyParameters::validate(cc, body, alg)?;
                 Ok(Self::Parameters(VtpmPolicyParameters {
                     cc,
+                    alg,
                     body: body.to_vec(),
                 }))
             }
         }
     }
 
-    /// Converts a marshaled TPM policy command. `object_name` is recorded for
-    /// `TPM2_PolicySecret`.
+    /// Converts a TPM command using the object's Name algorithm.
+    /// `object_name` is recorded for `TPM2_PolicySecret`.
     ///
     /// # Errors
     ///
@@ -68,28 +73,50 @@ impl VtpmPolicyCommand {
     /// not supported, [`Unmarshal`](crate::VtpmError::Unmarshal) when the frame
     /// is malformed, or [`VtpmError::UnsupportedPolicySecretParameters`] when
     /// the cache format cannot preserve the `PolicySecret` parameters.
-    pub fn from_command(command: &TpmCommand, object_name: &Tpm2bName) -> Result<Self, VtpmError> {
+    pub fn from_command(
+        command: &TpmCommand,
+        object_name: &Tpm2bName,
+        alg: TpmAlgId,
+    ) -> Result<Self, VtpmError> {
         let view = TpmCommandView::cast(command).map_err(VtpmError::Unmarshal)?;
         let cc = view.cc();
         let parameters = || command.parameters().map_err(VtpmError::Unmarshal);
         let body = match view {
-            TpmCommandView::PolicyPcr(_) => {
-                let (pcr_digest, pcrs) = Tpm2b::<MAX_DIGEST_SIZE>::cast_prefix(parameters()?)
-                    .map_err(VtpmError::Unmarshal)?;
-                [pcrs, pcr_digest.data()].concat()
-            }
-            TpmCommandView::PolicyCounterTimer(_)
-            | TpmCommandView::PolicyOr(_)
-            | TpmCommandView::PolicyCommandCode(_)
+            TpmCommandView::PolicyPcr(_)
             | TpmCommandView::PolicyCpHash(_)
             | TpmCommandView::PolicyNameHash(_)
-            | TpmCommandView::PolicyTemplate(_)
+            | TpmCommandView::PolicyTemplate(_) => {
+                let (digest, rest) = Tpm2b::<MAX_DIGEST_SIZE>::cast_prefix(parameters()?)
+                    .map_err(VtpmError::Unmarshal)?;
+                let digest = digest.data();
+                VtpmPolicyParameters::check_digest(cc, digest, alg)?;
+                if cc == TpmCc::PolicyPcr {
+                    unmarshal_exact::<TpmlPcrSelection>(cc, rest)?;
+                } else if !rest.is_empty() {
+                    return Err(VtpmError::InvalidPolicy(cc));
+                }
+                [rest, digest].concat()
+            }
+            TpmCommandView::PolicyOr(_) => {
+                let digests: &[Tpm2bDigest] = &unmarshal_exact::<TpmlDigest>(cc, parameters()?)?;
+                let size = TpmHash::try_from(alg)?.size();
+                if digests.len() < 2 || digests.iter().any(|d| d.as_ref().len() != size) {
+                    return Err(VtpmError::InvalidPolicy(cc));
+                }
+                let mut body = Vec::with_capacity(digests.len() * size);
+                for digest in digests {
+                    body.extend_from_slice(digest);
+                }
+                body
+            }
+            TpmCommandView::PolicyCounterTimer(_)
+            | TpmCommandView::PolicyCommandCode(_)
             | TpmCommandView::PolicyNvWritten(_)
             | TpmCommandView::PolicyAuthValue(_)
             | TpmCommandView::PolicyPassword(_)
             | TpmCommandView::PolicyGetDigest(_)
             | TpmCommandView::PolicyPhysicalPresence(_) => {
-                return Self::from_parts(cc, parameters()?);
+                return Self::from_parts(cc, parameters()?, alg);
             }
             TpmCommandView::PolicySecret(_) => {
                 let inner = command
@@ -110,7 +137,7 @@ impl VtpmPolicyCommand {
             }
             _ => return Err(VtpmError::InvalidCc(cc)),
         };
-        Ok(Self::Parameters(VtpmPolicyParameters { cc, body }))
+        Ok(Self::Parameters(VtpmPolicyParameters { cc, alg, body }))
     }
 
     /// Returns the TPM command code.
@@ -156,7 +183,9 @@ impl VtpmPolicyCommand {
                 expiration: TpmInt32::new(0),
                 handles: [secret.object_handle_hint, ZERO_HANDLE],
             })),
-            Self::Parameters(params) => VtpmPolicyParameters::decode(params.cc, &params.body),
+            Self::Parameters(params) => {
+                VtpmPolicyParameters::decode(params.cc, &params.body, params.alg)
+            }
         }
     }
 
@@ -182,10 +211,11 @@ impl VtpmPolicyCommand {
     }
 }
 
-/// A policy command stored as its parameter area.
+/// A policy command stored in `CommandPolicy` order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VtpmPolicyParameters {
     cc: TpmCc,
+    pub(super) alg: TpmAlgId,
     body: Vec<u8>,
 }
 
@@ -202,8 +232,48 @@ impl VtpmPolicyParameters {
         &self.body
     }
 
-    fn decode(cc: TpmCc, body: &[u8]) -> Result<TpmCommandValue, VtpmError> {
+    /// Borrows the ordered branch digests from a `PolicyOR` body.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VtpmError::InvalidPolicy`] unless there are 2–8 complete digests.
+    pub fn or_digests(
+        body: &[u8],
+        hash: TpmHash,
+    ) -> Result<impl ExactSizeIterator<Item = &[u8]>, VtpmError> {
+        let digests = body.chunks_exact(hash.size());
+        if !digests.remainder().is_empty() || !(2..=TpmlDigest::CAPACITY).contains(&digests.len()) {
+            return Err(VtpmError::InvalidPolicy(TpmCc::PolicyOr));
+        }
+        Ok(digests)
+    }
+
+    fn validate(cc: TpmCc, body: &[u8], alg: TpmAlgId) -> Result<(), VtpmError> {
+        match cc {
+            TpmCc::PolicyPcr => {
+                let (_, digest) =
+                    TpmlPcrSelection::unmarshal(body).map_err(VtpmError::Unmarshal)?;
+                Self::check_digest(cc, digest, alg)
+            }
+            TpmCc::PolicyCpHash | TpmCc::PolicyNameHash | TpmCc::PolicyTemplate => {
+                Self::check_digest(cc, body, alg)
+            }
+            TpmCc::PolicyOr => Self::or_digests(body, TpmHash::try_from(alg)?).map(drop),
+            _ => Self::decode(cc, body, alg).map(drop),
+        }
+    }
+
+    fn check_digest(cc: TpmCc, digest: &[u8], alg: TpmAlgId) -> Result<(), VtpmError> {
+        if digest.len() != TpmHash::try_from(alg)?.size() {
+            return Err(VtpmError::InvalidPolicy(cc));
+        }
+        Ok(())
+    }
+
+    fn decode(cc: TpmCc, body: &[u8], alg: TpmAlgId) -> Result<TpmCommandValue, VtpmError> {
         let handles = [ZERO_HANDLE];
+        let to_digest =
+            |bytes: &[u8]| Tpm2bDigest::try_from(bytes).map_err(|_| VtpmError::InvalidPolicy(cc));
         let empty = || {
             if body.is_empty() {
                 Ok(())
@@ -231,17 +301,26 @@ impl VtpmPolicyParameters {
                 })
             }
             TpmCc::PolicyPcr => {
-                let (pcrs, pcr_digest) = Self::decode_pcr(body)?;
+                let (pcrs, pcr_digest) =
+                    TpmlPcrSelection::unmarshal(body).map_err(VtpmError::Unmarshal)?;
                 TpmCommandValue::PolicyPcr(TpmPolicyPcrCommand {
-                    pcr_digest,
+                    pcr_digest: to_digest(pcr_digest)?,
                     pcrs,
                     handles,
                 })
             }
-            TpmCc::PolicyOr => TpmCommandValue::PolicyOr(TpmPolicyOrCommand {
-                handles,
-                p_hash_list: unmarshal_exact(cc, body)?,
-            }),
+            TpmCc::PolicyOr => {
+                let mut p_hash_list = TpmlDigest::new();
+                for bytes in Self::or_digests(body, TpmHash::try_from(alg)?)? {
+                    p_hash_list
+                        .try_push(to_digest(bytes)?)
+                        .map_err(VtpmError::Unmarshal)?;
+                }
+                TpmCommandValue::PolicyOr(TpmPolicyOrCommand {
+                    handles,
+                    p_hash_list,
+                })
+            }
             TpmCc::PolicyCommandCode => {
                 TpmCommandValue::PolicyCommandCode(TpmPolicyCommandCodeCommand {
                     handles,
@@ -250,15 +329,15 @@ impl VtpmPolicyParameters {
             }
             TpmCc::PolicyCpHash => TpmCommandValue::PolicyCpHash(TpmPolicyCpHashCommand {
                 handles,
-                cp_hash_a: unmarshal_exact(cc, body)?,
+                cp_hash_a: to_digest(body)?,
             }),
             TpmCc::PolicyNameHash => TpmCommandValue::PolicyNameHash(TpmPolicyNameHashCommand {
                 handles,
-                name_hash: unmarshal_exact(cc, body)?,
+                name_hash: to_digest(body)?,
             }),
             TpmCc::PolicyTemplate => TpmCommandValue::PolicyTemplate(TpmPolicyTemplateCommand {
                 handles,
-                template_hash: unmarshal_exact(cc, body)?,
+                template_hash: to_digest(body)?,
             }),
             TpmCc::PolicyNvWritten => TpmCommandValue::PolicyNvWritten(TpmPolicyNvWrittenCommand {
                 handles,
@@ -270,18 +349,6 @@ impl VtpmPolicyParameters {
             ),
             other => return Err(VtpmError::InvalidCc(other)),
         })
-    }
-
-    /// Decodes a `TPM2_PolicyPCR` body.
-    ///
-    /// The body follows `openssl_tpm2_engine` and the policy digest order:
-    /// `TPML_PCR_SELECTION || pcrDigest`, where `pcrDigest` has no size prefix
-    /// and may be empty.
-    fn decode_pcr(body: &[u8]) -> Result<(TpmlPcrSelection, Tpm2bDigest), VtpmError> {
-        let (pcrs, pcr_digest) = TpmlPcrSelection::unmarshal(body).map_err(VtpmError::Unmarshal)?;
-        let pcr_digest = Tpm2bDigest::try_from(pcr_digest)
-            .map_err(|_| VtpmError::InvalidPolicy(TpmCc::PolicyPcr))?;
-        Ok((pcrs, pcr_digest))
     }
 }
 
@@ -314,6 +381,7 @@ pub(crate) fn vtpm_marshal_policy_list(
 
 pub(crate) fn vtpm_unmarshal_policy_list(
     buffer: &[u8],
+    alg: TpmAlgId,
 ) -> Result<(Vec<VtpmPolicyCommand>, &[u8]), VtpmError> {
     let (count, mut tail) = TpmUint32::unmarshal(buffer).map_err(VtpmError::Unmarshal)?;
     let count = count.value() as usize;
@@ -340,7 +408,7 @@ pub(crate) fn vtpm_unmarshal_policy_list(
         let (body, tail_next) = tail_next.split_at(len);
         tail = tail_next;
 
-        policy.push(VtpmPolicyCommand::from_parts(cc, body)?);
+        policy.push(VtpmPolicyCommand::from_parts(cc, body, alg)?);
     }
 
     Ok((policy, tail))
