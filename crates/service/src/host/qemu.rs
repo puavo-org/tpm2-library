@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 Jarkko Sakkinen
 
-//! QEMU external TPM control and command channels on Linux.
+//! QEMU external TPM control and command channels on Linux and macOS.
 //!
 //! [`Qemu`] creates a stopped [`TpmService`] and translates QEMU control
 //! requests into service operations on a blocking thread.
@@ -36,6 +36,10 @@
 //! progress runs to completion. A control disconnect or shutdown ends the
 //! connection. [`QemuError::Engine`] reports an execution failure and
 //! [`QemuError::Service`] a service error, including malformed output.
+//!
+//! macOS sets close-on-exec immediately after creating, accepting or
+//! receiving socket descriptors. Do not fork and exec concurrently with
+//! these operations if descriptor inheritance must be excluded.
 
 extern crate std;
 
@@ -43,12 +47,23 @@ use crate::{TpmLocality, TpmOutcome, TpmReset, TpmService, TpmServiceError};
 use core::error::Error;
 use rustix::{
     event::{PollFd, PollFlags},
-    fs::{Mode, fchmod},
+    fs::Mode,
     net::{
         AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags,
-        SocketAddrUnix, SocketFlags, SocketType, bind, listen, recvmsg, socket_with,
-        sockopt::socket_type,
+        SocketAddrUnix, SocketType, bind, listen, recvmsg, sockopt::socket_type,
     },
+};
+#[cfg(target_os = "macos")]
+use rustix::{
+    fs::chmod,
+    io::{FdFlags, fcntl_setfd},
+    net::{socket, sockopt::set_socket_nosigpipe},
+    process::geteuid,
+};
+#[cfg(target_os = "linux")]
+use rustix::{
+    fs::fchmod,
+    net::{SocketFlags, socket_with},
 };
 use std::{
     boxed::Box,
@@ -149,28 +164,57 @@ impl Qemu {
 
     /// Bind an owner-only Unix socket at `path` and start listening.
     ///
-    /// Use a private directory. QEMU can connect as soon as this returns.
+    /// Use a private directory with no ACLs granting access to other users and
+    /// no ancestors that let other users replace it. macOS requires the parent
+    /// to be owned by the effective user with no group or other permission bits.
+    /// QEMU can connect as soon as this returns.
     ///
     /// # Errors
     ///
-    /// Returns [`QemuError::Io`] if creating, binding or listening on the
+    /// Returns [`QemuError::Io`] if the path does not meet the macOS directory
+    /// requirement or if creating, securing, binding or listening on the
     /// socket fails. An existing socket is never overwritten.
     pub fn listen(path: &Path) -> Result<QemuListener> {
         let absolute = std::path::absolute(path)?;
-        let fd = socket_with(
-            AddressFamily::UNIX,
-            SocketType::STREAM,
-            SocketFlags::CLOEXEC,
-            None,
-        )?;
-        fchmod(&fd, Mode::RUSR | Mode::WUSR)?;
-        bind(&fd, &SocketAddrUnix::new(path)?)?;
+        let mode = Mode::RUSR | Mode::WUSR;
+        #[cfg(target_os = "linux")]
+        let fd = {
+            let fd = socket_with(
+                AddressFamily::UNIX,
+                SocketType::STREAM,
+                SocketFlags::CLOEXEC,
+                None,
+            )?;
+            fchmod(&fd, mode)?;
+            bind(&fd, &SocketAddrUnix::new(path)?)?;
+            fd
+        };
+        #[cfg(target_os = "macos")]
+        let fd = {
+            let parent = absolute.parent().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "control socket has no parent")
+            })?;
+            let dir = fs::metadata(parent)?;
+            if !dir.is_dir() || dir.uid() != geteuid().as_raw() || dir.mode() & 0o077 != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "control socket requires an owner-only parent directory",
+                )
+                .into());
+            }
+            let fd = socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
+            fcntl_setfd(&fd, FdFlags::CLOEXEC)?;
+            bind(&fd, &SocketAddrUnix::new(&absolute)?)?;
+            fd
+        };
         let socket = fs::symlink_metadata(&absolute)?;
         let listener = QemuListener {
             listener: UnixListener::from(fd),
             path: absolute,
             socket_id: Some((socket.dev(), socket.ino())),
         };
+        #[cfg(target_os = "macos")]
+        chmod(&listener.path, mode)?;
         listen(&listener.listener, 1)?;
         log::info!("listening on {}", listener.path.display());
         Ok(listener)
@@ -257,11 +301,15 @@ impl Control {
         let mut bytes = [0; 4];
         let mut storage = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
         let mut control = RecvAncillaryBuffer::new(&mut storage);
+        #[cfg(target_os = "linux")]
+        let flags = RecvFlags::CMSG_CLOEXEC;
+        #[cfg(target_os = "macos")]
+        let flags = RecvFlags::empty();
         let msg = recvmsg(
             &*stream,
             &mut [IoSliceMut::new(&mut bytes)],
             &mut control,
-            RecvFlags::CMSG_CLOEXEC,
+            flags,
         )?;
         if msg.bytes == 0 {
             return Ok(None);
@@ -269,19 +317,24 @@ impl Control {
         if msg.flags.contains(ReturnFlags::CTRUNC) {
             return Err(QemuError::InvalidControl("truncated control message"));
         }
-        stream.read_exact(&mut bytes[msg.bytes..])?;
-        let code = u32::from_be_bytes(bytes);
         let mut fd = None;
         for message in control.drain() {
             let RecvAncillaryMessage::ScmRights(rights) = message else {
                 return Err(QemuError::InvalidControl("unexpected ancillary message"));
             };
             for received in rights {
-                if code != Self::SET_DATA_FD || fd.is_some() {
+                if fd.is_some() {
                     return Err(QemuError::InvalidControl("unexpected data descriptor"));
                 }
+                #[cfg(target_os = "macos")]
+                fcntl_setfd(&received, FdFlags::CLOEXEC)?;
                 fd = Some(received);
             }
+        }
+        stream.read_exact(&mut bytes[msg.bytes..])?;
+        let code = u32::from_be_bytes(bytes);
+        if code != Self::SET_DATA_FD && fd.is_some() {
+            return Err(QemuError::InvalidControl("unexpected data descriptor"));
         }
         let mut argument = || -> std::io::Result<[u8; 4]> {
             let mut word = [0; 4];
@@ -326,6 +379,8 @@ impl Qemu {
     }
 
     fn configure(stream: &UnixStream) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        set_socket_nosigpipe(stream, true)?;
         let timeout = Some(Duration::from_secs(2));
         stream.set_read_timeout(timeout)?;
         stream.set_write_timeout(timeout)?;

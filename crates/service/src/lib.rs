@@ -96,13 +96,15 @@
 //! # Host interfaces
 //!
 //! The adapters require `std`. `in-process` connects an engine to
-//! `tpm2_device::TpmDevice` at locality zero. Two adapters require Linux:
+//! `tpm2_device::TpmDevice` at locality zero. The other adapters are:
 //!
-//! - `vtpm_proxy::VtpmProxy` creates a device via `/dev/vtpmx` or adopts a
-//!   [server descriptor]. The kernel probes the device immediately. The adapter
-//!   handles `TPM2_CC_SET_LOCALITY` and writes each reply in one transaction.
-//! - `qemu::Qemu` receives a data socket over the [control channel], which
-//!   handles locality, stop and reset requests. Migration is unsupported.
+//! - On Linux, `vtpm_proxy::VtpmProxy` creates a device via `/dev/vtpmx` or
+//!   adopts a [server descriptor]. The kernel probes the device immediately.
+//!   The adapter handles `TPM2_CC_SET_LOCALITY` and writes each reply in one
+//!   transaction.
+//! - On Linux and macOS, `qemu::Qemu` receives a data socket over the
+//!   [control channel], which handles locality, stop and reset requests.
+//!   Migration is unsupported.
 //!
 //! For other hosts, keep command and reply storage separate:
 //!
@@ -135,7 +137,10 @@ extern crate alloc;
 mod buffer;
 #[cfg(feature = "dispatcher")]
 mod dispatcher;
-#[cfg(all(target_os = "linux", any(feature = "qemu", feature = "vtpm-proxy")))]
+#[cfg(any(
+    all(feature = "qemu", any(target_os = "linux", target_os = "macos")),
+    all(target_os = "linux", feature = "vtpm-proxy")
+))]
 mod host;
 #[cfg(feature = "in-process")]
 pub mod in_process;
@@ -144,7 +149,9 @@ mod service;
 
 #[cfg(feature = "dispatcher")]
 pub use dispatcher::{Action, OperationId, TpmDispatcher, TpmDispatcherError};
-#[cfg(all(target_os = "linux", any(feature = "qemu", feature = "vtpm-proxy")))]
-pub use host::linux::service::*;
+#[cfg(all(feature = "qemu", any(target_os = "linux", target_os = "macos")))]
+pub use host::qemu;
+#[cfg(all(target_os = "linux", feature = "vtpm-proxy"))]
+pub use host::vtpm_proxy;
 pub use reply::TpmOutcome;
 pub use service::{TpmEngine, TpmLocality, TpmReset, TpmService, TpmServiceError};
