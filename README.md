@@ -108,6 +108,12 @@ ARM64 and x64. On Apple Silicon it also builds the macOS ARM64 archive using
 OpenSSL 3 from `OPENSSL_DIR` or Homebrew `openssl@3`. To build only that
 archive, run `make package PLATFORMS=darwin-arm64`.
 
+Linux AppImages use a host-native Debian 12 builder with Docker BuildKit or
+Apple `container`. The builder cross-compiles foreign targets with GNU GCC
+and smoke-tests the extracted payload under QEMU. The payload links with
+mold and bundles shared OpenSSL, libcurl and libgcc. AppImages require glibc
+2.36 or later. Set `APPIMAGE_EXTRACT_AND_RUN=1` to run one without FUSE.
+
 By default, `make publish` requires all five packages. To publish from
 Linux, first copy the macOS archive and its `.sha256` and `.commit` files for
 the same release commit into `target/artifacts/`.

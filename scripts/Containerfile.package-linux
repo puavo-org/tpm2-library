@@ -3,12 +3,28 @@
 
 FROM docker.io/library/rust:1.95.0-slim-bookworm
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        build-essential ca-certificates cmake curl jq libssl-dev mold \
-        pkg-config squashfs-tools \
-    && rm -rf /var/lib/apt/lists/*
+ARG PACKAGE_ARCH
+RUN set -eu; \
+    case "$PACKAGE_ARCH" in \
+        amd64) arch=x86_64; cross_gcc=gcc-x86-64-linux-gnu ;; \
+        arm64) arch=aarch64; cross_gcc=gcc-aarch64-linux-gnu ;; \
+        *) echo "unsupported package architecture: $PACKAGE_ARCH" >&2; exit 1 ;; \
+    esac; \
+    native_arch=$(dpkg --print-architecture); \
+    set -- build-essential ca-certificates cmake curl jq \
+        "libssl-dev:$PACKAGE_ARCH" mold pkg-config squashfs-tools; \
+    if [ "$native_arch" != "$PACKAGE_ARCH" ]; then \
+        dpkg --add-architecture "$PACKAGE_ARCH"; \
+        set -- "$@" "$cross_gcc" "libc6-dev-$PACKAGE_ARCH-cross" qemu-user; \
+    fi; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends "$@"; \
+    if [ "$native_arch" != "$PACKAGE_ARCH" ]; then \
+        rustup target add "$arch-unknown-linux-gnu"; \
+        ln -s /usr/bin/mold "/usr/$arch-linux-gnu/bin/ld.mold"; \
+    fi; \
+    rm -rf /var/lib/apt/lists/*
 
 ENV RUSTUP_TOOLCHAIN=1.95.0 HOME=/tmp CARGO_HOME=/tmp/cargo \
-    CARGO_BUILD_RUSTFLAGS="-C link-arg=-fuse-ld=mold"
+    PACKAGE_ARCH=$PACKAGE_ARCH
 WORKDIR /src

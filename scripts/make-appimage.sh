@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 Jarkko Sakkinen
-# Run inside the target container from the read-only source archive.
+# Run inside the build container from the read-only source archive.
 
 set -euo pipefail
 umask 022
 
 platform=$1
-host=$2
-case "$platform:$(dpkg --print-architecture)" in
+case "$platform:${PACKAGE_ARCH:?}" in
 	linux-arm64:arm64)
 		arch=aarch64
 		runtime_sha=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
@@ -17,8 +16,32 @@ case "$platform:$(dpkg --print-architecture)" in
 		arch=x86_64
 		runtime_sha=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 		;;
-	*) echo "wrong container architecture for $platform" >&2; exit 1 ;;
+	*) echo "wrong builder configuration for $platform" >&2; exit 1 ;;
 esac
+
+target=$arch-unknown-linux-gnu
+target_key=${target//-/_}
+gnu_target=$arch-linux-gnu
+cc=$gnu_target-gcc
+target_libdir=/usr/lib/$gnu_target
+rustflags='-C link-arg=-fuse-ld=mold'
+if [[ $arch == x86_64 ]]; then
+	# Rust defaults to LLD on x86_64.
+	rustflags="-C linker-features=-lld $rustflags"
+fi
+runner=()
+cmake_platform=()
+native_arch=$(dpkg --print-architecture)
+if [[ $native_arch != "$PACKAGE_ARCH" ]]; then
+	# Use the multiarch loader and libc from the same Debian update.
+	runner=("qemu-$arch" -L /)
+	# curl does not auto-detect the CA paths when cross-compiling.
+	cmake_platform=(
+		-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR="$arch"
+		-DCURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+		-DCURL_CA_PATH=/etc/ssl/certs
+	)
+fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -31,9 +54,13 @@ curl_manifest=$(cargo metadata --locked --format-version 1 \
 curl_src=${curl_manifest%/*}/curl
 curl_install=$work/libcurl
 curl_build=$work/curl-build
-cmake -S "$curl_src" -B "$curl_build" \
+PKG_CONFIG_PATH='' PKG_CONFIG_LIBDIR="$target_libdir/pkgconfig" \
+PKG_CONFIG_SYSROOT_DIR=/ cmake -S "$curl_src" -B "$curl_build" \
+	"${cmake_platform[@]}" -DCMAKE_C_COMPILER="$cc" \
 	-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$curl_install" \
 	-DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_RPATH=\$ORIGIN \
+	-DOPENSSL_SSL_LIBRARY="$target_libdir/libssl.so" \
+	-DOPENSSL_CRYPTO_LIBRARY="$target_libdir/libcrypto.so" \
 	-DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS=OFF -DHTTP_ONLY=ON \
 	-DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF \
 	-DCMAKE_DISABLE_FIND_PACKAGE_Perl=ON -DENABLE_CURL_MANUAL=OFF \
@@ -44,10 +71,16 @@ cmake -S "$curl_src" -B "$curl_build" \
 cmake --build "$curl_build" --parallel "${CARGO_BUILD_JOBS:-2}"
 cmake --install "$curl_build"
 
+# Restrict target pkg-config searches without changing host build-script searches.
 # Keep libssl even when only libcrypto symbols are referenced.
-PKG_CONFIG_PATH="$curl_install/lib/pkgconfig" OPENSSL_STATIC=0 \
+env "PKG_CONFIG_PATH_$target_key=$curl_install/lib/pkgconfig" \
+	"PKG_CONFIG_LIBDIR_$target_key=$target_libdir/pkgconfig" \
+	"PKG_CONFIG_SYSROOT_DIR_$target_key=/" \
+	"CC_$target_key=$cc" "${target_key^^}_OPENSSL_STATIC=0" \
+	"CARGO_TARGET_${target_key^^}_LINKER=$cc" \
+	"CARGO_TARGET_${target_key^^}_RUSTFLAGS=$rustflags" \
 	cargo rustc --locked --release -p tpm2sh --bin tpm2sh \
-	--target-dir "$work/target" -- \
+	--target "$target" --target-dir "$work/target" -- \
 	-C link-arg=-Wl,--push-state,--no-as-needed,-lssl,-lcrypto,--pop-state \
 	-C link-arg=-Wl,-rpath,\$ORIGIN/../lib
 
@@ -55,11 +88,12 @@ app=$work/AppDir
 bin=$app/usr/bin/tpm2sh
 licenses=$app/usr/share/licenses/tpm2sh
 mkdir -p "$app/usr/bin" "$app/usr/lib" "$licenses"
-install -m 755 "$work/target/release/tpm2sh" "$bin"
+install -m 755 "$work/target/$target/release/tpm2sh" "$bin"
 ln -s usr/bin/tpm2sh "$app/AppRun"
 mkdir -p "$app/usr/share/man/man1"
 install -m 644 man/man1/tpm2sh.1 "$app/usr/share/man/man1/"
-if ! readelf -p .comment "$bin" | grep -Fq ' mold '; then
+comments=$(readelf -p .comment "$bin")
+if ! grep -Fq ' mold ' <<<"$comments"; then
 	echo 'tpm2sh was not linked with mold' >&2
 	exit 1
 fi
@@ -74,7 +108,10 @@ for lib in libcrypto.so.3 libssl.so.3 libgcc_s.so.1; do
 		echo "missing DT_NEEDED: $lib" >&2
 		exit 1
 	fi
-	path=$(gcc -print-file-name="$lib")
+	case "$lib" in
+		libgcc_s.so.1) path=$("$cc" -print-file-name="$lib") ;;
+		*) path=$target_libdir/$lib ;;
+	esac
 	install -m 644 "$path" "$app/usr/lib/$lib"
 done
 
@@ -145,14 +182,11 @@ mksquashfs "$app" "$work/root.squashfs" -noappend -all-root -no-progress
 cat "$work/runtime" "$work/root.squashfs" >"$image"
 chmod 755 "$image"
 
-machine=${host##* }
-[[ $machine == arm64 ]] && machine=aarch64
-if [[ $machine != "$arch" ]]; then
-	# Neither Rosetta nor QEMU binfmt_misc accepts the runtime's ELF header.
-	# Extract its payload directly.
+if ((${#runner[@]})); then
+	# Run the payload from the finished image; QEMU may reject the runtime header.
 	unsquashfs -no-progress -offset "$(stat -c %s "$work/runtime")" \
 		-d "$work/extracted" "$image"
-	version=$("$work/extracted/AppRun" --version)
+	version=$("${runner[@]}" "$work/extracted/usr/bin/tpm2sh" --version)
 else
 	version=$(APPIMAGE_EXTRACT_AND_RUN=1 "$image" --version)
 fi
