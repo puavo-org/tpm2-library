@@ -171,12 +171,11 @@ impl Create {
     ) -> Result<()> {
         let (parent_phys_handle, _, auth) =
             task_state.resolve_auth(device, self.parent.into(), TpmCc::Create)?;
-        let certificate = match self.enrollment {
-            Some(_) => Some(Self::ek_certificate(
-                task_state,
-                device,
-                parent_phys_handle,
-            )?),
+        let enrollment = match &self.enrollment {
+            Some(path) => Some((
+                path,
+                Self::ek_certificate(task_state, device, parent_phys_handle)?,
+            )),
             None => None,
         };
 
@@ -195,7 +194,7 @@ impl Create {
         .with_policy(policy.common)
         .with_auth_policy(policy.paths);
 
-        if let (Some(path), Some(certificate)) = (&self.enrollment, certificate) {
+        if let Some((path, certificate)) = enrollment {
             let enrollment = Enrollment {
                 public: tpm_key.public().to_vec(),
                 certificate,
