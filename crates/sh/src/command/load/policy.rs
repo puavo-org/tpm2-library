@@ -7,8 +7,10 @@ use anyhow::{Context, Result, bail, ensure};
 use tpm2_crypto::{TpmHash, tpm_make_name};
 use tpm2_protocol::{
     TpmUnmarshal,
+    basic::TpmHandle,
     constant::{MAX_DIGEST_SIZE, TPM_PCR_SELECT_MAX},
     data::{Tpm2bDigest, TpmAlgId, TpmCc, TpmlDigest, TpmtPublic, TpmuSignature},
+    frame::{TpmPolicyCounterTimerCommand, TpmUnmarshalBody},
 };
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyPolicyCommand};
 use tpm2_vtpm::{MAX_POLICY_COMMANDS, VtpmPolicyAuthorizeCommand};
@@ -235,12 +237,16 @@ impl KernelPolicy {
                 Ok(self.hash.digest_tpm2b(&[previous, &code, body])?)
             }
             TpmCc::PolicyCounterTimer => {
-                let fields = 2 * size_of::<u16>();
-                ensure!(
-                    (fields..=fields + MAX_DIGEST_SIZE).contains(&body.len()),
-                    malformed()
-                );
-                let args = self.hash.digest_tpm2b(&[body])?;
+                let cmd = TpmPolicyCounterTimerCommand::unmarshal_body(
+                    TpmHandle::new(0).as_bytes(),
+                    body,
+                )
+                .with_context(malformed)?;
+                let args = self.hash.digest_tpm2b(&[
+                    &cmd.operand_b,
+                    cmd.offset.as_bytes(),
+                    &cmd.operation.value().to_be_bytes(),
+                ])?;
                 Ok(self.hash.digest_tpm2b(&[previous, &code, &args])?)
             }
             TpmCc::PolicyAuthValue => {

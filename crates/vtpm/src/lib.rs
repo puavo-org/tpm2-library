@@ -96,7 +96,7 @@ use tpm2_protocol::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-const VERSION: u32 = 0x0000_0003;
+const VERSION: u32 = 0x0000_0004;
 const TRANSIENT_START: u32 = TpmHt::Transient.first_handle();
 const TRANSIENT_END: u32 = TRANSIENT_START | 0x00ff_ffff;
 
