@@ -70,6 +70,11 @@ printf '==> standalone TPM service without host adapters\n'
 printf '==> cargo fmt --check\n'
 "$CARGO" fmt --check
 
+# A concurrent build can replace tpm2sh before readelf inspects it.
+ci_target_dir=${CARGO_TARGET_DIR:-target}
+mkdir -p "$ci_target_dir"
+selftest_dir=$(mktemp -d "$ci_target_dir/selftest.XXXXXXXX")
+trap 'rm -rf "$selftest_dir"' EXIT
 for backend in aws-lc aws-lc-fips openssl; do
 	backend_flags=(--locked --no-default-features --features "$backend")
 	printf '==> %s: HTTPS dependencies\n' "$backend"
@@ -79,8 +84,10 @@ for backend in aws-lc aws-lc-fips openssl; do
 		die "$backend: unexpected ureq or rustls dependency"
 	fi
 	printf '==> %s: software TPM selftest\n' "$backend"
-	"$CARGO" run "${backend_flags[@]}" -p tpm2sh --features selftest -- selftest --seed 0x1234
-	needed=$(readelf -d "${CARGO_TARGET_DIR:-target}/debug/tpm2sh")
+	CARGO_BUILD_BUILD_DIR="${CARGO_BUILD_BUILD_DIR:-$ci_target_dir}" \
+		"$CARGO" run "${backend_flags[@]}" --target-dir "$selftest_dir" \
+		-p tpm2sh --features selftest -- selftest --seed 0x1234
+	needed=$(readelf -d "$selftest_dir/debug/tpm2sh")
 	grep -Fq 'Shared library: [libcurl.so.4]' <<<"$needed" \
 		|| die "$backend: libcurl.so.4 is not dynamically linked"
 	if [[ $backend == aws-lc-fips ]]; then
