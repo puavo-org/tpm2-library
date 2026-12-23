@@ -71,10 +71,10 @@ impl TpmKeyAuthPolicy {
     }
 }
 
-impl TryFrom<&TpmKeyCommandAsn1> for TpmKeyPolicyCommand {
+impl TryFrom<TpmKeyCommandAsn1> for TpmKeyPolicyCommand {
     type Error = TpmKeyError;
 
-    fn try_from(val: &TpmKeyCommandAsn1) -> Result<Self, Self::Error> {
+    fn try_from(val: TpmKeyCommandAsn1) -> Result<Self, Self::Error> {
         let cc = TpmCc::try_from(val.command_code)
             .map_err(|_| TpmKeyError::InvalidCc(val.command_code))?;
 

@@ -520,7 +520,7 @@ impl TpmKeyFile {
         key.policy = asn1
             .policy
             .unwrap_or_default()
-            .iter()
+            .into_iter()
             .map(TpmKeyPolicyCommand::try_from)
             .collect::<Result<_, _>>()?;
 
@@ -544,7 +544,7 @@ impl TryFrom<TpmAuthPolicyAsn1> for TpmKeyAuthPolicy {
     fn try_from(val: TpmAuthPolicyAsn1) -> Result<Self, Self::Error> {
         let cmds = val
             .policy
-            .iter()
+            .into_iter()
             .map(TpmKeyPolicyCommand::try_from)
             .collect::<Result<Vec<_>, _>>()?;
 
