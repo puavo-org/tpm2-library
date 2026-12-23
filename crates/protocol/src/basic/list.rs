@@ -453,12 +453,13 @@ impl<T: TpmUnmarshal + Copy, const CAPACITY: usize> TpmUnmarshal for TpmList<T, 
 
         let mut list = Self::new();
 
-        for _ in 0..count {
+        for slot in &mut list.items[..count] {
             let (item, tail) = T::unmarshal(cursor)
                 .map_err(|e| e.rebase(buffer.len().saturating_sub(cursor.len())))?;
-            list.try_push(item)?;
+            slot.write(item);
             cursor = tail;
         }
+        list.len = count;
 
         Ok((list, cursor))
     }
