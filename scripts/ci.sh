@@ -63,6 +63,9 @@ printf '==> cargo build\n'
 printf '==> protocol wire models\n'
 "$CARGO" test -p tpm2-protocol --locked --test message --test return_code
 
+printf '==> standalone TPM service without host adapters\n'
+"$CARGO" test -p tpm2-service --locked --no-default-features
+
 printf '==> cargo fmt --check\n'
 "$CARGO" fmt --check
 

@@ -31,6 +31,3 @@ zeroize = { version = "1", default-features = false }
 log = { workspace = true, optional = true }
 rustix = { version = "1.1", features = ["event"], optional = true }
 thiserror = { workspace = true, optional = true }
-
-[dev-dependencies]
-tpm2-device.workspace = true

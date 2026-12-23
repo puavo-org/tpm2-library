@@ -14,24 +14,19 @@
 //! reply before returning it. The caller wipes both buffers after use.
 //!
 //! ```
-//! use std::error::Error;
-//! use tpm2_device::TpmResponder;
-//! use tpm2_service::{TpmEngine, TpmService};
-//! use zeroize::Zeroize;
+//! use tpm2_protocol::constant::TPM_MAX_COMMAND_SIZE;
+//! use tpm2_service::{TpmEngine, TpmService, TpmServiceError};
+//! use zeroize::Zeroizing;
 //!
 //! fn serve_one<E: TpmEngine>(
-//!     client: &mut TpmResponder,
 //!     service: &TpmService,
 //!     engine: &mut E,
-//!     response: &mut [u8],
-//! ) -> Result<(), Box<dyn Error + Send + Sync>>
-//! where
-//!     E::Error: Error + Send + Sync + 'static,
-//! {
-//!     let reply = service.dispatch(engine, client.recv_command()?, response)?;
-//!     let result = client.send_response(reply);
-//!     response.zeroize();
-//!     result.map_err(Into::into)
+//!     frame: &[u8],
+//!     send: impl FnOnce(&[u8]),
+//! ) -> Result<(), TpmServiceError<E::Error>> {
+//!     let mut response = Zeroizing::new([0; TPM_MAX_COMMAND_SIZE]);
+//!     send(service.dispatch(engine, frame, &mut response[..])?);
+//!     Ok(())
 //! }
 //! ```
 //!
