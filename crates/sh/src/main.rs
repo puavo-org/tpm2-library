@@ -172,18 +172,8 @@ fn exit_cli_parse(command_name: &str, early_exit: &EarlyExit) -> ! {
 }
 
 fn execute_cli(cli: TopLevel) -> Result<()> {
-    #[cfg(any(feature = "aws-lc", feature = "aws-lc-fips"))]
-    {
-        let provider = rustls::crypto::aws_lc_rs::default_provider();
-        #[cfg(feature = "aws-lc-fips")]
-        {
-            ensure!(openssl::fips::enabled(), "AWS-LC FIPS mode is not active");
-            ensure!(provider.fips(), "rustls FIPS mode is not active");
-        }
-        provider
-            .install_default()
-            .map_err(|_| anyhow::anyhow!("rustls provider already installed"))?;
-    }
+    #[cfg(feature = "aws-lc-fips")]
+    ensure!(openssl::fips::enabled(), "AWS-LC FIPS mode is not active");
     let command = cli
         .command
         .as_ref()

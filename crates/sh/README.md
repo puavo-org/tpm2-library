@@ -8,8 +8,9 @@ kernel vTPM proxy, or a local named pipe on Windows.
 
 ### Linux
 
-Download an x64 or ARM64 AppImage from [GitHub Releases]. Source builds
-require Rust 1.95 or later, `pkg-config` and the OpenSSL development files.
+The x64 and ARM64 AppImages on [GitHub Releases] include the libcurl shared
+library. To build from source, install Rust 1.95 or later, `pkg-config`, and
+the development files for OpenSSL and the OpenSSL build of shared libcurl.
 
 ```sh
 make install PREFIX="$HOME/.local"

@@ -28,7 +28,7 @@ for platform in "${platforms[@]}"; do
 	case $platform in
 		darwin-arm64)
 			[[ $(uname -sm) == 'Darwin arm64' ]] || { echo 'Requires Apple Silicon.' >&2; exit 1; }
-			for tool in "$CARGO" install_name_tool otool codesign; do require "$tool"; done
+			for tool in "$CARGO" install_name_tool otool codesign jq; do require "$tool"; done
 			if [[ -z ${OPENSSL_DIR:-} ]]; then
 				require brew
 				OPENSSL_DIR=$(brew --prefix openssl@3)
@@ -43,7 +43,7 @@ for platform in "${platforms[@]}"; do
 				fi
 			fi
 			for tool in "$CARGO" "${CARGO_ZIGBUILD:-cargo-zigbuild}" "${ZIG:-zig}" \
-				curl gpg gpgv zstd "$LLVM_READOBJ" zip unzip; do
+				curl gpg gpgv jq zstd "$LLVM_READOBJ" zip unzip; do
 				require "$tool"
 			done ;;
 	esac
@@ -64,7 +64,7 @@ mkdir "$src" "$out"
 git archive "$commit" | tar -xf - -C "$src"
 
 package_mac() {
-	local bundle=$work/tpm2sh binary lib dep deps
+	local bundle=$work/tpm2sh binary lib dep deps curl_manifest
 	mkdir "$bundle"
 	(cd "$src" && OPENSSL_STATIC=0 OPENSSL_DIR="$OPENSSL_DIR" \
 		"$CARGO" build --locked --release -p tpm2sh --target-dir "$work/mac")
@@ -72,6 +72,9 @@ package_mac() {
 	cp "$src/crates/sh/README.md" "$src/crates/sh/LICENSE" "$src/man/man1/tpm2sh.1" \
 		"$src"/crates/protocol/LICENSE-{Apache-2.0,MIT} "$bundle/"
 	cp "$OPENSSL_DIR/LICENSE.txt" "$bundle/LICENSE-OpenSSL.txt"
+	curl_manifest=$(cd "$src" && "$CARGO" metadata --locked --format-version 1 \
+		| jq -er '.packages[] | select(.name == "curl-sys") | .manifest_path')
+	cp "${curl_manifest%/*}/curl/COPYING" "$bundle/LICENSE-libcurl.txt"
 	for lib in libcrypto.3.dylib libssl.3.dylib; do
 		cp "$OPENSSL_DIR/lib/$lib" "$bundle/"
 		chmod u+w "$bundle/$lib"

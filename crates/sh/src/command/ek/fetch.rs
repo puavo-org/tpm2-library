@@ -2,21 +2,24 @@
 // Copyright (c) 2026 Jarkko Sakkinen
 
 use anyhow::{Context, Result, bail, ensure};
-use std::{io, net::IpAddr, time::Duration};
-use ureq::{
-    Agent,
-    config::Config,
-    http::Uri,
-    unversioned::{
-        resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
-        transport::{DefaultConnector, NextTimeout},
-    },
+use curl::{
+    Version,
+    easy::{Easy, HttpVersion, List, SslVersion},
+};
+use curl_sys as sys;
+use http::Uri;
+use socket2::{Domain, Protocol, SockAddr, SockAddrStorage, Socket, Type};
+use std::{
+    ffi::{c_int, c_void},
+    mem::offset_of,
+    net::IpAddr,
+    ptr,
+    time::Duration,
 };
 
-#[derive(Debug)]
-struct PublicResolver;
+struct Endpoint;
 
-impl PublicResolver {
+impl Endpoint {
     fn allowed(ip: IpAddr) -> bool {
         match ip {
             IpAddr::V4(addr) => {
@@ -42,24 +45,89 @@ impl PublicResolver {
             }
         }
     }
-}
 
-impl Resolver for PublicResolver {
-    fn resolve(
-        &self,
-        uri: &Uri,
-        config: &Config,
-        timeout: NextTimeout,
-    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        let addresses = DefaultResolver::default().resolve(uri, config, timeout)?;
-        if addresses.iter().any(|addr| !Self::allowed(addr.ip())) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "non-public certificate endpoint",
-            )
-            .into());
+    extern "C" fn open(
+        port: *mut c_void,
+        purpose: sys::curlsocktype,
+        address: *mut sys::curl_sockaddr,
+    ) -> sys::curl_socket_t {
+        if purpose != sys::CURLSOCKTYPE_IPCXN || address.is_null() || port.is_null() {
+            return sys::CURL_SOCKET_BAD;
         }
-        Ok(addresses)
+        let len = unsafe { (*address).addrlen } as usize;
+        let mut storage = SockAddrStorage::zeroed();
+        if len > size_of::<SockAddrStorage>() {
+            return sys::CURL_SOCKET_BAD;
+        }
+        let Ok(addrlen) = len.try_into() else {
+            return sys::CURL_SOCKET_BAD;
+        };
+        unsafe {
+            ptr::copy_nonoverlapping(
+                address
+                    .cast::<u8>()
+                    .add(offset_of!(sys::curl_sockaddr, addr)),
+                ptr::from_mut(&mut storage).cast::<u8>(),
+                len,
+            );
+        }
+        let sockaddr = unsafe { SockAddr::new(storage, addrlen) };
+        let Some(peer) = sockaddr.as_socket() else {
+            return sys::CURL_SOCKET_BAD;
+        };
+        if sockaddr.len() != SockAddr::from(peer).len()
+            || peer.port() != unsafe { *port.cast::<u16>() }
+            || !Self::allowed(peer.ip())
+        {
+            return sys::CURL_SOCKET_BAD;
+        }
+        let Ok(socket) = Socket::new(Domain::for_address(peer), Type::STREAM, Some(Protocol::TCP))
+        else {
+            return sys::CURL_SOCKET_BAD;
+        };
+        #[cfg(unix)]
+        return std::os::fd::IntoRawFd::into_raw_fd(socket);
+        #[cfg(windows)]
+        return std::os::windows::io::IntoRawSocket::into_raw_socket(socket) as sys::curl_socket_t;
+    }
+
+    fn check_tls_backend(version: &Version) -> Result<()> {
+        let backend = version.ssl_version().context("libcurl lacks TLS support")?;
+        ensure!(
+            backend.starts_with("OpenSSL/") || backend.starts_with("AWS-LC/"),
+            "unsupported libcurl TLS backend: {backend}"
+        );
+        #[cfg(all(feature = "aws-lc-fips", target_os = "linux"))]
+        ensure!(
+            version.version_num() >= 0x08_0e_00 && backend.starts_with("OpenSSL/3."),
+            "FIPS HTTPS requires libcurl 8.14 or later with OpenSSL 3"
+        );
+        #[cfg(all(feature = "aws-lc-fips", not(target_os = "linux")))]
+        ensure!(
+            cfg!(target_os = "macos") && backend.starts_with("AWS-LC/") && openssl::fips::enabled(),
+            "cannot verify FIPS mode for libcurl HTTPS"
+        );
+        Ok(())
+    }
+
+    fn configure(easy: &Easy, port: &'static u16, protocol: c_int) -> Result<()> {
+        #[cfg(all(unix, target_pointer_width = "64"))]
+        let protocol = std::ffi::c_long::from(protocol);
+        let callback: sys::curl_opensocket_callback = Self::open;
+        let port = ptr::from_ref(port).cast_mut().cast::<c_void>();
+        let results = unsafe {
+            [
+                sys::curl_easy_setopt(easy.raw(), sys::CURLOPT_PROTOCOLS, protocol),
+                sys::curl_easy_setopt(easy.raw(), sys::CURLOPT_OPENSOCKETFUNCTION, callback),
+                sys::curl_easy_setopt(easy.raw(), sys::CURLOPT_OPENSOCKETDATA, port),
+            ]
+        };
+        for code in results {
+            if code != sys::CURLE_OK {
+                return Err(curl::Error::new(code).into());
+            }
+        }
+        Ok(())
     }
 }
 
@@ -78,58 +146,89 @@ impl Resource<'_> {
         }
     }
 
-    fn download(&self, agent: &Agent, url: &str) -> Result<Vec<u8>> {
+    fn download(&self, url: &str) -> Result<Vec<u8>> {
         ensure!(url.len() <= 2048, "certificate URL too long");
         let uri = url.parse::<Uri>()?;
         let authority = uri.authority().context("missing certificate host")?;
-        let port = match uri.scheme_str() {
-            Some("http") => 80,
-            Some("https") => 443,
+        let (port, protocol) = match uri.scheme_str() {
+            Some("http") => (&80, sys::CURLPROTO_HTTP),
+            Some("https") => (&443, sys::CURLPROTO_HTTPS),
             _ => bail!("expected an HTTP or HTTPS certificate URL"),
         };
         ensure!(
-            !authority.as_str().contains('@') && authority.port_u16().unwrap_or(port) == port,
+            !authority.as_str().contains('@') && authority.port_u16().is_none_or(|p| p == *port),
             "invalid certificate endpoint"
         );
-        let mut response = match self {
-            Self::Ocsp(body) => agent
-                .post(uri)
-                .header("Content-Type", "application/ocsp-request")
-                .header("Accept", "application/ocsp-response")
-                .send(*body)?,
-            _ => agent.get(uri).call()?,
-        };
+        let easy = Easy::new();
+        Endpoint::configure(&easy, port, protocol)?;
+        self.transfer(easy, url, protocol)
+    }
+
+    fn transfer(&self, mut easy: Easy, url: &str, protocol: c_int) -> Result<Vec<u8>> {
+        let version = Version::get();
         ensure!(
-            response.status() == 200,
-            "certificate endpoint returned {}",
-            response.status()
+            version.feature_async_dns(),
+            "libcurl requires asynchronous DNS"
         );
-        Ok(response
-            .body_mut()
-            .with_config()
-            .limit(self.limit() as u64)
-            .read_to_vec()?)
+        if protocol == sys::CURLPROTO_HTTPS {
+            Endpoint::check_tls_backend(&version)?;
+            #[cfg(all(feature = "aws-lc-fips", target_os = "linux"))]
+            easy.ssl_engine("fips:fips=yes")
+                .context("cannot select the OpenSSL FIPS provider for HTTPS")?;
+        }
+
+        easy.url(url)?;
+        easy.proxy("")?;
+        easy.follow_location(false)?;
+        easy.http_version(HttpVersion::V11)?;
+        easy.ssl_verify_peer(true)?;
+        easy.ssl_verify_host(true)?;
+        easy.ssl_version(SslVersion::Tlsv12)?;
+        #[cfg(any(target_os = "macos", windows))]
+        easy.ssl_options(curl::easy::SslOpt::new().native_ca(true))?;
+        easy.connect_timeout(Duration::from_secs(3))?;
+        easy.timeout(Duration::from_secs(8))?;
+        easy.useragent(concat!("tpm2sh/", env!("CARGO_PKG_VERSION")))?;
+        if let Self::Ocsp(body) = self {
+            let mut headers = List::new();
+            headers.append("Content-Type: application/ocsp-request")?;
+            headers.append("Accept: application/ocsp-response")?;
+            easy.http_headers(headers)?;
+            easy.post_fields_copy(body)?;
+        }
+
+        let limit = self.limit();
+        let mut body = Vec::new();
+        let mut oversized = false;
+        let result = {
+            let mut transfer = easy.transfer();
+            transfer.write_function(|chunk| {
+                if chunk.len() > limit - body.len() {
+                    oversized = true;
+                    return Ok(0);
+                }
+                body.extend_from_slice(chunk);
+                Ok(chunk.len())
+            })?;
+            transfer.perform()
+        };
+        ensure!(!oversized, "certificate response exceeds {limit} bytes");
+        result?;
+        let status = easy.response_code()?;
+        ensure!(status == 200, "certificate endpoint returned {status}");
+        Ok(body)
     }
 }
 
 pub(super) struct Discovery {
-    agent: Option<Agent>,
+    offline: bool,
     remaining: usize,
 }
 
 impl Discovery {
     pub fn new(offline: bool) -> Self {
-        let agent = (!offline).then(|| {
-            let config = Agent::config_builder()
-                .proxy(None)
-                .max_redirects(0)
-                .timeout_global(Some(Duration::from_secs(8)))
-                .timeout_resolve(Some(Duration::from_secs(3)))
-                .build();
-            Agent::with_parts(config, DefaultConnector::default(), PublicResolver)
-        });
         Self {
-            agent,
+            offline,
             remaining: 12,
         }
     }
@@ -139,18 +238,15 @@ impl Discovery {
         urls: impl Iterator<Item = &'a str>,
         verify: impl Fn(&[u8]) -> Result<T>,
     ) -> Result<T> {
-        let agent = self
-            .agent
-            .as_ref()
-            .context("certificate downloads disabled in offline mode")?;
+        ensure!(
+            !self.offline,
+            "certificate downloads disabled in offline mode"
+        );
         let mut last = None;
         for url in urls.take(4) {
             ensure!(self.remaining > 0, "certificate request limit exceeded");
             self.remaining -= 1;
-            match resource
-                .download(agent, url)
-                .and_then(|bytes| verify(&bytes))
-            {
+            match resource.download(url).and_then(|bytes| verify(&bytes)) {
                 Ok(value) => return Ok(value),
                 Err(err) => last = Some(err),
             }

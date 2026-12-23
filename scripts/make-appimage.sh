@@ -26,8 +26,27 @@ url=https://github.com/AppImage/type2-runtime/releases/download/20251108
 curl -fsSL --retry 3 "$url/runtime-$arch" -o "$work/runtime"
 printf '%s  %s\n' "$runtime_sha" "$work/runtime" | sha256sum -c -
 
+curl_manifest=$(cargo metadata --locked --format-version 1 \
+	| jq -er '.packages[] | select(.name == "curl-sys") | .manifest_path')
+curl_src=${curl_manifest%/*}/curl
+curl_install=$work/libcurl
+curl_build=$work/curl-build
+cmake -S "$curl_src" -B "$curl_build" \
+	-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$curl_install" \
+	-DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_RPATH=\$ORIGIN \
+	-DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS=OFF -DHTTP_ONLY=ON \
+	-DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF \
+	-DCMAKE_DISABLE_FIND_PACKAGE_Perl=ON -DENABLE_CURL_MANUAL=OFF \
+	-DBUILD_LIBCURL_DOCS=OFF -DBUILD_MISC_DOCS=OFF \
+	-DCURL_USE_OPENSSL=ON -DENABLE_THREADED_RESOLVER=ON \
+	-DCURL_USE_LIBPSL=OFF -DCURL_USE_LIBSSH2=OFF -DUSE_NGHTTP2=OFF \
+	-DUSE_LIBIDN2=OFF -DCURL_ZLIB=OFF -DCURL_BROTLI=OFF -DCURL_ZSTD=OFF
+cmake --build "$curl_build" --parallel "${CARGO_BUILD_JOBS:-2}"
+cmake --install "$curl_build"
+
 # Keep libssl even when only libcrypto symbols are referenced.
-OPENSSL_STATIC=0 cargo rustc --locked --release -p tpm2sh --bin tpm2sh \
+PKG_CONFIG_PATH="$curl_install/lib/pkgconfig" OPENSSL_STATIC=0 \
+	cargo rustc --locked --release -p tpm2sh --bin tpm2sh \
 	--target-dir "$work/target" -- \
 	-C link-arg=-Wl,--push-state,--no-as-needed,-lssl,-lcrypto,--pop-state \
 	-C link-arg=-Wl,-rpath,\$ORIGIN/../lib
@@ -45,6 +64,11 @@ if ! readelf -p .comment "$bin" | grep -Fq ' mold '; then
 	exit 1
 fi
 needed=$(readelf -d "$bin" | awk '/\(NEEDED\)/ {print $NF}')
+if ! grep -Fxq '[libcurl.so.4]' <<<"$needed"; then
+	echo 'missing DT_NEEDED: libcurl.so.4' >&2
+	exit 1
+fi
+install -m 644 "$curl_install/lib/libcurl.so.4" "$app/usr/lib/libcurl.so.4"
 for lib in libcrypto.so.3 libssl.so.3 libgcc_s.so.1; do
 	if ! grep -Fxq "[$lib]" <<<"$needed"; then
 		echo "missing DT_NEEDED: $lib" >&2
@@ -55,6 +79,7 @@ for lib in libcrypto.so.3 libssl.so.3 libgcc_s.so.1; do
 done
 
 cp crates/sh/LICENSE crates/protocol/LICENSE-{Apache-2.0,MIT} "$licenses/"
+install -m 644 "$curl_src/COPYING" "$licenses/LICENSE-libcurl.txt"
 for package in libssl3 libgcc-s1; do
 	cp "/usr/share/doc/$package/copyright" "$licenses/$package.copyright"
 done

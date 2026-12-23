@@ -83,15 +83,23 @@ The caller drives the polling API. Only the host adapters require `std`.
 
 Run `make` with Rust 1.95 or later, `pkg-config`, and the OpenSSL development
 files. Build the library documentation with `cargo doc --workspace --no-deps`.
+On Linux, `tpm2sh` also requires the libcurl shared library built with OpenSSL
+and its development files.
 
-On Linux, build `tpm2sh` with AWS-LC instead of OpenSSL:
+To use AWS-LC instead of OpenSSL for TPM operations on Linux, run:
 
 ```sh
 cargo build --locked -p tpm2sh --no-default-features --features aws-lc
 ```
 
-Use `aws-lc-fips` for FIPS mode. Neither AWS-LC build supports SM2, SM3,
-P-192 or Brainpool. FIPS mode does not certify the application.
+Use `aws-lc-fips` for TPM operations in FIPS mode. In this build, HTTPS on
+Linux requires libcurl 8.14 or later with OpenSSL 3 and a configured FIPS
+provider. `tpm2sh` requests `fips=yes` and rejects HTTPS if libcurl cannot
+use the provider. On Debian 13, install `openssl-provider-fips` and configure
+OpenSSL to load it.
+
+Neither AWS-LC build supports SM2, SM3, P-192 or Brainpool. FIPS mode does
+not certify the application.
 
 ## Release packages
 

@@ -52,6 +52,7 @@ case "$(uname -s)" in
 esac
 
 require_command "$CARGO"
+require_command readelf
 
 printf '==> README line length\n'
 awk 'length > 80 { print FILENAME ":" FNR ": line exceeds 80 columns"; bad = 1 }
@@ -71,16 +72,17 @@ printf '==> cargo fmt --check\n'
 
 for backend in aws-lc aws-lc-fips openssl; do
 	backend_flags=(--locked --no-default-features --features "$backend")
-	printf '==> %s: HTTPS provider\n' "$backend"
-	providers=$("$CARGO" tree "${backend_flags[@]}" -p tpm2sh --edges normal --prefix none \
-		| awk '$1 == "ring" || $1 == "aws-lc-rs" {print $1}' | sort -u)
-	case $backend in
-		openssl) expected=ring ;;
-		aws-lc|aws-lc-fips) expected=aws-lc-rs ;;
-	esac
-	[[ $providers == "$expected" ]] || die "$backend: expected only $expected, found: $providers"
+	printf '==> %s: HTTPS dependencies\n' "$backend"
+	dependencies=$("$CARGO" tree "${backend_flags[@]}" -p tpm2sh --edges normal --prefix none)
+	grep -q '^curl v' <<<"$dependencies" || die "$backend: missing curl dependency"
+	if grep -Eq '^(ureq|rustls)([- ]|$)' <<<"$dependencies"; then
+		die "$backend: unexpected ureq or rustls dependency"
+	fi
 	printf '==> %s: software TPM selftest\n' "$backend"
 	"$CARGO" run "${backend_flags[@]}" -p tpm2sh --features selftest -- selftest --seed 0x1234
+	needed=$(readelf -d "${CARGO_TARGET_DIR:-target}/debug/tpm2sh")
+	grep -Fq 'Shared library: [libcurl.so.4]' <<<"$needed" \
+		|| die "$backend: libcurl.so.4 is not dynamically linked"
 
 	flags=("${backend_flags[@]}" --workspace --features "tpm2sh/selftest,tpm2-service/dispatcher")
 	printf '==> %s: cargo clippy\n' "$backend"

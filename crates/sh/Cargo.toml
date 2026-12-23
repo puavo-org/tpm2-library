@@ -16,19 +16,16 @@ path = "src/main.rs"
 [features]
 default = ["openssl"]
 openssl = [
-    "ureq/rustls",
     "tpm2-crypto/openssl", "tpm2-device/openssl", "tpm2-policy-language/openssl",
     "tpm2-service/openssl", "tpm2-vtpm/openssl",
 ]
 aws-lc = [
     "dep:foreign-types",
-    "dep:rustls",
     "tpm2-crypto/aws-lc", "tpm2-device/aws-lc", "tpm2-policy-language/aws-lc",
     "tpm2-service/aws-lc", "tpm2-vtpm/aws-lc",
 ]
 aws-lc-fips = [
     "dep:foreign-types",
-    "dep:rustls", "rustls/fips",
     "tpm2-crypto/aws-lc-fips", "tpm2-device/aws-lc-fips", "tpm2-policy-language/aws-lc-fips",
     "tpm2-service/aws-lc-fips", "tpm2-vtpm/aws-lc-fips",
 ]
@@ -38,15 +35,17 @@ selftest = ["dep:rand", "tpm2-service/in-process"]
 anyhow = "1.0"
 argh = { version = "0.1", default-features = false, features = ["help"] }
 ctrlc = { version = "3.4", features = ["termination"] }
+curl-sys = { version = "0.4.91", default-features = false }
 env_logger = { version = "0.11", default-features = false }
 foreign-types = { version = "0.3", optional = true }
 hex.workspace = true
+http = "1"
 indicatif = { version = "0.18", default-features = false }
 log.workspace = true
 openssl.workspace = true
 openssl-sys = "0.9"
 pem.workspace = true
-rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs"], optional = true }
+socket2 = "0.6"
 strum.workspace = true
 tabled = { version = "0.22", default-features = false, features = ["std", "derive", "ansi"] }
 tempfile.workspace = true
@@ -56,7 +55,6 @@ tpm2-policy-language.workspace = true
 tpm2-protocol.workspace = true
 tpm2-tpmkey.workspace = true
 tpm2-vtpm.workspace = true
-ureq = { version = "~3.5.2", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 x509-cert = { version = "0.2.5", default-features = false, features = ["pem", "std"] }
 zeroize.workspace = true
 
@@ -69,12 +67,17 @@ libc = "0.2.177"
 rustix = { version = "1.1", features = ["fs", "process"] }
 tpm2-service = { workspace = true, features = ["qemu"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+curl = { version = "0.4.51", default-features = false, features = ["apple-sectrust"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
+curl = { version = "0.4.51", default-features = false }
 rand = { version = "0.10", default-features = false, optional = true }
 rustix = { version = "1.1", features = ["stdio"] }
 tpm2-service = { workspace = true, features = ["vtpm-proxy"] }
 
 [target.'cfg(windows)'.dependencies]
+curl = { version = "0.4.51", default-features = false, features = ["windows-static-ssl"] }
 windows-sys = { version = "0.101", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
@@ -87,3 +90,6 @@ windows-sys = { version = "0.101", features = [
     "Win32_System_SystemServices",
     "Win32_System_Threading",
 ] }
+
+[build-dependencies]
+pkg-config = "0.3"

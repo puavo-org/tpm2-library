@@ -61,6 +61,7 @@ tar -xf "$archive" "$repo/include/openssl" \
 ln -s libcrypto.dll.a "$repo/lib/crypto.lib"
 ln -s libssl.dll.a "$repo/lib/ssl.lib"
 export OPENSSL_INCLUDE_DIR=$work/$repo/include OPENSSL_LIB_DIR=$work/$repo/lib OPENSSL_STATIC=0
+export "CFLAGS_${target//-/_}=-I$OPENSSL_INCLUDE_DIR"
 
 bundle=$work/tpm2sh
 mkdir "$bundle"
@@ -78,6 +79,9 @@ else
 	"$zigbuild" zigbuild --locked --release --target "$target" -p tpm2sh
 fi
 cp "$CARGO_TARGET_DIR/$target/release/tpm2sh.exe" "$bundle/"
+curl_manifest=$("${CARGO:-cargo}" metadata --locked --format-version 1 \
+	| jq -er '.packages[] | select(.name == "curl-sys") | .manifest_path')
+cp "${curl_manifest%/*}/curl/COPYING" "$bundle/LICENSE-libcurl.txt"
 cp crates/sh/LICENSE man/man1/tpm2sh.1 crates/protocol/LICENSE-{Apache-2.0,MIT} "$bundle/"
 sed 's|../../man/man1/tpm2sh\.1|tpm2sh.1|' crates/sh/README.md > "$bundle/README.md"
 
