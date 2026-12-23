@@ -40,44 +40,40 @@
 //!
 //! # Buffered execution
 //!
-//! The `dispatcher` feature requires `alloc`. `TpmDispatcher` owns two
-//! `TPM_MAX_COMMAND_SIZE` buffers and accepts one operation at a time. Use it
-//! when the host schedules execution and reply delivery separately.
+//! [`TpmDispatcher`] accepts one operation at a time and stores the command
+//! and reply inline. Like [`TpmService`], it needs only `core`. The caller
+//! schedules all work, including any waits for an engine or transport. An
+//! event loop can return on a would-block result and poll again when ready.
 //!
 //! ```
-//! # #[cfg(feature = "dispatcher")]
-//! # mod buffered {
-//! use std::io;
-//! use tpm2_protocol::frame::TpmCommand;
-//! use tpm2_service::{Action, TpmDispatcher, TpmLocality, TpmOutcome};
+//! use tpm2_service::{Action, TpmDispatcher, TpmDispatcherError, TpmOutcome};
 //!
-//! async fn serve_one(
-//!     dispatcher: &mut TpmDispatcher,
-//!     frame: &[u8],
-//!     mut execute: impl AsyncFnMut(
-//!         TpmLocality, &TpmCommand, &mut [u8],
-//!     ) -> io::Result<TpmOutcome>,
-//!     mut write: impl AsyncFnMut(&[u8]) -> io::Result<usize>,
-//! ) -> Result<(), Box<dyn std::error::Error>> {
-//!     dispatcher.submit_command(frame)?;
-//!     loop {
-//!         match dispatcher.poll() {
-//!             Action::Execute { id, locality, command, response } => {
-//!                 let outcome = execute(locality, command, response).await?;
-//!                 dispatcher.submit_outcome(id, outcome)?;
-//!             }
-//!             Action::WriteReply { id, bytes } => {
-//!                 let n = write(bytes).await?;
-//!                 if n == 0 {
-//!                     return Err(io::Error::from(io::ErrorKind::WriteZero).into());
-//!                 }
-//!                 dispatcher.reply_written(id, n)?;
-//!             }
-//!             Action::Idle => return Ok(()),
-//!             Action::Reset { .. } => return Err("unexpected host reset".into()),
+//! # fn main() -> Result<(), TpmDispatcherError> {
+//! let mut dispatcher = TpmDispatcher::new();
+//! // TPM2_SelfTest with fullTest clear.
+//! dispatcher.submit_command(&[0x80, 1, 0, 0, 0, 11, 0, 0, 1, 0x43, 0])?;
+//! let mut output = [0; 10];
+//! let mut written = 0;
+//! loop {
+//!     match dispatcher.poll() {
+//!         Action::Execute { id, response, .. } => {
+//!             // Stand in for an engine that reports success.
+//!             response[..10].copy_from_slice(&[0x80, 1, 0, 0, 0, 10, 0, 0, 0, 0]);
+//!             dispatcher.submit_outcome(id, TpmOutcome::Written(10))?;
 //!         }
+//!         Action::WriteReply { id, bytes } => {
+//!             // The transport accepts at most four bytes at a time.
+//!             let n = bytes.len().min(4);
+//!             output[written..written + n].copy_from_slice(&bytes[..n]);
+//!             written += n;
+//!             dispatcher.reply_written(id, n)?;
+//!         }
+//!         Action::Idle => break,
+//!         Action::Reset { .. } => unreachable!("no reset requested"),
 //!     }
 //! }
+//! assert_eq!(output, [0x80, 1, 0, 0, 0, 10, 0, 0, 0, 0]);
+//! # Ok(())
 //! # }
 //! ```
 //!
@@ -125,12 +121,9 @@
 #![deny(clippy::pedantic)]
 #![deny(missing_docs)]
 
-#[cfg(feature = "dispatcher")]
+#[cfg(feature = "alloc")]
 extern crate alloc;
 
-#[cfg(feature = "dispatcher")]
-mod buffer;
-#[cfg(feature = "dispatcher")]
 mod dispatcher;
 #[cfg(any(
     all(feature = "qemu", any(target_os = "linux", target_os = "macos")),
@@ -142,7 +135,6 @@ pub mod in_process;
 mod reply;
 mod service;
 
-#[cfg(feature = "dispatcher")]
 pub use dispatcher::{Action, OperationId, TpmDispatcher, TpmDispatcherError};
 #[cfg(all(feature = "qemu", any(target_os = "linux", target_os = "macos")))]
 pub use host::qemu;

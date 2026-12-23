@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use crate::{TpmLocality, TpmOutcome, TpmService, buffer::Reply};
+use crate::{TpmLocality, TpmOutcome, TpmService};
+#[cfg(feature = "alloc")]
 use alloc::vec::Vec;
-use core::{error::Error, fmt};
+use core::{error::Error, fmt, ops::Range};
 use tpm2_protocol::{
     TpmError,
     constant::TPM_MAX_COMMAND_SIZE,
     data::{TpmRc, TpmRcBase},
     frame::TpmCommand,
 };
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
 
 /// Identifies one command or reset on a single [`TpmDispatcher`] instance.
 /// The ID stays the same through all writes of the command's reply.
@@ -53,16 +54,30 @@ enum Phase {
     Command(TpmLocality),
     Execute(TpmLocality),
     Reset,
-    WriteReply(usize),
+    WriteReply(Range<usize>),
+}
+
+impl Phase {
+    fn reject<'a>(&mut self, reply: &'a mut [u8; TPM_MAX_COMMAND_SIZE], rc: TpmRcBase) -> &'a [u8] {
+        let frame = TpmOutcome::status_frame(TpmRc::Fmt0(rc));
+        reply[..frame.len()].copy_from_slice(&frame);
+        *self = Self::WriteReply(0..frame.len());
+        &reply[..frame.len()]
+    }
 }
 
 /// One caller-driven TPM endpoint with room for one outstanding operation.
+///
+/// Both `TPM_MAX_COMMAND_SIZE` buffers live inline. No allocator, clock or
+/// executor is needed. Keep the dispatcher in place while it holds a command
+/// or reply to avoid leaving copies of sensitive bytes behind.
 pub struct TpmDispatcher {
     service: TpmService,
     phase: Phase,
     id: OperationId,
-    command: Zeroizing<Vec<u8>>,
-    reply: Reply,
+    command: [u8; TPM_MAX_COMMAND_SIZE],
+    command_len: usize,
+    reply: [u8; TPM_MAX_COMMAND_SIZE],
 }
 
 impl Default for TpmDispatcher {
@@ -71,16 +86,24 @@ impl Default for TpmDispatcher {
     }
 }
 
+impl Drop for TpmDispatcher {
+    fn drop(&mut self) {
+        self.command.zeroize();
+        self.reply.zeroize();
+    }
+}
+
 impl TpmDispatcher {
-    /// Allocate command and reply buffers and start at locality zero.
+    /// Start at locality zero with no pending work.
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             service: TpmService::new(),
             phase: Phase::Idle,
             id: OperationId(0),
-            command: Zeroizing::new(Vec::with_capacity(TPM_MAX_COMMAND_SIZE)),
-            reply: Reply::new(),
+            command: [0; TPM_MAX_COMMAND_SIZE],
+            command_len: 0,
+            reply: [0; TPM_MAX_COMMAND_SIZE],
         }
     }
 
@@ -169,10 +192,13 @@ impl TpmDispatcher {
         self.start_operation()?;
         match self.service.locality_for(frame.len()) {
             Ok(locality) => {
-                self.command.extend_from_slice(frame);
+                self.command[..frame.len()].copy_from_slice(frame);
+                self.command_len = frame.len();
                 self.phase = Phase::Command(locality);
             }
-            Err(rc) => self.phase = Self::reject(&mut self.reply, rc),
+            Err(rc) => {
+                self.phase.reject(&mut self.reply, rc);
+            }
         }
         Ok(self.id)
     }
@@ -185,13 +211,8 @@ impl TpmDispatcher {
     /// without disturbing pending work.
     pub fn reject_frame(&mut self) -> Result<OperationId, TpmDispatcherError> {
         self.start_operation()?;
-        self.phase = Self::reject(&mut self.reply, TpmRcBase::CommandSize);
+        self.phase.reject(&mut self.reply, TpmRcBase::CommandSize);
         Ok(self.id)
-    }
-
-    fn reject(reply: &mut Reply, rc: TpmRcBase) -> Phase {
-        reply.set_status(TpmRc::Fmt0(rc));
-        Phase::WriteReply(0)
     }
 
     /// Return the outstanding action until its completion is reported.
@@ -201,31 +222,28 @@ impl TpmDispatcher {
         let locality = match self.phase {
             Phase::Idle => return Action::Idle,
             Phase::Reset => return Action::Reset { id },
-            Phase::WriteReply(offset) => {
+            Phase::WriteReply(ref pending) => {
                 return Action::WriteReply {
                     id,
-                    bytes: &self.reply.bytes()[offset..],
+                    bytes: &self.reply[pending.clone()],
                 };
             }
             Phase::Command(locality) | Phase::Execute(locality) => locality,
         };
-        match TpmService::command(&self.command) {
+        match TpmService::command(&self.command[..self.command_len]) {
             Ok(command) => {
                 self.phase = Phase::Execute(locality);
                 Action::Execute {
                     id,
                     locality,
                     command,
-                    response: self.reply.buffer(),
+                    response: &mut self.reply,
                 }
             }
-            Err(rc) => {
-                self.phase = Self::reject(&mut self.reply, rc);
-                Action::WriteReply {
-                    id,
-                    bytes: self.reply.bytes(),
-                }
-            }
+            Err(rc) => Action::WriteReply {
+                id,
+                bytes: self.phase.reject(&mut self.reply, rc),
+            },
         }
     }
 
@@ -244,13 +262,12 @@ impl TpmDispatcher {
         if !matches!(self.phase, Phase::Execute(_)) {
             return Err(TpmDispatcherError::UnexpectedAction);
         }
-        let len = outcome.finish(self.reply.buffer()).map_err(|err| {
+        let len = outcome.finish(&mut self.reply).map_err(|err| {
             self.clear_operation();
             TpmDispatcherError::InvalidReply(err)
         })?;
-        self.reply.truncate(len);
         self.clear_command();
-        self.phase = Phase::WriteReply(0);
+        self.phase = Phase::WriteReply(0..len);
         Ok(())
     }
 
@@ -264,39 +281,40 @@ impl TpmDispatcher {
         count: usize,
     ) -> Result<(), TpmDispatcherError> {
         self.ensure_current(id)?;
-        let Phase::WriteReply(offset) = &mut self.phase else {
+        let Phase::WriteReply(pending) = &mut self.phase else {
             return Err(TpmDispatcherError::UnexpectedAction);
         };
-        if count > self.reply.bytes().len() - *offset {
+        if count > pending.len() {
             return Err(TpmDispatcherError::InvalidProgress);
         }
-        *offset += count;
-        if *offset == self.reply.bytes().len() {
+        let end = pending.start + count;
+        self.reply[pending.start..end].zeroize();
+        pending.start = end;
+        if pending.start == pending.end {
             self.clear_operation();
         }
         Ok(())
     }
 
-    /// Take ownership of a complete unread reply instead of calling
-    /// [`Self::reply_written`]. The dispatcher wipes and reuses the previous
-    /// allocation of `buf`, growing it if necessary. The caller is responsible
-    /// for wiping the returned bytes.
+    /// Copy a complete unread reply into `buf` and finish the operation.
+    /// The previous contents are wiped. The caller must wipe the returned bytes.
     ///
     /// # Errors
     /// Rejects a stale ID, missing reply or partially acknowledged reply
     /// without changing `buf` or the dispatcher.
+    #[cfg(feature = "alloc")]
     pub fn take_reply(
         &mut self,
         id: OperationId,
         buf: &mut Vec<u8>,
     ) -> Result<(), TpmDispatcherError> {
         self.ensure_current(id)?;
-        if !matches!(self.phase, Phase::WriteReply(0)) {
+        let Phase::WriteReply(Range { start: 0, end }) = self.phase else {
             return Err(TpmDispatcherError::UnexpectedAction);
-        }
-        self.reply.transfer(buf);
-        self.clear_command();
-        self.phase = Phase::Idle;
+        };
+        buf.zeroize();
+        buf.extend_from_slice(&self.reply[..end]);
+        self.clear_operation();
         Ok(())
     }
 
@@ -313,13 +331,17 @@ impl TpmDispatcher {
 
     fn clear_operation(&mut self) {
         self.clear_command();
-        self.reply.clear();
+        match &self.phase {
+            Phase::Execute(_) => self.reply.zeroize(),
+            Phase::WriteReply(pending) => self.reply[pending.clone()].zeroize(),
+            Phase::Idle | Phase::Command(_) | Phase::Reset => {}
+        }
         self.phase = Phase::Idle;
     }
 
     fn clear_command(&mut self) {
-        self.command.as_mut_slice().zeroize();
-        self.command.clear();
+        self.command[..self.command_len].zeroize();
+        self.command_len = 0;
     }
 }
 

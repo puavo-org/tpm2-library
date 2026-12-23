@@ -134,7 +134,7 @@ impl TpmService {
         let available = response.len();
         let response =
             response
-                .get_mut(..TPM_MAX_COMMAND_SIZE)
+                .first_chunk_mut::<TPM_MAX_COMMAND_SIZE>()
                 .ok_or(TpmServiceError::Protocol(TpmError::BufferOverflow {
                     offset: 0,
                     needed: TPM_MAX_COMMAND_SIZE,

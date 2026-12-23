@@ -32,7 +32,7 @@ impl TpmOutcome {
         frame
     }
 
-    pub(crate) fn finish(self, buffer: &mut [u8]) -> Result<usize, TpmError> {
+    pub(crate) fn finish(self, buffer: &mut [u8; TPM_MAX_COMMAND_SIZE]) -> Result<usize, TpmError> {
         let len = match self {
             Self::Written(len) => len,
             Self::Rejected(rc) => {
