@@ -15,10 +15,10 @@ use tpm2_protocol::{
     frame::{
         TpmCommand, TpmCommandValue, TpmCommandView, TpmPolicyAuthValueCommand,
         TpmPolicyCommandCodeCommand, TpmPolicyCounterTimerCommand, TpmPolicyCpHashCommand,
-        TpmPolicyGetDigestCommand, TpmPolicyNameHashCommand, TpmPolicyNvWrittenCommand,
-        TpmPolicyOrCommand, TpmPolicyPasswordCommand, TpmPolicyPcrCommand,
-        TpmPolicyPhysicalPresenceCommand, TpmPolicySecretCommand, TpmPolicyTemplateCommand,
-        TpmUnmarshalBody,
+        TpmPolicyGetDigestCommand, TpmPolicyLocalityCommand, TpmPolicyNameHashCommand,
+        TpmPolicyNvWrittenCommand, TpmPolicyOrCommand, TpmPolicyPasswordCommand,
+        TpmPolicyPcrCommand, TpmPolicyPhysicalPresenceCommand, TpmPolicySecretCommand,
+        TpmPolicyTemplateCommand, TpmUnmarshalBody,
     },
 };
 
@@ -111,6 +111,7 @@ impl VtpmPolicyCommand {
             }
             TpmCommandView::PolicyCounterTimer(_)
             | TpmCommandView::PolicyCommandCode(_)
+            | TpmCommandView::PolicyLocality(_)
             | TpmCommandView::PolicyNvWritten(_)
             | TpmCommandView::PolicyAuthValue(_)
             | TpmCommandView::PolicyPassword(_)
@@ -339,6 +340,14 @@ impl VtpmPolicyParameters {
                 handles,
                 template_hash: to_digest(body)?,
             }),
+            TpmCc::PolicyLocality => {
+                let cmd = TpmPolicyLocalityCommand::unmarshal_body(ZERO_HANDLE.as_bytes(), body)
+                    .map_err(VtpmError::Unmarshal)?;
+                if cmd.locality.bits() == 0 {
+                    return Err(VtpmError::InvalidPolicy(cc));
+                }
+                TpmCommandValue::PolicyLocality(cmd)
+            }
             TpmCc::PolicyNvWritten => TpmCommandValue::PolicyNvWritten(TpmPolicyNvWrittenCommand {
                 handles,
                 written_set: unmarshal_exact(cc, body)?,
