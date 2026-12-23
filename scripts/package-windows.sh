@@ -52,7 +52,9 @@ gpgv --keyring "$work/signer.gpg" "$package.sig" "$package"
 dll_arch=${platform#win32-}
 crypto=libcrypto-3-$dll_arch.dll
 ssl=libssl-3-$dll_arch.dll
-zstd -dc "$package" | tar -xf - "$repo/include/openssl" \
+archive=${package%.zst}
+zstd -dc "$package" > "$archive"
+tar -xf "$archive" "$repo/include/openssl" \
 	"$repo/lib/libcrypto.dll.a" "$repo/lib/libssl.dll.a" \
 	"$repo/bin/$crypto" "$repo/bin/$ssl" "$repo/share/licenses/openssl/LICENSE"
 # Zig looks for .lib files. Keep static archives out of its search path.
