@@ -79,7 +79,7 @@ mod expression;
 pub use error::TpmPolicyError;
 pub use expression::{TpmCompiledPolicy, TpmPolicyExpression};
 
-use std::{collections::HashMap, fmt, iter::Peekable};
+use std::{borrow::Cow, collections::HashMap, fmt, iter::Peekable};
 
 use hex::FromHex;
 
@@ -433,12 +433,13 @@ fn parse_pcr_call(
         }
     }
 
-    let mut buf = String::new();
+    // Cow borrows the first token and allocates only when joining tokens.
+    let mut buf = Cow::Borrowed("");
     loop {
         match tokens.next() {
             Some(Token::RParen) => break,
-            Some(Token::Ident(s)) => buf.push_str(s),
-            Some(Token::Comma) => buf.push(','),
+            Some(Token::Ident(s)) => buf += s,
+            Some(Token::Comma) => buf += ",",
             Some(tok @ (Token::And | Token::Or | Token::LParen)) => {
                 return Err(TpmPolicyError::InvalidToken(tok.to_string()));
             }
