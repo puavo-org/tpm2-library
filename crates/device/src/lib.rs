@@ -417,25 +417,35 @@ impl TpmDevice {
     /// # Errors
     ///
     /// Propagates errors from fetching or decoding a page.
-    fn get_capability<T, F, N>(
+    fn get_capability<T: Copy>(
         &mut self,
         cap: TpmCap,
         property_start: u32,
-        mut extract: F,
-        next_prop: N,
-    ) -> Result<Vec<T>, TpmDeviceError>
-    where
-        T: Copy,
-        F: for<'a> FnMut(&'a TpmuCapabilities) -> Result<&'a [T], TpmDeviceError>,
-        N: Fn(&T) -> u32,
-    {
+        extract: impl Fn(&TpmuCapabilities) -> Result<&[T], TpmDeviceError>,
+        next_prop: impl Fn(&T) -> u32,
+    ) -> Result<Vec<T>, TpmDeviceError> {
         let mut results = Vec::new();
+        self.visit_capability(cap, property_start, extract, next_prop, |page| {
+            results.extend_from_slice(page);
+            Ok(())
+        })?;
+        Ok(results)
+    }
+
+    fn visit_capability<T>(
+        &mut self,
+        cap: TpmCap,
+        property_start: u32,
+        extract: impl Fn(&TpmuCapabilities) -> Result<&[T], TpmDeviceError>,
+        next_prop: impl Fn(&T) -> u32,
+        mut visit: impl FnMut(&[T]) -> Result<(), TpmDeviceError>,
+    ) -> Result<(), TpmDeviceError> {
         let mut prop = property_start;
         loop {
             let (more_data, cap_data) =
                 self.get_capability_page(cap, TpmUint32::from(prop), Self::CAPABILITY_PAGE_SIZE)?;
-            let items: &[T] = extract(&cap_data.data)?;
-            results.extend_from_slice(items);
+            let items = extract(&cap_data.data)?;
+            visit(items)?;
 
             if !more_data {
                 break;
@@ -448,7 +458,7 @@ impl TpmDevice {
             }
             prop = next;
         }
-        Ok(results)
+        Ok(())
     }
 
     /// Retrieves all algorithm properties supported by the TPM.
@@ -535,7 +545,9 @@ impl TpmDevice {
     pub fn fetch_pcr_bank_list(
         &mut self,
     ) -> Result<(Vec<TpmAlgId>, TpmsPcrSelect), TpmDeviceError> {
-        let pcrs: Vec<TpmsPcrSelection> = self.get_capability(
+        let mut common_select = None;
+        let mut algs = Vec::new();
+        self.visit_capability::<TpmsPcrSelection>(
             TpmCap::Pcrs,
             0,
             |caps| match caps {
@@ -543,26 +555,23 @@ impl TpmDevice {
                 _ => Err(TpmDeviceError::MissingCapability(TpmCap::Pcrs)),
             },
             |last| u32::from(last.hash.value()) + 1,
+            |page| {
+                for &TpmsPcrSelection { hash, pcr_select } in page {
+                    if pcr_select.iter().all(|&byte| byte == 0) {
+                        debug!(
+                            "skipping unallocated bank {hash:?} (mask: {})",
+                            hex::encode(&*pcr_select)
+                        );
+                        continue;
+                    }
+                    if *common_select.get_or_insert(pcr_select) != pcr_select {
+                        return Err(TpmDeviceError::PcrBankSelectionMismatch);
+                    }
+                    algs.push(hash);
+                }
+                Ok(())
+            },
         )?;
-
-        let mut common_select: Option<TpmsPcrSelect> = None;
-        let mut algs = Vec::with_capacity(pcrs.len());
-
-        for bank in pcrs {
-            if bank.pcr_select.iter().all(|&b| b == 0) {
-                debug!(
-                    "skipping unallocated bank {:?} (mask: {})",
-                    bank.hash,
-                    hex::encode(&*bank.pcr_select)
-                );
-                continue;
-            }
-
-            if *common_select.get_or_insert(bank.pcr_select) != bank.pcr_select {
-                return Err(TpmDeviceError::PcrBankSelectionMismatch);
-            }
-            algs.push(bank.hash);
-        }
 
         let select = common_select.ok_or(TpmDeviceError::MissingPcrBanks)?;
 
