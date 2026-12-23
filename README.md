@@ -43,7 +43,7 @@ block-beta
     classDef violet fill:#ebe5ff,stroke:#9983d0,color:#443178
     classDef slate fill:#e7edf3,stroke:#8b98a5,color:#24374a
     classDef inner rx:14px,ry:14px,padding-block:4px
-    classDef left display:block,min-width:10em,text-align:left
+    classDef center display:block,min-width:10em,text-align:center
 
     class entry,logic,primitives,wire layer
     class entryTitle,servicesTitle,primitivesTitle,protocolTitle heading
@@ -51,8 +51,8 @@ block-beta
     class device,policy,vtpm teal
     class crypto,tpmkey violet
     class protocol slate
-    class entryTitle,servicesTitle,primitivesTitle,protocolTitle left
-    class sh,service,device,policy,vtpm,crypto,tpmkey,protocol left
+    class entryTitle,servicesTitle,primitivesTitle,protocolTitle center
+    class sh,service,device,policy,vtpm,crypto,tpmkey,protocol center
     class sh,service,device,policy,vtpm,crypto,tpmkey,protocol inner
 ```
 
