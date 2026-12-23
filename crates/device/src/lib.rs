@@ -935,7 +935,7 @@ pub struct TpmSessionBuilder<S> {
     bind: TpmHandle,
     tpm_key: TpmHandle,
     nonce_caller: Option<Tpm2bNonce>,
-    encrypted_salt: Option<Tpm2bEncryptedSecret>,
+    encrypted_salt: Tpm2bEncryptedSecret,
     session: PhantomData<fn() -> S>,
     symmetric: TpmtSymDefObject,
     auth_hash: TpmAlgId,
@@ -947,7 +947,7 @@ impl<S> Default for TpmSessionBuilder<S> {
             bind: TpmRh::Null.value().into(),
             tpm_key: TpmRh::Null.value().into(),
             nonce_caller: None,
-            encrypted_salt: None,
+            encrypted_salt: Tpm2bEncryptedSecret::default(),
             session: PhantomData,
             symmetric: TpmtSymDefObject::default(),
             auth_hash: TpmAlgId::Sha256,
@@ -986,7 +986,7 @@ impl<S> TpmSessionBuilder<S> {
     /// Supplies an encrypted salt. HMAC sessions must be unsalted.
     #[must_use]
     pub fn with_encrypted_salt(mut self, salt: Tpm2bEncryptedSecret) -> Self {
-        self.encrypted_salt = Some(salt);
+        self.encrypted_salt = salt;
         self
     }
 
@@ -1017,7 +1017,7 @@ impl<S> TpmSessionBuilder<S> {
 
         let cmd = TpmStartAuthSessionCommand {
             nonce_caller,
-            encrypted_salt: self.encrypted_salt.unwrap_or_default(),
+            encrypted_salt: self.encrypted_salt,
             session_type,
             symmetric: self.symmetric,
             auth_hash: self.auth_hash,
@@ -1066,7 +1066,7 @@ impl TpmHmacSessionBuilder {
     pub fn open(self, device: &mut TpmDevice) -> Result<TpmHmacSession, TpmDeviceError> {
         if self.bind.value() != TpmRh::Null.value()
             || self.tpm_key.value() != TpmRh::Null.value()
-            || self.encrypted_salt.is_some_and(|salt| !salt.is_empty())
+            || !self.encrypted_salt.is_empty()
         {
             return Err(TpmDeviceError::UnsupportedHmacSession);
         }
