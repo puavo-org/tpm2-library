@@ -216,7 +216,11 @@ impl TpmPolicyExpression {
             if branches.len() != list.len() || !(2..=MAX_OR_BRANCHES).contains(&branches.len()) {
                 return Err(TpmPolicyError::MissingBranches);
             }
-            current_branch.insert(0, Self::Or(branches));
+            let alternatives = Self::Or(branches);
+            if current_branch.is_empty() {
+                return Ok(alternatives);
+            }
+            current_branch.insert(0, alternatives);
         }
         Ok(build_and_branch(current_branch))
     }
