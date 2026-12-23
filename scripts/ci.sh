@@ -24,7 +24,7 @@ run_in_container() {
 	"$CONTAINER" build -t "$IMAGE" -f scripts/Containerfile.linux-test scripts
 	mkdir -p target/container/registry
 	printf '==> %s run %s scripts/ci.sh\n' "$CONTAINER" "$IMAGE"
-	"$CONTAINER" run --rm \
+	"$CONTAINER" run --rm --memory 2G \
 		-v "$repo_root:/src" \
 		-v "$repo_root/target/container/registry:/usr/local/cargo/registry" \
 		-w /src \
