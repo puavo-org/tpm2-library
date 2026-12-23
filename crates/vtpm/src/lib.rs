@@ -251,12 +251,8 @@ impl VtpmKey {
         cache_dir.join(format!("{:08x}.bin", self.handle))
     }
 
-    fn save(&self, cache_dir: &Path, buffer: &mut Zeroizing<Vec<u8>>) -> Result<(), VtpmError> {
-        let len = self.serialized_len()?;
-        if buffer.len() < len {
-            *buffer = Zeroizing::new(vec![0; len]);
-        }
-        let mut writer = TpmWriter::new(&mut buffer[..len]);
+    fn save(&self, cache_dir: &Path, buffer: &mut [u8]) -> Result<(), VtpmError> {
+        let mut writer = TpmWriter::new(buffer);
         TpmUint32::new(VERSION)
             .marshal(&mut writer)
             .map_err(VtpmError::Marshal)?;
@@ -738,10 +734,19 @@ impl<'a> VtpmCache<'a> {
     ///
     /// Propagates any failure that occurs while saving dirty contexts.
     pub fn flush(&mut self) -> Result<(), VtpmError> {
+        // Never reallocate live context bytes. For a single record allocate
+        // only its actual length; for a batch reserve once for the largest.
         let mut buffer = Zeroizing::new(Vec::new());
+        if self.dirty.len() > 1 {
+            buffer.reserve_exact(MAX_RECORD_SIZE);
+        }
         while let Some(&handle) = self.dirty.first() {
             if let Some(context) = self.contexts.get(&handle) {
-                context.save(self.cache_dir, &mut buffer)?;
+                let len = context.serialized_len()?;
+                if buffer.len() < len {
+                    buffer.resize(len, 0);
+                }
+                context.save(self.cache_dir, &mut buffer[..len])?;
             }
             // Leave failed and unvisited entries dirty for the next flush.
             self.dirty.pop_first();
