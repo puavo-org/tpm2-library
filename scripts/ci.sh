@@ -87,8 +87,9 @@ for backend in aws-lc aws-lc-fips openssl; do
 	"$CARGO" clippy "${flags[@]}" --all-targets
 
 	printf '==> %s: cargo doc\n' "$backend"
+	# Avoid overlapping rustdoc jobs in memory-constrained CI containers.
 	RUSTDOCFLAGS="${RUSTDOCFLAGS:-} -D warnings" \
-		"$CARGO" doc "${flags[@]}" --no-deps
+		"$CARGO" doc "${flags[@]}" --no-deps --jobs 1
 
 	printf '==> %s: cargo test --doc\n' "$backend"
 	"$CARGO" test "${flags[@]}" --doc
