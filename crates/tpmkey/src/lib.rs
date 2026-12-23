@@ -205,14 +205,6 @@ pub struct TpmKeyFile {
     rsa_parent: bool,
 }
 
-fn tpm_public_alg(buf: &[u8]) -> tpm2_protocol::TpmResult<TpmAlgId> {
-    Ok(Tpm2bPublicWire::cast(buf)?.inner()?.object_type)
-}
-
-fn tpm_private(buf: &[u8]) -> tpm2_protocol::TpmResult<()> {
-    Tpm2b::<MAX_PRIVATE_SIZE>::validate(buf)
-}
-
 impl TpmKeyFile {
     /// Constructs a key from its TPM areas and optional encrypted import seed.
     ///
@@ -246,6 +238,9 @@ impl TpmKeyFile {
 
     fn validate_fields(&self) -> Result<(), TpmKeyError> {
         self.kind.validate_algorithm(self.public_alg)?;
+        if self.rsa_parent && TpmHt::from_handle(self.parent.value()) != Some(TpmHt::Permanent) {
+            return Err(TpmKeyError::InvalidParent(self.parent.value()));
+        }
         self.kind.validate_secret(self.secret())
     }
 
@@ -436,10 +431,6 @@ impl TpmKeyFile {
     pub fn to_der(&self) -> Result<Vec<u8>, TpmKeyError> {
         self.validate_fields()?;
 
-        if self.rsa_parent && TpmHt::from_handle(self.parent.value()) != Some(TpmHt::Permanent) {
-            return Err(TpmKeyError::InvalidParent(self.parent.value()));
-        }
-
         let branches = self.auth_policy.iter().flatten();
         for command in self
             .policy
@@ -504,28 +495,36 @@ impl TpmKeyFile {
     }
 
     fn from_asn1(asn1: TpmKeyAsn1<EncodedField>) -> Result<Self, TpmKeyError> {
-        let public_alg = tpm_public_alg(asn1.pubkey.bytes()).map_err(TpmKeyError::Unmarshal)?;
-        tpm_private(asn1.privkey.bytes()).map_err(TpmKeyError::Unmarshal)?;
+        let public_alg = Tpm2bPublicWire::cast(asn1.pubkey.bytes())
+            .and_then(Tpm2bPublicWire::inner)
+            .map_err(TpmKeyError::Unmarshal)?
+            .object_type;
+        Tpm2b::<MAX_PRIVATE_SIZE>::validate(asn1.privkey.bytes())
+            .map_err(TpmKeyError::Unmarshal)?;
 
-        let kind = TpmKeyType::from_oid(asn1.key_type)?;
-        kind.validate_algorithm(public_alg)?;
+        let mut key = Self {
+            kind: TpmKeyType::from_oid(asn1.key_type)?,
+            public: asn1.pubkey,
+            private: asn1.privkey,
+            public_alg,
+            parent: TpmHandle::new(asn1.parent),
+            empty_auth: asn1.empty_auth.unwrap_or_default(),
+            policy: Vec::new(),
+            auth_policy: None,
+            secret: asn1.secret,
+            description: asn1.description,
+            rsa_parent: asn1.rsa_parent.unwrap_or_default(),
+        };
+        key.validate_fields()?;
 
-        if asn1.rsa_parent == Some(true)
-            && TpmHt::from_handle(asn1.parent) != Some(TpmHt::Permanent)
-        {
-            return Err(TpmKeyError::InvalidParent(asn1.parent));
-        }
-
-        kind.validate_secret(asn1.secret.as_ref().map(EncodedField::bytes))?;
-
-        let policy = asn1
+        key.policy = asn1
             .policy
             .unwrap_or_default()
             .iter()
             .map(TpmKeyPolicyCommand::try_from)
             .collect::<Result<_, _>>()?;
 
-        let auth_policy = asn1
+        key.auth_policy = asn1
             .auth_policy
             .map(|branches| {
                 branches
@@ -535,19 +534,7 @@ impl TpmKeyFile {
             })
             .transpose()?;
 
-        Ok(Self {
-            kind,
-            public: asn1.pubkey,
-            private: asn1.privkey,
-            public_alg,
-            parent: TpmHandle::new(asn1.parent),
-            empty_auth: asn1.empty_auth.unwrap_or_default(),
-            policy,
-            auth_policy,
-            secret: asn1.secret,
-            description: asn1.description,
-            rsa_parent: asn1.rsa_parent.unwrap_or_default(),
-        })
+        Ok(key)
     }
 }
 
