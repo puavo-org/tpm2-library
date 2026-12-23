@@ -141,6 +141,16 @@ impl TpmService {
                     available,
                 }))?;
         response.fill(0);
+        let len = self.dispatch_zeroed(engine, frame, response)?;
+        Ok(&response[..len])
+    }
+
+    pub(crate) fn dispatch_zeroed<E: TpmEngine + ?Sized>(
+        &self,
+        engine: &mut E,
+        frame: &[u8],
+        response: &mut [u8; TPM_MAX_COMMAND_SIZE],
+    ) -> Result<usize, TpmServiceError<E::Error>> {
         let request = self
             .locality_for(frame.len())
             .and_then(|locality| Self::command(frame).map(|command| (locality, command)));
@@ -150,10 +160,9 @@ impl TpmService {
                 .map_err(TpmServiceError::Engine),
             Err(rc) => Ok(TpmOutcome::Rejected(TpmRc::Fmt0(rc))),
         };
-        let len = outcome
+        outcome
             .and_then(|outcome| outcome.finish(response).map_err(TpmServiceError::Protocol))
-            .inspect_err(|_| response.zeroize())?;
-        Ok(&response[..len])
+            .inspect_err(|_| response.zeroize())
     }
 }
 

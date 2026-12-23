@@ -66,13 +66,15 @@ where
         // Publish only a validated reply, even if the engine unwinds.
         let mut reply = mem::take(&mut self.reply);
         reply.resize(TPM_MAX_COMMAND_SIZE, 0);
+        let buffer = reply
+            .first_chunk_mut()
+            .expect("reply resized to command size");
         let len = TpmService::new()
-            .dispatch(&mut self.engine, frame, &mut reply)
+            .dispatch_zeroed(&mut self.engine, frame, buffer)
             .map_err(|error| match error {
                 TpmServiceError::Engine(err) => TpmDeviceError::Io(io::Error::other(err)),
                 TpmServiceError::Protocol(err) => TpmDeviceError::Unmarshal(err),
-            })?
-            .len();
+            })?;
         reply.truncate(len);
         self.reply = reply;
         Ok(())
