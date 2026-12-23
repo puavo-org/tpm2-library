@@ -125,10 +125,10 @@
 #![deny(clippy::pedantic)]
 #![deny(missing_docs)]
 
-#[cfg(any(feature = "dispatcher", feature = "in-process"))]
+#[cfg(feature = "dispatcher")]
 extern crate alloc;
 
-#[cfg(any(feature = "dispatcher", feature = "in-process"))]
+#[cfg(feature = "dispatcher")]
 mod buffer;
 #[cfg(feature = "dispatcher")]
 mod dispatcher;

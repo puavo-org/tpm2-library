@@ -26,14 +26,17 @@
 
 extern crate std;
 
-use crate::{TpmEngine, TpmService, TpmServiceError, buffer::Reply};
+use crate::{TpmEngine, TpmService, TpmServiceError};
+use core::mem;
 use std::{boxed::Box, error::Error, io, vec::Vec};
 use tpm2_device::{TpmDeviceError, TpmTransport};
+use tpm2_protocol::constant::TPM_MAX_COMMAND_SIZE;
+use zeroize::{Zeroize, Zeroizing};
 
 /// A synchronous transport with room for one unread TPM reply.
 pub struct InProcess<E> {
     engine: E,
-    reply: Reply,
+    reply: Zeroizing<Vec<u8>>,
 }
 
 impl<E> InProcess<E> {
@@ -42,7 +45,7 @@ impl<E> InProcess<E> {
     pub fn new(engine: E) -> Self {
         Self {
             engine,
-            reply: Reply::new(),
+            reply: Zeroizing::default(),
         }
     }
 
@@ -57,26 +60,30 @@ where
     E::Error: Into<Box<dyn Error + Send + Sync>>,
 {
     fn send(&mut self, frame: &[u8]) -> Result<(), TpmDeviceError> {
-        if !self.reply.bytes().is_empty() {
+        if !self.reply.is_empty() {
             return Err(io::Error::other("unread TPM reply").into());
         }
+        // Publish only a validated reply, even if the engine unwinds.
+        let mut reply = mem::take(&mut self.reply);
+        reply.resize(TPM_MAX_COMMAND_SIZE, 0);
         let len = TpmService::new()
-            .dispatch(&mut self.engine, frame, self.reply.buffer())
-            .map(<[u8]>::len)
-            .inspect_err(|_| self.reply.clear())
+            .dispatch(&mut self.engine, frame, &mut reply)
             .map_err(|error| match error {
                 TpmServiceError::Engine(err) => TpmDeviceError::Io(io::Error::other(err)),
                 TpmServiceError::Protocol(err) => TpmDeviceError::Unmarshal(err),
-            })?;
-        self.reply.truncate(len);
+            })?
+            .len();
+        reply.truncate(len);
+        self.reply = reply;
         Ok(())
     }
 
     fn recv(&mut self, buf: &mut Vec<u8>) -> Result<(), TpmDeviceError> {
-        if self.reply.bytes().is_empty() {
+        if self.reply.is_empty() {
             return Err(io::Error::other("no pending TPM reply").into());
         }
-        self.reply.transfer(buf);
+        buf.zeroize();
+        mem::swap(buf, &mut self.reply);
         Ok(())
     }
 }
