@@ -363,21 +363,70 @@ pub enum VtpmError {
     Unmarshal(#[source] TpmError),
 }
 
+#[derive(Debug)]
+struct CachedKey {
+    name: Tpm2bName,
+    key: VtpmKey,
+}
+
+impl CachedKey {
+    fn new(key: VtpmKey) -> Result<Self, VtpmError> {
+        let name = tpm_make_name(&key.public)?;
+        Ok(Self { name, key })
+    }
+}
+
+#[derive(Debug)]
+struct HandleGroup {
+    lowest: TpmHandle,
+    others: BTreeSet<TpmHandle>,
+}
+
+impl HandleGroup {
+    fn new(handle: TpmHandle) -> Self {
+        Self {
+            lowest: handle,
+            others: BTreeSet::new(),
+        }
+    }
+
+    fn insert(entry: Entry<'_, Tpm2bName, Self>, handle: TpmHandle) {
+        let group = entry.or_insert_with(|| Self::new(handle));
+        if handle != group.lowest {
+            group.others.insert(group.lowest.max(handle));
+            group.lowest = group.lowest.min(handle);
+        }
+    }
+
+    fn contains(&self, handle: TpmHandle) -> bool {
+        self.lowest == handle || self.others.contains(&handle)
+    }
+
+    fn retain_without(&mut self, handle: TpmHandle) -> bool {
+        if handle != self.lowest {
+            self.others.remove(&handle);
+            return true;
+        }
+        let Some(next) = self.others.pop_first() else {
+            return false;
+        };
+        self.lowest = next;
+        true
+    }
+}
+
 /// A directory of [`VtpmKey`] records indexed by virtual handle and Name.
 #[derive(Debug)]
 pub struct VtpmCache<'a> {
     /// Map from virtual handles to cached keys.
     // Keep multi-kilobyte contexts out of spare buckets and table relocations.
-    contexts: HashMap<TpmHandle, Box<VtpmKey>>,
+    contexts: HashMap<TpmHandle, Box<CachedKey>>,
 
     /// Cached handles grouped by Name.
-    handles: HashMap<Tpm2bName, Vec<TpmHandle>>,
-
-    /// Name of every cached record, including duplicates.
-    names: HashMap<TpmHandle, Tpm2bName>,
+    handles: HashMap<Tpm2bName, HandleGroup>,
 
     /// Live persistent handles reported by the caller, independent of cached records.
-    persistent_handles: HashMap<Tpm2bName, Vec<TpmHandle>>,
+    persistent_handles: HashMap<Tpm2bName, HandleGroup>,
 
     /// Set of virtual handles, which must be persisted.
     dirty: BTreeSet<TpmHandle>,
@@ -417,11 +466,10 @@ impl<'a> VtpmCache<'a> {
         let lock = Self::lock_directory(cache_dir)?;
         let mut cache = Self {
             contexts: HashMap::new(),
-            names: HashMap::new(),
             handles: HashMap::new(),
             persistent_handles: handles
                 .into_iter()
-                .map(|(name, handle)| (name, vec![handle]))
+                .map(|(name, handle)| (name, HandleGroup::new(handle)))
                 .collect(),
             dirty: BTreeSet::new(),
             cache_dir,
@@ -500,25 +548,23 @@ impl<'a> VtpmCache<'a> {
 
     fn apply_snapshot(&mut self, snapshot: HashMap<TpmHandle, Tpm2bName>) -> Result<(), VtpmError> {
         let mut stale: Vec<_> = self
-            .names
+            .contexts
             .iter()
-            .filter_map(|(&handle, name)| {
+            .filter_map(|(&handle, record)| {
                 (TpmHt::from_handle(handle.value()) == Some(TpmHt::Persistent)
-                    && snapshot.get(&handle) != Some(name))
+                    && snapshot.get(&handle) != Some(&record.name))
                 .then_some(handle)
             })
             .collect();
         stale.sort_unstable();
         self.persistent_handles.clear();
         for (handle, name) in snapshot {
-            self.persistent_handles
-                .entry(name)
-                .or_default()
-                .push(handle);
+            HandleGroup::insert(self.persistent_handles.entry(name), handle);
         }
         for handle in stale {
             log::debug!("dropping stale persistent entry {handle:08x}");
-            if self.persistent_handles.contains_key(&self.names[&handle]) {
+            let name = &self.contexts[&handle].name;
+            if self.persistent_handles.contains_key(name) {
                 self.remove_record(handle)?;
             } else {
                 self.remove(handle)?;
@@ -535,34 +581,32 @@ impl<'a> VtpmCache<'a> {
         Ok(())
     }
 
-    fn publish_name(&mut self, virtual_handle: TpmHandle, name: Tpm2bName) {
-        if self.names.get(&virtual_handle) == Some(&name) {
-            return;
+    fn cache_key(&mut self, record: CachedKey) {
+        let handle = record.key.handle;
+        let name = record.name;
+        if let Some(old) = self.contexts.insert(handle, Box::new(record)) {
+            if old.name == name {
+                return;
+            }
+            self.unpublish_name(handle, old.name);
         }
-        self.unpublish_name(virtual_handle);
-        self.handles.entry(name).or_default().push(virtual_handle);
-        self.names.insert(virtual_handle, name);
+        HandleGroup::insert(self.handles.entry(name), handle);
     }
 
-    fn unpublish_name(&mut self, virtual_handle: TpmHandle) {
-        let Some(name) = self.names.remove(&virtual_handle) else {
-            return;
-        };
-
-        if let Entry::Occupied(mut entry) = self.handles.entry(name) {
-            entry.get_mut().retain(|&handle| handle != virtual_handle);
-            if entry.get().is_empty() {
-                entry.remove();
-            }
+    fn unpublish_name(&mut self, handle: TpmHandle, name: Tpm2bName) {
+        if let Entry::Occupied(mut entry) = self.handles.entry(name)
+            && !entry.get_mut().retain_without(handle)
+        {
+            entry.remove();
         }
     }
 
     fn cached_handle_by_name(&self, name: &Tpm2bName) -> Option<TpmHandle> {
-        self.handles.get(name)?.iter().copied().min()
+        self.handles.get(name).map(|group| group.lowest)
     }
 
     fn persistent_handle_by_name(&self, name: &Tpm2bName) -> Option<TpmHandle> {
-        self.persistent_handles.get(name)?.iter().copied().min()
+        self.persistent_handles.get(name).map(|group| group.lowest)
     }
 
     /// Resolves a TPM Name to the lowest cached handle with that Name, or to
@@ -577,11 +621,13 @@ impl<'a> VtpmCache<'a> {
     /// This does not recheck the handle with the TPM.
     #[must_use]
     pub fn has_handle_with_name(&self, handle: TpmHandle, name: &Tpm2bName) -> bool {
-        self.names.get(&handle) == Some(name)
+        self.contexts
+            .get(&handle)
+            .is_some_and(|record| record.name == *name)
             || self
                 .persistent_handles
                 .get(name)
-                .is_some_and(|handles| handles.contains(&handle))
+                .is_some_and(|group| group.contains(handle))
     }
 
     /// Returns the cached object with the lowest handle under this TPM Name.
@@ -593,7 +639,7 @@ impl<'a> VtpmCache<'a> {
     /// Finds a VTPM key corresponding to a virtual handle.
     #[must_use]
     pub fn find_by_handle(&self, handle: TpmHandle) -> Option<&VtpmKey> {
-        self.contexts.get(&handle).map(Box::as_ref)
+        self.contexts.get(&handle).map(|record| &record.key)
     }
 
     /// Finds the ancestor chain for a given VTPM handle.
@@ -625,7 +671,7 @@ impl<'a> VtpmCache<'a> {
                 || self
                     .persistent_handles
                     .values()
-                    .any(|handles| handles.contains(&target_handle)))
+                    .any(|group| group.contains(target_handle)))
         {
             return Ok(vec![target_handle]);
         }
@@ -647,11 +693,8 @@ impl<'a> VtpmCache<'a> {
             }
 
             if let Some(parent_virtual_handle) = self
-                .contexts
-                .iter()
-                .filter_map(|(&handle, parent_key)| {
-                    (parent_key.public == key.parent).then_some(handle)
-                })
+                .key_iter()
+                .filter_map(|(handle, parent)| (parent.public == key.parent).then_some(handle))
                 .min()
             {
                 current_virtual_handle = parent_virtual_handle;
@@ -703,11 +746,11 @@ impl<'a> VtpmCache<'a> {
         let mut handles = vec![handle];
         let mut index = 0;
         while let Some(&next) = handles.get(index) {
-            let key = &self.contexts[&next];
-            if let Some(candidates) = children.get_mut(&self.names[&next]) {
-                handles.extend(
-                    candidates.extract_if(.., |child| self.contexts[child].parent == key.public),
-                );
+            let record = &self.contexts[&next];
+            if let Some(candidates) = children.get_mut(&record.name) {
+                handles.extend(candidates.extract_if(.., |child| {
+                    self.contexts[child].key.parent == record.key.public
+                }));
             }
             index += 1;
         }
@@ -719,11 +762,11 @@ impl<'a> VtpmCache<'a> {
     }
 
     fn remove_record(&mut self, handle: TpmHandle) -> Result<(), VtpmError> {
-        if let Some(key) = self.contexts.get(&handle) {
-            key.delete(self.cache_dir)?;
-            self.contexts.remove(&handle);
+        if let Entry::Occupied(entry) = self.contexts.entry(handle) {
+            entry.get().key.delete(self.cache_dir)?;
+            let record = entry.remove();
             self.dirty.remove(&handle);
-            self.unpublish_name(handle);
+            self.unpublish_name(handle, record.name);
         }
         Ok(())
     }
@@ -741,7 +784,7 @@ impl<'a> VtpmCache<'a> {
             buffer.reserve_exact(MAX_RECORD_SIZE);
         }
         while let Some(&handle) = self.dirty.first() {
-            if let Some(context) = self.contexts.get(&handle) {
+            if let Some(context) = self.find_by_handle(handle) {
                 let len = context.serialized_len()?;
                 if buffer.len() < len {
                     buffer.resize(len, 0);
@@ -782,22 +825,22 @@ impl<'a> VtpmCache<'a> {
         parent_public: TpmtPublic,
         policy: Vec<VtpmPolicyCommand>,
     ) -> Result<TpmHandle, VtpmError> {
-        let mut key = VtpmKey::new(
+        let key = VtpmKey::new(
             TpmUint32::new(TRANSIENT_START),
             public,
             parent_public,
             context,
             policy,
         )?;
-        let name = tpm_make_name(&key.public)?;
+        let mut record = CachedKey::new(key)?;
 
         let start = self.next_virtual_handle;
         for value in (start..=TRANSIENT_END).chain(TRANSIENT_START..start) {
             let virtual_handle = TpmHandle::new(value);
-            if let Entry::Vacant(e) = self.contexts.entry(virtual_handle) {
-                key.handle = virtual_handle;
-                e.insert(Box::new(key));
-                self.publish_name(virtual_handle, name);
+            if let Entry::Vacant(entry) = self.contexts.entry(virtual_handle) {
+                record.key.handle = virtual_handle;
+                HandleGroup::insert(self.handles.entry(record.name), virtual_handle);
+                entry.insert(Box::new(record));
                 self.dirty.insert(virtual_handle);
                 self.next_virtual_handle = next_transient(virtual_handle);
                 return Ok(virtual_handle);
@@ -842,17 +885,12 @@ impl<'a> VtpmCache<'a> {
             policy,
         )?;
 
-        let name = tpm_make_name(&key.public)?;
+        let record = CachedKey::new(key)?;
 
         // A replaced record must not fall back to the old Name of this handle.
-        self.persistent_handles.retain(|known_name, handles| {
-            if *known_name != name {
-                handles.retain(|&known_handle| known_handle != handle);
-            }
-            !handles.is_empty()
-        });
-        self.contexts.insert(handle, Box::new(key));
-        self.publish_name(handle, name);
+        self.persistent_handles
+            .retain(|known_name, group| *known_name == record.name || group.retain_without(handle));
+        self.cache_key(record);
         self.dirty.insert(handle);
 
         Ok(())
@@ -900,13 +938,17 @@ impl<'a> VtpmCache<'a> {
 
     /// Returns an iterator over the key contexts.
     pub fn key_iter(&self) -> impl Iterator<Item = (TpmHandle, &VtpmKey)> {
-        self.contexts.values().map(|key| (key.handle, key.as_ref()))
+        self.contexts
+            .iter()
+            .map(|(&handle, record)| (handle, &record.key))
     }
 
     /// Returns each cached record's handle and Name, including duplicate Names.
     /// Persistent handles without a cache record are not included.
     pub fn name_iter(&self) -> impl Iterator<Item = (TpmHandle, Tpm2bName)> {
-        self.names.iter().map(|(&handle, &name)| (handle, name))
+        self.contexts
+            .iter()
+            .map(|(&handle, record)| (handle, record.name))
     }
 
     fn load(&mut self) -> Result<(), VtpmError> {
@@ -945,11 +987,7 @@ impl<'a> VtpmCache<'a> {
                 }
             }
             match VtpmKey::load(&path, TpmHandle::new(virtual_handle), &mut buffer) {
-                Ok(key) => {
-                    let name = tpm_make_name(&key.public)?;
-                    self.publish_name(key.handle, name);
-                    self.contexts.insert(key.handle, Box::new(key));
-                }
+                Ok(key) => self.cache_key(CachedKey::new(key)?),
                 Err(err @ VtpmError::Io(_)) => return Err(err),
                 Err(e) => {
                     // Discard unusable records so they don't fail on every startup.
