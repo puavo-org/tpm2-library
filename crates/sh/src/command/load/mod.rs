@@ -114,7 +114,7 @@ impl Task for Load {
         }
         let policy_blob = replay_policy(tpm_key.policy(), paths, public.name_alg)?;
 
-        let private = Self::parse_private(tpm_key.private())?;
+        let private: Tpm2bPrivate = Self::unmarshal_exact(tpm_key.private())?;
 
         let (device, task_state) = context.parts()?;
         let (parent_handle, parent_public, mut auth) = match self.parent {
@@ -268,18 +268,12 @@ impl Load {
     }
 
     pub(super) fn parse_public(public: &[u8]) -> Result<Tpm2bPublic> {
-        let (public, rest) = Tpm2bPublic::unmarshal(public)?;
-        if !rest.is_empty() {
-            return Err(anyhow!("malformed data"));
-        }
-        Ok(public)
+        Self::unmarshal_exact(public)
     }
 
-    fn parse_private(private: &[u8]) -> Result<Tpm2bPrivate> {
-        let (private, rest) = Tpm2bPrivate::unmarshal(private)?;
-        if !rest.is_empty() {
-            return Err(anyhow!("malformed data"));
-        }
-        Ok(private)
+    fn unmarshal_exact<T: TpmUnmarshal>(bytes: &[u8]) -> Result<T> {
+        let (value, rest) = T::unmarshal(bytes)?;
+        anyhow::ensure!(rest.is_empty(), "malformed data");
+        Ok(value)
     }
 }
