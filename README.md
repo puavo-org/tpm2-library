@@ -58,9 +58,6 @@ internal software TPM for QEMU or the Linux vTPM proxy.
 | [tpm2-vtpm]            | Virtual handles for saved object contexts           |
 | [tpm2_cli]             | Argument parsing, logging, signals and TPM access   |
 
-`tpm2-protocol` and both `tpm2-service` dispatch APIs need only `core`.
-The caller drives the polling API. Only the host adapters require `std`.
-
 ## Build
 
 Run `make` with Rust 1.95 or later, `pkg-config`, and the OpenSSL development
