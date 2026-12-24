@@ -120,18 +120,18 @@ pub fn read_frame_or_eof<'a, R: Read>(
             }
         };
         if count == 0 {
-            return Ok(None);
+            return Ok(false);
         }
         reader.read_exact(&mut buf[count..])?;
         let size = frame_size(buf)?;
         buf.resize(size, 0);
         reader.read_exact(&mut buf[TPM_HEADER_SIZE..])?;
-        Ok(Some(size))
+        Ok(true)
     })();
-    if !matches!(result, Ok(Some(_))) {
+    if !matches!(result, Ok(true)) {
         buf.zeroize();
     }
-    result.map(|size| size.map(|size| &buf[..size]))
+    result.map(|has_frame| has_frame.then_some(buf.as_slice()))
 }
 
 /// Writes one complete marshaled TPM frame to a blocking stream and flushes it.
