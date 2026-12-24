@@ -254,8 +254,12 @@ impl VtpmKey {
         Ok(len)
     }
 
+    fn file_name(handle: TpmHandle) -> String {
+        format!("{handle:08x}.bin")
+    }
+
     fn path(&self, cache_dir: &Path) -> PathBuf {
-        cache_dir.join(format!("{:08x}.bin", self.handle))
+        cache_dir.join(Self::file_name(self.handle))
     }
 
     fn save(&self, cache_dir: &Path, buffer: &mut [u8]) -> Result<(), VtpmError> {
@@ -969,19 +973,23 @@ impl VtpmCache {
         let mut buffer = Zeroizing::new(Vec::new());
 
         for entry in entries {
-            let path = entry?.path();
+            let entry = entry?;
+            let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) != Some("bin") {
                 continue;
             }
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let Ok(virtual_handle) = u32::from_str_radix(stem, 16) else {
-                log::warn!("invalid vtpm handle: {}", path.display());
+            let Some(handle) = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .and_then(|stem| u32::from_str_radix(stem, 16).ok())
+                .map(TpmHandle::new)
+                .filter(|&handle| entry.file_name() == VtpmKey::file_name(handle).as_str())
+            else {
+                log::warn!("invalid vTPM record filename: {}", path.display());
                 continue;
             };
 
-            match TpmHt::from_handle(virtual_handle) {
+            match TpmHt::from_handle(handle.value()) {
                 Some(TpmHt::Transient | TpmHt::Persistent) => {}
                 Some(TpmHt::HmacSession | TpmHt::PolicySession) => {
                     log::debug!("removing stale session file: {}", path.display());
@@ -995,7 +1003,7 @@ impl VtpmCache {
                     continue;
                 }
             }
-            match VtpmKey::load(&path, TpmHandle::new(virtual_handle), &mut buffer) {
+            match VtpmKey::load(&path, handle, &mut buffer) {
                 Ok(key) => self.cache_key(CachedKey::new(key)?),
                 Err(err @ VtpmError::Io(_)) => return Err(err),
                 Err(e) => {
