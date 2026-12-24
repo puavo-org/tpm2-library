@@ -238,30 +238,41 @@ impl TaskState {
     /// Returns an error if a TPM context load or flush fails, or if removing a
     /// stale entry from the cache fails.
     pub fn refresh_cache(&mut self, device: &mut TpmDevice) -> Result<()> {
-        let Some(cache) = self.cache.as_mut() else {
+        let Some(cache) = &self.cache else {
             return Ok(());
         };
-        let mut first_error: Option<anyhow::Error> = None;
+        let handles: Vec<_> = cache
+            .key_iter()
+            .map(|(handle, _)| handle)
+            .filter(|handle| TpmHt::from_handle(handle.value()) == Some(TpmHt::Transient))
+            .collect();
+        let mut first_error = None;
         let mut handles_to_remove = Vec::new();
 
-        for (vhandle, key) in cache.key_iter() {
-            if TpmHt::from_handle(vhandle.value()) == Some(TpmHt::Persistent) {
+        for vhandle in handles {
+            let Some(key) = self
+                .cache
+                .as_ref()
+                .and_then(|cache| cache.find_by_handle(vhandle))
+            else {
                 continue;
-            }
-            match Self::refresh_key(device, vhandle, key.context().clone()) {
+            };
+            match self.refresh_key(device, vhandle, key.context().clone()) {
                 Ok(true) => (),
                 Ok(false) => handles_to_remove.push(vhandle),
                 Err(e) => {
-                    log::warn!("{vhandle:08x}: {e}");
-                    first_error.get_or_insert_with(|| device_err(e));
+                    log::warn!("{vhandle:08x}: {e:#}");
+                    first_error.get_or_insert(e);
                 }
             }
         }
 
-        for vhandle in handles_to_remove {
-            if let Err(e) = cache.remove(vhandle) {
-                log::error!("{vhandle:08x}: {e}");
-                first_error.get_or_insert_with(|| e.into());
+        if let Some(cache) = &mut self.cache {
+            for vhandle in handles_to_remove {
+                if let Err(e) = cache.remove(vhandle) {
+                    log::error!("{vhandle:08x}: {e}");
+                    first_error.get_or_insert_with(|| e.into());
+                }
             }
         }
 
@@ -329,14 +340,19 @@ impl TaskState {
                 .with_auth_hash(name_alg)
                 .open(device)
                 .map_err(device_err)?;
-            if let Err(e) = self.run_policy(device, &session, &policy, command) {
-                if let Err(err) = session.flush(device) {
-                    log::error!("{:08x}: {err}", session.handle());
+            let vhandle = session.handle();
+            if self.sessions.contains_key(&vhandle) {
+                self.remove_session(device, vhandle)?;
+                return Err(anyhow!("session already tracked: {vhandle:08x}"));
+            }
+            let result = self.run_policy(device, &session, &policy, command);
+            self.sessions.insert(vhandle, session);
+            if let Err(e) = result {
+                if let Err(err) = self.remove_session(device, vhandle) {
+                    log::error!("failed to flush policy session {vhandle:08x}: {err:#}");
                 }
                 return Err(e);
             }
-            let vhandle = session.handle();
-            self.sessions.insert(vhandle, session);
             return Ok((phys_handle, prepared, Auth::Policy(vhandle)));
         }
 
@@ -593,12 +609,18 @@ impl TaskState {
     }
 
     fn refresh_key(
+        &mut self,
         device: &mut TpmDevice,
         vhandle: TpmHandle,
         context: TpmsContext,
-    ) -> Result<bool, TpmDeviceError> {
+    ) -> Result<bool> {
         match device.load_context(context) {
-            Ok(handle) => device.flush_context(handle).map(|()| true),
+            Ok(handle) => {
+                self.track(device, handle)?;
+                device.flush_context(handle).map_err(device_err)?;
+                self.untrack(handle);
+                Ok(true)
+            }
             Err(TpmDeviceError::TpmRc(rc))
                 if matches!(
                     rc.base(),
@@ -612,7 +634,7 @@ impl TaskState {
                 log::debug!("{vhandle:08x}: {rc}");
                 Ok(false)
             }
-            Err(e) => Err(e),
+            Err(e) => Err(device_err(e)),
         }
     }
 
