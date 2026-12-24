@@ -433,7 +433,10 @@ fn parse_asym_form(scheme_str: Option<&str>) -> Result<(TpmAlgId, TpmaObject), T
     match scheme_str {
         None => Ok((TpmAlgId::Null, TpmaObject::DECRYPT | TpmaObject::RESTRICTED)),
         Some(s) => {
-            let scheme = parse_scheme(s)?;
+            let scheme = ASYM_SCHEMES
+                .iter()
+                .find_map(|&(name, scheme)| (name == s).then_some(scheme))
+                .ok_or(TpmCryptoError::InvalidObjectType)?;
             let usage = match scheme {
                 TpmAlgId::Null => TpmaObject::SIGN_ENCRYPT | TpmaObject::DECRYPT,
                 scheme if is_sign_scheme(scheme) => TpmaObject::SIGN_ENCRYPT,
@@ -445,39 +448,19 @@ fn parse_asym_form(scheme_str: Option<&str>) -> Result<(TpmAlgId, TpmaObject), T
     }
 }
 
-fn parse_scheme(s: &str) -> Result<TpmAlgId, TpmCryptoError> {
-    match s {
-        "null" => Ok(TpmAlgId::Null),
-        "rsassa" => Ok(TpmAlgId::Rsassa),
-        "rsapss" => Ok(TpmAlgId::Rsapss),
-        "rsaes" => Ok(TpmAlgId::Rsaes),
-        "oaep" => Ok(TpmAlgId::Oaep),
-        "ecdsa" => Ok(TpmAlgId::Ecdsa),
-        "ecdh" => Ok(TpmAlgId::Ecdh),
-        "ecdaa" => Ok(TpmAlgId::Ecdaa),
-        "ecschnorr" => Ok(TpmAlgId::Ecschnorr),
-        "sm2" => Ok(TpmAlgId::Sm2),
-        "ecmqv" => Ok(TpmAlgId::Ecmqv),
-        _ => Err(TpmCryptoError::InvalidObjectType),
-    }
-}
-
-fn scheme_name(scheme: TpmAlgId) -> Result<&'static str, TpmCryptoError> {
-    match scheme {
-        TpmAlgId::Null => Ok("null"),
-        TpmAlgId::Rsassa => Ok("rsassa"),
-        TpmAlgId::Rsapss => Ok("rsapss"),
-        TpmAlgId::Rsaes => Ok("rsaes"),
-        TpmAlgId::Oaep => Ok("oaep"),
-        TpmAlgId::Ecdsa => Ok("ecdsa"),
-        TpmAlgId::Ecdh => Ok("ecdh"),
-        TpmAlgId::Ecdaa => Ok("ecdaa"),
-        TpmAlgId::Ecschnorr => Ok("ecschnorr"),
-        TpmAlgId::Sm2 => Ok("sm2"),
-        TpmAlgId::Ecmqv => Ok("ecmqv"),
-        _ => Err(TpmCryptoError::InvalidObjectType),
-    }
-}
+const ASYM_SCHEMES: [(&str, TpmAlgId); 11] = [
+    ("null", TpmAlgId::Null),
+    ("rsassa", TpmAlgId::Rsassa),
+    ("rsapss", TpmAlgId::Rsapss),
+    ("rsaes", TpmAlgId::Rsaes),
+    ("oaep", TpmAlgId::Oaep),
+    ("ecdsa", TpmAlgId::Ecdsa),
+    ("ecdh", TpmAlgId::Ecdh),
+    ("ecdaa", TpmAlgId::Ecdaa),
+    ("ecschnorr", TpmAlgId::Ecschnorr),
+    ("sm2", TpmAlgId::Sm2),
+    ("ecmqv", TpmAlgId::Ecmqv),
+];
 
 fn format_asym(
     kind: &str,
@@ -489,7 +472,10 @@ fn format_asym(
         return Ok(format!("{kind}-{selector}:{name_alg}"));
     }
     let scheme = template.scheme().ok_or(TpmCryptoError::InvalidObjectType)?;
-    let scheme_str = scheme_name(scheme)?;
+    let scheme_str = ASYM_SCHEMES
+        .iter()
+        .find_map(|&(name, id)| (id == scheme).then_some(name))
+        .ok_or(TpmCryptoError::InvalidObjectType)?;
     Ok(format!("{kind}-{selector}:{name_alg}:{scheme_str}"))
 }
 
