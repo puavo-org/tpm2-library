@@ -34,14 +34,25 @@ commit=$(git rev-parse "$ref^{commit}")
 source scripts/platforms.sh publish
 # Preserve already inspected packages and draft assets when resuming an upload.
 missing_platforms=()
-for i in "${!platforms[@]}"; do
-	path=target/artifacts/${artifacts[i]}
-	if [[ ! -e $path && ! -L $path && ! -e $path.commit && ! -L $path.commit &&
-		! -e $path.sha256 && ! -L $path.sha256 ]]; then
-		if [[ ${platforms[i]} == darwin-arm64 && $(uname -sm) != 'Darwin arm64' ]]; then
+for platform in "${platforms[@]}"; do
+	platform_files "$platform"
+	missing_count=0
+	for file in "${files[@]}"; do
+		path=target/artifacts/$file
+		# Leave partial sets and dangling symlinks for validation below.
+		if [[ -e $path || -L $path || -e $path.commit || -L $path.commit ||
+			-e $path.sha256 || -L $path.sha256 ]]; then
+			continue
+		fi
+		missing_count=$((missing_count + 1))
+		if [[ $platform == darwin-arm64 && $(uname -sm) != 'Darwin arm64' ]]; then
 			die "Build $path on Apple Silicon and copy it, its .sha256 and its .commit here."
 		fi
-		missing_platforms+=("${platforms[i]}")
+	done
+	if ((missing_count == ${#files[@]})); then
+		missing_platforms+=("$platform")
+	elif ((missing_count)); then
+		die "Incomplete set for $platform; inspect it before running make package PLATFORMS=$platform."
 	fi
 done
 if ((${#missing_platforms[@]})); then

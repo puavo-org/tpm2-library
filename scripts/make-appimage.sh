@@ -71,57 +71,61 @@ PKG_CONFIG_SYSROOT_DIR=/ cmake -S "$curl_src" -B "$curl_build" \
 cmake --build "$curl_build" --parallel "${CARGO_BUILD_JOBS:-2}"
 cmake --install "$curl_build"
 
-# Restrict target pkg-config searches without changing host build-script searches.
-# Keep libssl even when only libcrypto symbols are referenced.
-env "PKG_CONFIG_PATH_$target_key=$curl_install/lib/pkgconfig" \
-	"PKG_CONFIG_LIBDIR_$target_key=$target_libdir/pkgconfig" \
-	"PKG_CONFIG_SYSROOT_DIR_$target_key=/" \
-	"CC_$target_key=$cc" "${target_key^^}_OPENSSL_STATIC=0" \
-	"CARGO_TARGET_${target_key^^}_LINKER=$cc" \
-	"CARGO_TARGET_${target_key^^}_RUSTFLAGS=$rustflags" \
-	cargo rustc --locked --release -p tpm2sh --bin tpm2sh \
-	--target "$target" --target-dir "$work/target" -- \
-	-C link-arg=-Wl,--push-state,--no-as-needed,-lssl,-lcrypto,--pop-state \
-	-C link-arg=-Wl,-rpath,\$ORIGIN/../lib
+build_image() {
+	local name=$1
+	local app=$work/$name.AppDir
+	local bin=$app/usr/bin/$name licenses=$app/usr/share/licenses/$name
+	local comments needed lib path package image version
+	local libraries=(libcrypto.so.3 libssl.so.3 libgcc_s.so.1)
 
-app=$work/AppDir
-bin=$app/usr/bin/tpm2sh
-licenses=$app/usr/share/licenses/tpm2sh
-mkdir -p "$app/usr/bin" "$app/usr/lib" "$licenses"
-install -m 755 "$work/target/$target/release/tpm2sh" "$bin"
-ln -s usr/bin/tpm2sh "$app/AppRun"
-mkdir -p "$app/usr/share/man/man1"
-install -m 644 man/man1/tpm2sh.1 "$app/usr/share/man/man1/"
-comments=$(readelf -p .comment "$bin")
-if ! grep -Fq ' mold ' <<<"$comments"; then
-	echo 'tpm2sh was not linked with mold' >&2
-	exit 1
-fi
-needed=$(readelf -d "$bin" | awk '/\(NEEDED\)/ {print $NF}')
-if ! grep -Fxq '[libcurl.so.4]' <<<"$needed"; then
-	echo 'missing DT_NEEDED: libcurl.so.4' >&2
-	exit 1
-fi
-install -m 644 "$curl_install/lib/libcurl.so.4" "$app/usr/lib/libcurl.so.4"
-for lib in libcrypto.so.3 libssl.so.3 libgcc_s.so.1; do
-	if ! grep -Fxq "[$lib]" <<<"$needed"; then
-		echo "missing DT_NEEDED: $lib" >&2
+	# Restrict target pkg-config searches without changing host build-script searches.
+	# Keep libssl even when only libcrypto symbols are referenced.
+	env "PKG_CONFIG_PATH_$target_key=$curl_install/lib/pkgconfig" \
+		"PKG_CONFIG_LIBDIR_$target_key=$target_libdir/pkgconfig" \
+		"PKG_CONFIG_SYSROOT_DIR_$target_key=/" \
+		"CC_$target_key=$cc" "${target_key^^}_OPENSSL_STATIC=0" \
+		"CARGO_TARGET_${target_key^^}_LINKER=$cc" \
+		"CARGO_TARGET_${target_key^^}_RUSTFLAGS=$rustflags" \
+		cargo rustc --locked --release -p "$name" --bin "$name" \
+		--target "$target" --target-dir "$work/target" -- \
+		-C link-arg=-Wl,--push-state,--no-as-needed,-lssl,-lcrypto,--pop-state \
+		-C link-arg=-Wl,-rpath,\$ORIGIN/../lib
+
+	mkdir -p "$app/usr/bin" "$app/usr/lib" "$licenses"
+	install -m 755 "$work/target/$target/release/$name" "$bin"
+	ln -s "usr/bin/$name" "$app/AppRun"
+	comments=$(readelf -p .comment "$bin")
+	if ! grep -Fq ' mold ' <<<"$comments"; then
+		echo "$name was not linked with mold" >&2
 		exit 1
 	fi
-	case "$lib" in
-		libgcc_s.so.1) path=$("$cc" -print-file-name="$lib") ;;
-		*) path=$target_libdir/$lib ;;
-	esac
-	install -m 644 "$path" "$app/usr/lib/$lib"
-done
+	needed=$(readelf -d "$bin" | awk '/\(NEEDED\)/ {print $NF}')
+	if [[ $name == tpm2sh ]]; then
+		libraries=(libcurl.so.4 "${libraries[@]}")
+		install -m 644 "$curl_src/COPYING" "$licenses/LICENSE-libcurl.txt"
+		install -Dm 644 man/man1/tpm2sh.1 "$app/usr/share/man/man1/tpm2sh.1"
+	else
+		install -Dm 644 crates/cd/README.md "$app/usr/share/doc/tpm2cd/README.md"
+	fi
+	for lib in "${libraries[@]}"; do
+		if ! grep -Fxq "[$lib]" <<<"$needed"; then
+			echo "missing DT_NEEDED: $lib" >&2
+			exit 1
+		fi
+		case "$lib" in
+			libcurl.so.4) path=$curl_install/lib/$lib ;;
+			libgcc_s.so.1) path=$("$cc" -print-file-name="$lib") ;;
+			*) path=$target_libdir/$lib ;;
+		esac
+		install -m 644 "$path" "$app/usr/lib/$lib"
+	done
 
-cp crates/sh/LICENSE crates/protocol/LICENSE-{Apache-2.0,MIT} "$licenses/"
-install -m 644 "$curl_src/COPYING" "$licenses/LICENSE-libcurl.txt"
-for package in libssl3 libgcc-s1; do
-	cp "/usr/share/doc/$package/copyright" "$licenses/$package.copyright"
-done
-cp /usr/share/common-licenses/GPL-3 "$licenses/"
-cat >"$licenses/AppImage-runtime.LICENSE" <<'EOF'
+	cp "crates/${name#tpm2}/LICENSE" crates/protocol/LICENSE-{Apache-2.0,MIT} "$licenses/"
+	for package in libssl3 libgcc-s1; do
+		cp "/usr/share/doc/$package/copyright" "$licenses/$package.copyright"
+	done
+	cp /usr/share/common-licenses/GPL-3 "$licenses/"
+	cat >"$licenses/AppImage-runtime.LICENSE" <<'EOF'
 MIT License
 
 Copyright (c) 2004-23 probonopd
@@ -160,39 +164,45 @@ the following terms:
   https://zlib.net/zlib_license.html
 EOF
 
-cat >"$app/tpm2sh.desktop" <<'EOF'
+	cat >"$app/$name.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=tpm2sh
-Exec=tpm2sh
-Icon=tpm2sh
+Name=$name
+Exec=$name
+Icon=$name
 Categories=System;Security;
 Terminal=true
 EOF
-cat >"$app/tpm2sh.svg" <<'EOF'
+	cat >"$app/$name.svg" <<'EOF'
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
   <path stroke="#888" stroke-width="2" d="M4 10h24M4 16h24M4 22h24M10 4v24M16 4v24M22 4v24"/>
   <rect x="7" y="7" width="18" height="18" rx="2" fill="#245"/>
 </svg>
 EOF
-ln -s tpm2sh.svg "$app/.DirIcon"
+	ln -s "$name.svg" "$app/.DirIcon"
 
-image=$work/tpm2sh-$platform.AppImage
-mksquashfs "$app" "$work/root.squashfs" -noappend -all-root -no-progress
-cat "$work/runtime" "$work/root.squashfs" >"$image"
-chmod 755 "$image"
+	image=$work/$name-$platform.AppImage
+	local squashfs=$work/$name.squashfs
+	mksquashfs "$app" "$squashfs" -noappend -all-root -no-progress
+	cat "$work/runtime" "$squashfs" >"$image"
+	chmod 755 "$image"
 
-if ((${#runner[@]})); then
-	# Run the payload from the finished image; QEMU may reject the runtime header.
-	unsquashfs -no-progress -offset "$(stat -c %s "$work/runtime")" \
-		-d "$work/extracted" "$image"
-	version=$("${runner[@]}" "$work/extracted/usr/bin/tpm2sh" --version)
-else
-	version=$(APPIMAGE_EXTRACT_AND_RUN=1 "$image" --version)
-fi
-if [[ $version != 'tpm2sh '* ]]; then
-	echo "bad version: $version" >&2
-	exit 1
-fi
-printf '%s\n' "$version"
-install -m 755 "$image" /out/
+	if ((${#runner[@]})); then
+		# Run the payload from the finished image; QEMU may reject the runtime header.
+		local extracted=$work/$name.extracted
+		unsquashfs -no-progress -offset "$(stat -c %s "$work/runtime")" \
+			-d "$extracted" "$image"
+		version=$("${runner[@]}" "$extracted/usr/bin/$name" --version)
+	else
+		version=$(APPIMAGE_EXTRACT_AND_RUN=1 "$image" --version)
+	fi
+	if [[ $version != "$name "* ]]; then
+		echo "bad version: $version" >&2
+		exit 1
+	fi
+	printf '%s\n' "$version"
+	install -m 755 "$image" /out/
+}
+
+build_image tpm2sh
+build_image tpm2cd

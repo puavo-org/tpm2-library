@@ -95,12 +95,16 @@ archive, run `make package PLATFORMS=darwin-arm64`.
 Linux AppImages use a host-native Debian 12 builder with Docker BuildKit or
 Apple `container`. The builder cross-compiles foreign targets with GNU GCC
 and smoke-tests the extracted payload under QEMU. The payload links with
-mold and bundles shared OpenSSL, libcurl and libgcc. AppImages require glibc
-2.36 or later. Set `APPIMAGE_EXTRACT_AND_RUN=1` to run one without FUSE.
+mold and bundles shared OpenSSL and libgcc. Only `tpm2sh` needs libcurl.
+AppImages require glibc 2.36 or later. To run without FUSE, set
+`APPIMAGE_EXTRACT_AND_RUN=1`.
 
-By default, `make publish` requires all five packages. To publish from
-Linux, first copy the macOS archive and its `.sha256` and `.commit` files for
-the same release commit into `target/artifacts/`.
+Linux ships separate AppImages for `tpm2sh` and `tpm2cd`. The macOS and
+Windows archives each contain both programs.
+
+By default, `make publish` requires all seven packages. To publish from
+Linux, copy the macOS archive and its `.sha256` and `.commit` files from the
+same release commit into `target/artifacts/` first.
 
 ## Contributing
 

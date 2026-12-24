@@ -67,8 +67,9 @@ package_mac() {
 	local bundle=$work/tpm2sh binary lib dep deps curl_manifest
 	mkdir "$bundle"
 	(cd "$src" && OPENSSL_STATIC=0 OPENSSL_DIR="$OPENSSL_DIR" \
-		"$CARGO" build --locked --release -p tpm2sh --target-dir "$work/mac")
-	cp "$work/mac/release/tpm2sh" "$bundle/"
+		"$CARGO" build --locked --release -p tpm2sh -p tpm2cd --target-dir "$work/mac")
+	cp "$work/mac/release/"{tpm2sh,tpm2cd} "$bundle/"
+	cp "$src/crates/cd/README.md" "$bundle/tpm2cd.md"
 	cp "$src/crates/sh/README.md" "$src/crates/sh/LICENSE" "$src/man/man1/tpm2sh.1" \
 		"$src"/crates/protocol/LICENSE-{Apache-2.0,MIT} "$bundle/"
 	cp "$OPENSSL_DIR/LICENSE.txt" "$bundle/LICENSE-OpenSSL.txt"
@@ -80,7 +81,10 @@ package_mac() {
 		chmod u+w "$bundle/$lib"
 		install_name_tool -id "@loader_path/$lib" "$bundle/$lib"
 	done
-	for binary in "$bundle/libcrypto.3.dylib" "$bundle/libssl.3.dylib" "$bundle/tpm2sh"; do
+	local binaries=(libcrypto.3.dylib libssl.3.dylib tpm2sh tpm2cd)
+	local name
+	for name in "${binaries[@]}"; do
+		binary=$bundle/$name
 		deps=$(otool -L "$binary" | awk '$1 ~ /^\/.*\/lib(crypto|ssl)\.3\.dylib$/ {print $1}')
 		while IFS= read -r dep; do
 			[[ -n $dep ]] || continue
@@ -92,7 +96,8 @@ package_mac() {
 	mkdir "$work/extracted"
 	tar -xzf "$out/$artifact" -C "$work/extracted"
 	bundle=$work/extracted/tpm2sh
-	for binary in "$bundle/libcrypto.3.dylib" "$bundle/libssl.3.dylib" "$bundle/tpm2sh"; do
+	for name in "${binaries[@]}"; do
+		binary=$bundle/$name
 		codesign --verify "$binary"
 		otool -L "$binary" | awk '
 			NR == 1 || $1 ~ /^\/(usr\/lib|System\/Library)\// { next }
@@ -104,18 +109,23 @@ package_mac() {
 		otool -L "$bundle/tpm2sh" | grep -F "@loader_path/$lib"
 	done
 	"$bundle/tpm2sh" --version
+	"$bundle/tpm2cd" --version
 	test "$("$bundle/tpm2sh" return-code 0x101)" = TPM_RC_FAILURE
 }
 
-for i in "${!platforms[@]}"; do
-	platform=${platforms[i]}
-	artifact=${artifacts[i]}
+for platform in "${platforms[@]}"; do
 	echo "==> $platform ($commit)"
 	case $platform in
-		darwin-arm64) package_mac ;;
+		darwin-arm64)
+			platform_files "$platform"
+			artifact=${files[0]}
+			package_mac ;;
 		linux-*) "$src/scripts/package-linux.sh" "$platform" "$src" "$out" ;;
 		win32-*) LLVM_READOBJ="$LLVM_READOBJ" "$src/scripts/package-windows.sh" "$platform" "$src" "$out" ;;
 	esac
+done
+
+for artifact in "${artifacts[@]}"; do
 	(
 		cd "$out"
 		test -s "$artifact"

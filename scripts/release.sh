@@ -153,4 +153,4 @@ git tag -s "$next_ver" -F "$release_notes"
 
 printf 'tagged %s\n' "$next_ver"
 printf 'push the commit and tag, then publish crates from the bottom of the graph\n'
-printf 'and release the tpm2sh artifacts:\n  make package\n  make publish\n'
+printf 'and release the tpm2sh and tpm2cd artifacts:\n  make package\n  make publish\n'

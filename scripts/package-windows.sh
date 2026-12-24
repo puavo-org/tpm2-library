@@ -74,11 +74,15 @@ zigbuild=${CARGO_ZIGBUILD:-cargo-zigbuild}
 	--features tpm2-service/qemu,tpm2-service/vtpm-proxy
 if [[ $platform == win32-arm64 ]]; then
 	# Zig does not link the unwinder requested by Rust's gnullvm target implicitly.
-	"$zigbuild" rustc --locked --release --target "$target" -p tpm2sh -- -C link-arg=-lunwind
+	for binary in tpm2sh tpm2cd; do
+		"$zigbuild" rustc --locked --release --target "$target" -p "$binary" \
+			-- -C link-arg=-lunwind
+	done
 else
-	"$zigbuild" zigbuild --locked --release --target "$target" -p tpm2sh
+	"$zigbuild" zigbuild --locked --release --target "$target" -p tpm2sh -p tpm2cd
 fi
-cp "$CARGO_TARGET_DIR/$target/release/tpm2sh.exe" "$bundle/"
+cp "$CARGO_TARGET_DIR/$target/release/"{tpm2sh,tpm2cd}.exe "$bundle/"
+cp crates/cd/README.md "$bundle/tpm2cd.md"
 curl_manifest=$("${CARGO:-cargo}" metadata --locked --format-version 1 \
 	| jq -er '.packages[] | select(.name == "curl-sys") | .manifest_path')
 cp "${curl_manifest%/*}/curl/COPYING" "$bundle/LICENSE-libcurl.txt"
@@ -86,7 +90,8 @@ cp crates/sh/LICENSE man/man1/tpm2sh.1 crates/protocol/LICENSE-{Apache-2.0,MIT} 
 sed 's|../../man/man1/tpm2sh\.1|tpm2sh.1|' crates/sh/README.md > "$bundle/README.md"
 
 cd "$work"
-for binary in tpm2sh.exe "$crypto" "$ssl"; do
+executables=(tpm2sh.exe tpm2cd.exe)
+for binary in "${executables[@]}" "$crypto" "$ssl"; do
 	"${LLVM_READOBJ:-llvm-readobj}" --file-headers --coff-imports "tpm2sh/$binary" > "$binary.headers"
 	grep -q "Machine: IMAGE_FILE_MACHINE_$machine " "$binary.headers"
 	awk '$1 == "Name:" {print tolower($2)}' "$binary.headers" > "$binary.imports"
@@ -95,9 +100,11 @@ for binary in tpm2sh.exe "$crypto" "$ssl"; do
 		exit 1
 	fi
 done
-grep -Fxq 'tbs.dll' tpm2sh.exe.imports
-grep -Fq 'Symbol: Tbsip_Submit_Command ' tpm2sh.exe.headers
-grep -Fxq "$crypto" tpm2sh.exe.imports
+for binary in "${executables[@]}"; do
+	grep -Fxq 'tbs.dll' "$binary.imports"
+	grep -Fq 'Symbol: Tbsip_Submit_Command ' "$binary.headers"
+	grep -Fxq "$crypto" "$binary.imports"
+done
 grep -Fxq "$ssl" tpm2sh.exe.imports
 grep -Fxq "$crypto" "$ssl.imports"
 zip -qr "tpm2sh-$platform.zip" tpm2sh
@@ -105,5 +112,6 @@ unzip -tq "tpm2sh-$platform.zip"
 if [[ -n $runner ]]; then
 	unzip -q "tpm2sh-$platform.zip" -d check
 	WINEPREFIX="$work/wine" "$runner" check/tpm2sh/tpm2sh.exe --version
+	WINEPREFIX="$work/wine" "$runner" check/tpm2sh/tpm2cd.exe --version
 fi
 mv "tpm2sh-$platform.zip" "$out/"

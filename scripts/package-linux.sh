@@ -40,4 +40,4 @@ trap 'rm -rf "$stage"' EXIT
 "$CONTAINER" run --rm --platform "linux/$host_arch" --memory 4G \
 	-u "$(id -u):$(id -g)" -v "$source_dir:/src:ro" -v "$stage:/out" \
 	"$image" bash scripts/make-appimage.sh "$platform"
-mv -f "$stage/tpm2sh-$platform.AppImage" "$artifacts/"
+mv -f "$stage/"{tpm2sh,tpm2cd}"-$platform.AppImage" "$artifacts/"
