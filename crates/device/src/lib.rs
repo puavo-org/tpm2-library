@@ -46,10 +46,7 @@
 //!
 //! # Read random bytes
 //!
-//! [`TpmDevice::get_random`] repeats short reads until the slice is full and
-//! clears it on failure. Given the owner, endorsement or platform hierarchy
-//! and its nonzero authorization value, it authenticates each reply and
-//! encrypts it with AES-128-CFB. Otherwise the bytes travel in cleartext.
+//! Use [`TpmDevice::get_random`] with or without a bound session.
 //!
 //! # Serve a client
 //!

@@ -58,9 +58,9 @@ impl TpmDevice {
     /// Fills `output` with TPM random bytes, repeating short reads as needed.
     ///
     /// Supply the owner, endorsement or platform hierarchy and its nonzero
-    /// authorization value to authenticate and encrypt each response. The
-    /// bound session is flushed before returning. Without a binding, the
-    /// bytes travel in cleartext.
+    /// authorization value to authenticate and encrypt each response with
+    /// AES-128-CFB. The bound session is flushed before returning. Without
+    /// a binding, the bytes travel in cleartext.
     ///
     /// # Errors
     ///
