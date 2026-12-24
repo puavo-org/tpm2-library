@@ -281,8 +281,6 @@ impl Enrollment {
 }
 
 /// Issue an activation challenge.
-///
-/// Use the challenge only after this command exits successfully.
 #[derive(FromArgs, Debug)]
 #[argh(
     subcommand,
