@@ -608,13 +608,21 @@ impl TpmResponse {
         Ok(after_handles[size_of::<u32>()..].split_at(params_len))
     }
 
-    /// Reconstructs an owned response body from this frame.
+    /// Reconstructs an owned body from a successful response.
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when the frame is malformed or does not match `R`.
+    /// Returns `Err(TpmError)` when the response is an error, is malformed or
+    /// does not match `R`.
     pub fn unmarshal<R: super::TpmUnmarshalBody>(&self) -> TpmResult<R> {
         self.validate(R::CC)?;
+        let rc = self.rc()?;
+        if rc != TpmRc::Fmt0(TpmRcBase::Success) {
+            return Err(TpmError::InvalidRc {
+                offset: CODE_OFFSET,
+                value: u64::from(rc.value()),
+            });
+        }
         let (handles, parameters) = self.body_parts::<R>()?;
         R::unmarshal_body(handles, parameters)
     }
