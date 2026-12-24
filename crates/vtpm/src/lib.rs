@@ -424,7 +424,7 @@ impl HandleGroup {
 
 /// A directory of [`VtpmKey`] records indexed by virtual handle and Name.
 #[derive(Debug)]
-pub struct VtpmCache<'a> {
+pub struct VtpmCache {
     /// Map from virtual handles to cached keys.
     // Keep multi-kilobyte contexts out of spare buckets and table relocations.
     contexts: HashMap<TpmHandle, Box<CachedKey>>,
@@ -439,7 +439,7 @@ pub struct VtpmCache<'a> {
     dirty: BTreeSet<TpmHandle>,
 
     /// Cache root directory.
-    cache_dir: &'a Path,
+    cache_dir: PathBuf,
 
     /// Next available virtual handle.
     next_virtual_handle: u32,
@@ -448,7 +448,7 @@ pub struct VtpmCache<'a> {
     _lock: File,
 }
 
-impl<'a> VtpmCache<'a> {
+impl VtpmCache {
     /// Creates a new cache and loads existing contexts from disk.
     ///
     /// The `handles` map contains persistent TPM handles indexed by their `Tpm2bName`.
@@ -457,20 +457,22 @@ impl<'a> VtpmCache<'a> {
     ///
     /// Returns [`VtpmError::CacheBusy`] if the cache is already open (without
     /// waiting) or [`VtpmError::CacheLock`] if opening or locking the lock file
-    /// fails. Returns [`VtpmError::Io`] if creating or reading the directory or
-    /// reading cache records fails.
+    /// fails. Returns [`VtpmError::Io`] if resolving, creating or reading the
+    /// cache directory or reading cache records fails.
     /// Returns [`InvalidHandleType`](crate::VtpmError::InvalidHandleType) if
     /// the provided handles map contains non-persistent handles.
     pub fn new(
-        cache_dir: &'a Path,
+        cache_dir: &Path,
         handles: HashMap<Tpm2bName, TpmHandle>,
     ) -> Result<Self, VtpmError> {
         for handle in handles.values() {
             Self::check_persistent(*handle)?;
         }
 
-        fs::create_dir_all(cache_dir)?;
-        let lock = Self::lock_directory(cache_dir)?;
+        // Anchor the path before locking without resolving symlinks.
+        let cache_dir = std::path::absolute(cache_dir)?;
+        fs::create_dir_all(&cache_dir)?;
+        let lock = Self::lock_directory(&cache_dir)?;
         let mut cache = Self {
             contexts: HashMap::new(),
             handles: HashMap::new(),
@@ -521,7 +523,7 @@ impl<'a> VtpmCache<'a> {
     /// (including [`VtpmError::CacheBusy`] on contention), or if removing stale
     /// records fails.
     pub fn from_snapshot(
-        cache_dir: &'a Path,
+        cache_dir: &Path,
         snapshot: HashMap<TpmHandle, Tpm2bName>,
     ) -> Result<Self, VtpmError> {
         Self::check_snapshot(&snapshot)?;
@@ -770,7 +772,7 @@ impl<'a> VtpmCache<'a> {
 
     fn remove_record(&mut self, handle: TpmHandle) -> Result<(), VtpmError> {
         if let Entry::Occupied(entry) = self.contexts.entry(handle) {
-            entry.get().key.delete(self.cache_dir)?;
+            entry.get().key.delete(&self.cache_dir)?;
             let record = entry.remove();
             self.dirty.remove(&handle);
             self.unpublish_name(handle, record.name);
@@ -796,7 +798,7 @@ impl<'a> VtpmCache<'a> {
                 if buffer.len() < len {
                     buffer.resize(len, 0);
                 }
-                context.save(self.cache_dir, &mut buffer[..len])?;
+                context.save(&self.cache_dir, &mut buffer[..len])?;
             }
             // Leave failed and unvisited entries dirty for the next flush.
             self.dirty.pop_first();
@@ -934,7 +936,7 @@ impl<'a> VtpmCache<'a> {
         self.flush()?;
         // Persist the rename before unlinking the transient record.
         #[cfg(unix)]
-        File::open(self.cache_dir)?.sync_all()?;
+        File::open(&self.cache_dir)?.sync_all()?;
         self.remove_record(transient)
     }
 
@@ -959,7 +961,7 @@ impl<'a> VtpmCache<'a> {
     }
 
     fn load(&mut self) -> Result<(), VtpmError> {
-        let entries = match fs::read_dir(self.cache_dir) {
+        let entries = match fs::read_dir(&self.cache_dir) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e.into()),
@@ -1012,7 +1014,7 @@ impl<'a> VtpmCache<'a> {
     }
 }
 
-impl Drop for VtpmCache<'_> {
+impl Drop for VtpmCache {
     fn drop(&mut self) {
         self.teardown();
     }

@@ -75,13 +75,13 @@ impl Default for Auth {
 
 pub struct TaskContext<'a> {
     device: Option<&'a mut TpmDevice>,
-    state: TaskState<'a>,
+    state: TaskState,
 }
 
 #[derive(Default)]
-pub struct TaskState<'a> {
+pub struct TaskState {
     /// The vTPM cache. When `None`, transient handles are physical handles.
-    pub cache: Option<VtpmCache<'a>>,
+    pub cache: Option<VtpmCache>,
     pub progress: Option<Box<dyn TaskStateProgress>>,
     hmac: Option<TpmHmacSession>,
     names: HashMap<TpmHandle, Tpm2bName>,
@@ -108,7 +108,7 @@ impl<'a> TaskContext<'a> {
     /// name for a cached key fails, or a cache operation fails.
     pub(crate) fn new(
         mut device: Option<&'a mut TpmDevice>,
-        cache_dir: Option<&'a Path>,
+        cache_dir: Option<&Path>,
         progress: Option<Box<dyn TaskStateProgress>>,
         auth_map: HashMap<TpmHandle, Auth>,
     ) -> Result<Self> {
@@ -130,7 +130,7 @@ impl<'a> TaskContext<'a> {
         Ok(Self { device, state })
     }
 
-    pub(crate) fn parts(&mut self) -> Result<(&mut TpmDevice, &mut TaskState<'a>)> {
+    pub(crate) fn parts(&mut self) -> Result<(&mut TpmDevice, &mut TaskState)> {
         let device = self
             .device
             .as_deref_mut()
@@ -139,7 +139,7 @@ impl<'a> TaskContext<'a> {
     }
 }
 
-impl TaskState<'_> {
+impl TaskState {
     /// Removes a session from the task's state and flushes it from the TPM.
     ///
     /// # Errors

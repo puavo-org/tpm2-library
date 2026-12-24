@@ -162,7 +162,7 @@ impl Read {
         )
     }
 
-    fn resolve_parent_str(cache: &VtpmCache<'_>, key: &VtpmKey) -> String {
+    fn resolve_parent_str(cache: &VtpmCache, key: &VtpmKey) -> String {
         if key.parent().object_type == TpmAlgId::Null {
             return Self::hierarchy_name(key.context().hierarchy).to_string();
         }
