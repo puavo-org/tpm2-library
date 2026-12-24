@@ -5,11 +5,7 @@
 #![allow(clippy::doc_markdown)]
 
 use crate::{
-    command::{
-        Activate, Algorithm, Challenge, Create, CreatePrimary, Delete, Enroll, Evict, Extend,
-        Import, Load, PcrEvent, Quote, Random, Read, ResetLock, ReturnCode, Seal, Sign, Unseal,
-        Verify, common::parse_auth,
-    },
+    command::{self, common::parse_auth},
     task::{Auth, TaskContext},
 };
 use anyhow::{Context, Result};
@@ -98,72 +94,58 @@ pub struct TopLevel {
     pub command: Option<Command>,
 }
 
-#[derive(FromArgs, Debug)]
-#[argh(subcommand)]
-pub enum Command {
-    Activate(Activate),
-    Algorithm(Algorithm),
-    Challenge(Challenge),
-    Create(Create),
-    CreatePrimary(CreatePrimary),
-    Delete(Delete),
-    Enroll(Enroll),
-    Evict(Evict),
-    Extend(Extend),
-    Import(Import),
-    Load(Load),
-    PcrEvent(PcrEvent),
-    Quote(Quote),
-    Random(Random),
-    Read(Read),
-    ResetLock(ResetLock),
-    ReturnCode(ReturnCode),
-    Seal(Seal),
-    #[cfg(all(target_os = "linux", feature = "selftest"))]
-    Selftest(crate::selftest::Selftest),
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    Serve(crate::serve::Serve),
-    Sign(Sign),
-    Unseal(Unseal),
-    Verify(Verify),
+macro_rules! commands {
+    (@task $cmd:ident, $name:literal) => {{
+        let _ = $cmd;
+        anyhow::bail!("invalid input: {} cannot be nested", $name);
+    }};
+    (@task $cmd:ident) => { $cmd };
+
+    ($($(#[$attr:meta])* $variant:ident($payload:ty) $(=> $top_level:literal)?,)*) => {
+        #[derive(FromArgs, Debug)]
+        #[argh(subcommand)]
+        pub enum Command {
+            $($(#[$attr])* $variant($payload),)*
+        }
+
+        impl Command {
+            pub(crate) fn dispatch(&self, run: impl FnOnce(&dyn Task) -> Result<()>) -> Result<()> {
+                let task: &dyn Task = match self {
+                    $($(#[$attr])* Self::$variant(cmd) => commands!(@task cmd $(, $top_level)?),)*
+                };
+                task.validate().context(UsageError("invalid arguments"))?;
+                run(task)
+            }
+        }
+    };
 }
 
-impl Command {
-    pub(crate) fn dispatch(&self, run: impl FnOnce(&dyn Task) -> Result<()>) -> Result<()> {
-        let task: &dyn Task = match self {
-            Self::Activate(cmd) => cmd,
-            Self::Algorithm(cmd) => cmd,
-            Self::Challenge(cmd) => cmd,
-            Self::Create(cmd) => cmd,
-            Self::CreatePrimary(cmd) => cmd,
-            Self::Delete(cmd) => cmd,
-            Self::Enroll(cmd) => cmd,
-            Self::Evict(cmd) => cmd,
-            Self::Extend(cmd) => cmd,
-            Self::Import(cmd) => cmd,
-            Self::Load(cmd) => cmd,
-            Self::PcrEvent(cmd) => cmd,
-            Self::Quote(cmd) => cmd,
-            Self::Random(cmd) => cmd,
-            Self::Read(cmd) => cmd,
-            Self::ResetLock(cmd) => cmd,
-            Self::ReturnCode(cmd) => cmd,
-            Self::Seal(cmd) => cmd,
-            #[cfg(all(target_os = "linux", feature = "selftest"))]
-            Self::Selftest(_) => {
-                return Err(anyhow::anyhow!("invalid input: selftest cannot be nested"));
-            }
-            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-            Self::Serve(_) => {
-                return Err(anyhow::anyhow!("invalid input: serve cannot be nested"));
-            }
-            Self::Sign(cmd) => cmd,
-            Self::Unseal(cmd) => cmd,
-            Self::Verify(cmd) => cmd,
-        };
-        task.validate().context(UsageError("invalid arguments"))?;
-        run(task)
-    }
+commands! {
+    Activate(command::Activate),
+    Algorithm(command::Algorithm),
+    Challenge(command::Challenge),
+    Create(command::Create),
+    CreatePrimary(command::CreatePrimary),
+    Delete(command::Delete),
+    Enroll(command::Enroll),
+    Evict(command::Evict),
+    Extend(command::Extend),
+    Import(command::Import),
+    Load(command::Load),
+    PcrEvent(command::PcrEvent),
+    Quote(command::Quote),
+    Random(command::Random),
+    Read(command::Read),
+    ResetLock(command::ResetLock),
+    ReturnCode(command::ReturnCode),
+    Seal(command::Seal),
+    #[cfg(all(target_os = "linux", feature = "selftest"))]
+    Selftest(crate::selftest::Selftest) => "selftest",
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    Serve(crate::serve::Serve) => "serve",
+    Sign(command::Sign),
+    Unseal(command::Unseal),
+    Verify(command::Verify),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Display, EnumString)]
