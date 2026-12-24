@@ -63,15 +63,22 @@ out=$work/artifacts
 mkdir "$src" "$out"
 git archive "$commit" | tar -xf - -C "$src"
 
+# Give the desktop archives local man-page links and links to the source examples.
+docs=$work/docs
+mkdir "$docs"
+cp "$src/crates/sh/LICENSE" "$src/man/man1/tpm2sh.1" \
+	"$src"/crates/protocol/LICENSE-{Apache-2.0,MIT} "$docs/"
+sed -e 's|../../man/man1/tpm2sh\.1|tpm2sh.1|' \
+	-e "s|](examples/|](https://github.com/puavo-org/tpm2-library/tree/$commit/crates/sh/examples/|g" \
+	"$src/crates/sh/README.md" > "$docs/README.md"
+
 package_mac() {
 	local bundle=$work/tpm2sh binary lib dep deps curl_manifest
 	mkdir "$bundle"
 	(cd "$src" && OPENSSL_STATIC=0 OPENSSL_DIR="$OPENSSL_DIR" \
 		"$CARGO" build --locked --release -p tpm2sh -p tpm2cd --target-dir "$work/mac")
-	cp "$work/mac/release/"{tpm2sh,tpm2cd} "$bundle/"
+	cp "$work/mac/release/"{tpm2sh,tpm2cd} "$docs"/* "$bundle/"
 	cp "$src/crates/cd/README.md" "$bundle/tpm2cd.md"
-	cp "$src/crates/sh/README.md" "$src/crates/sh/LICENSE" "$src/man/man1/tpm2sh.1" \
-		"$src"/crates/protocol/LICENSE-{Apache-2.0,MIT} "$bundle/"
 	cp "$OPENSSL_DIR/LICENSE.txt" "$bundle/LICENSE-OpenSSL.txt"
 	curl_manifest=$(cd "$src" && "$CARGO" metadata --locked --format-version 1 \
 		| jq -er '.packages[] | select(.name == "curl-sys") | .manifest_path')
@@ -121,7 +128,7 @@ for platform in "${platforms[@]}"; do
 			artifact=${files[0]}
 			package_mac ;;
 		linux-*) "$src/scripts/package-linux.sh" "$platform" "$src" "$out" ;;
-		win32-*) LLVM_READOBJ="$LLVM_READOBJ" "$src/scripts/package-windows.sh" "$platform" "$src" "$out" ;;
+		win32-*) LLVM_READOBJ="$LLVM_READOBJ" "$src/scripts/package-windows.sh" "$platform" "$src" "$out" "$docs" ;;
 	esac
 done
 

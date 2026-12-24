@@ -7,6 +7,7 @@ set -euo pipefail
 platform=$1
 src=$2
 out=$3
+docs=$4
 case $platform in
 	win32-x64)
 		target=x86_64-pc-windows-gnu
@@ -86,8 +87,7 @@ cp crates/cd/README.md "$bundle/tpm2cd.md"
 curl_manifest=$("${CARGO:-cargo}" metadata --locked --format-version 1 \
 	| jq -er '.packages[] | select(.name == "curl-sys") | .manifest_path')
 cp "${curl_manifest%/*}/curl/COPYING" "$bundle/LICENSE-libcurl.txt"
-cp crates/sh/LICENSE man/man1/tpm2sh.1 crates/protocol/LICENSE-{Apache-2.0,MIT} "$bundle/"
-sed 's|../../man/man1/tpm2sh\.1|tpm2sh.1|' crates/sh/README.md > "$bundle/README.md"
+cp "$docs"/* "$bundle/"
 
 cd "$work"
 executables=(tpm2sh.exe tpm2cd.exe)
