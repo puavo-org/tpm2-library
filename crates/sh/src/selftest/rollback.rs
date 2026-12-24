@@ -95,6 +95,12 @@ impl Snapshot {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum RollbackScope<'a> {
+    Case(&'a Snapshot),
+    Full(&'a Snapshot),
+}
+
 /// The changes made by the self-test that are not yet rolled back.
 ///
 /// Transient objects are not journaled: every transient handle missing from
@@ -125,52 +131,42 @@ impl Journal {
         self.pcr = true;
     }
 
-    /// Rolls back transient objects and the PCR, and checks the
-    /// device against `expected`.
-    ///
-    /// Failed rollback actions stay journaled.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error listing the failed actions and the differences.
-    pub(super) fn rollback_case(
+    /// Flushes new transient objects and resets the PCR if journaled. A full
+    /// rollback also evicts journaled persistent objects. Failed actions stay
+    /// journaled.
+    pub(super) fn rollback(
         &mut self,
         device: &mut TpmDevice,
-        expected: &Snapshot,
+        scope: RollbackScope<'_>,
     ) -> Result<()> {
+        let expected = match scope {
+            RollbackScope::Case(snapshot) | RollbackScope::Full(snapshot) => snapshot,
+        };
         let mut errors = Vec::new();
         {
             let mut context = TaskContext::new(Some(device), None, None, HashMap::new())?;
             let (device, task) = context.parts()?;
             self.undo_case(device, task, expected, &mut errors);
+            if matches!(scope, RollbackScope::Full(_)) {
+                self.persistent
+                    .retain(|handle, name| match evict(device, task, *handle, name) {
+                        Ok(()) => false,
+                        Err(error) => {
+                            errors.push(format!("persistent {handle:08x}: {error:#}"));
+                            true
+                        }
+                    });
+            }
         }
-        Self::verify(device, expected, &mut errors);
-        Self::finish(&errors)
-    }
-
-    /// Rolls back every journaled change, and checks the device against
-    /// `baseline`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error listing the failed actions and the differences.
-    pub(super) fn rollback(&mut self, device: &mut TpmDevice, baseline: &Snapshot) -> Result<()> {
-        let mut errors = Vec::new();
-        {
-            let mut context = TaskContext::new(Some(device), None, None, HashMap::new())?;
-            let (device, task) = context.parts()?;
-            self.undo_case(device, task, baseline, &mut errors);
-            self.persistent
-                .retain(|handle, name| match evict(device, task, *handle, name) {
-                    Ok(()) => false,
-                    Err(error) => {
-                        errors.push(format!("persistent {handle:08x}: {error:#}"));
-                        true
-                    }
-                });
+        match Snapshot::take(device) {
+            Ok(now) => now.diff(expected, &mut errors),
+            Err(error) => errors.push(format!("{error:#}")),
         }
-        Self::verify(device, baseline, &mut errors);
-        Self::finish(&errors)
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(anyhow!(errors.join("; ")))
+        }
     }
 
     fn undo_case(
@@ -199,21 +195,6 @@ impl Journal {
                 Ok(()) => self.pcr = false,
                 Err(error) => errors.push(format!("PCR {PCR}: {error:#}")),
             }
-        }
-    }
-
-    fn verify(device: &mut TpmDevice, expected: &Snapshot, errors: &mut Vec<String>) {
-        match Snapshot::take(device) {
-            Ok(now) => now.diff(expected, errors),
-            Err(error) => errors.push(format!("{error:#}")),
-        }
-    }
-
-    fn finish(errors: &[String]) -> Result<()> {
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(anyhow!(errors.join("; ")))
         }
     }
 }

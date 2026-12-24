@@ -23,7 +23,7 @@ mod rollback;
 
 use self::{
     model::{Case, handle_rows},
-    rollback::{Journal, Snapshot},
+    rollback::{Journal, RollbackScope, Snapshot},
 };
 use crate::{TEARDOWN, cli::TopLevel, error::device_err, run_task, service::Service};
 use anyhow::{Context, Result, anyhow, ensure};
@@ -183,7 +183,7 @@ impl Selftest {
                 &mut journal,
             )
         });
-        let rollback = journal.rollback(&mut device, &baseline);
+        let rollback = journal.rollback(&mut device, RollbackScope::Full(&baseline));
 
         match &rollback {
             Ok(()) => writeln!(out, "rollback: ok")?,
@@ -249,7 +249,7 @@ impl Selftest {
                 steps,
                 journal,
             );
-            let rollback = journal.rollback_case(device, &start);
+            let rollback = journal.rollback(device, RollbackScope::Case(&start));
             std::fs::remove_dir_all(&case_dir)?;
 
             let mode = if report.cached { "cached" } else { "direct" };
