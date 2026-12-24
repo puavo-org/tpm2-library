@@ -109,8 +109,9 @@ Run `make ci` before submitting [pull requests][prs] against `main`.
 Describe the problem, change, and test results. For device changes, include
 the TPM model, kernel version, and any skipped checks.
 
-Keep commits focused and sign off with `git commit -s`. Use the existing
-seeded tests and doc tests instead of adding `#[test]` unit tests.
+Keep commits focused and sign off with `git commit -s`. Add unit tests only
+as runnable Rust examples in rustdoc (doctests), not as `#[test]` functions.
+Use the existing seeded tests where applicable.
 
 Send plain-text questions to [tpm-protocol@lists.linux.dev][list]. To
 [subscribe] or [unsubscribe], send an empty message to the corresponding
