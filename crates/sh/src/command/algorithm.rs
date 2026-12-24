@@ -12,8 +12,7 @@ use tpm2_protocol::{
     basic::TpmUint16,
     data::{
         TpmAlgId, TpmRcBase, TpmsKeyedhashParms, TpmsRsaParms, TpmsSchemeHash, TpmsSchemeXor,
-        TpmtKdfScheme, TpmtKeyedhashScheme, TpmtPublicParms, TpmuKdfScheme, TpmuKeyedhashScheme,
-        TpmuPublicParms,
+        TpmtKeyedhashScheme, TpmtPublicParms, TpmuKeyedhashScheme, TpmuPublicParms,
     },
     frame::TpmTestParmsCommand,
 };
@@ -53,10 +52,7 @@ impl Algorithm {
             TpmAlgId::Hmac => TpmuKeyedhashScheme::Hmac(TpmsSchemeHash { hash_alg }),
             TpmAlgId::Xor => TpmuKeyedhashScheme::Xor(TpmsSchemeXor {
                 hash_alg,
-                kdf: TpmtKdfScheme {
-                    scheme: TpmAlgId::Kdf1Sp800_108,
-                    details: TpmuKdfScheme::Null,
-                },
+                kdf: TpmAlgId::Kdf1Sp800_108,
             }),
             _ => return Err(anyhow!("invalid algorithm: {scheme:?}")),
         };

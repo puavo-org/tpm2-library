@@ -796,8 +796,8 @@ tpm_struct! {
     pub struct TpmsSchemeXor {
         /// The hash algorithm of the KDF.
         pub hash_alg: TpmiAlgHash,
-        /// The key derivation function.
-        pub kdf: TpmtKdfScheme,
+        /// The key derivation function identifier (`TPMI_ALG_KDF`).
+        pub kdf: TpmAlgId,
     }
 }
 

@@ -12,8 +12,7 @@ use tpm2_protocol::{
         Tpm2bDigest, TpmAlgId, TpmEccCurve, TpmaObject, TpmsEccParms, TpmsKeyedhashParms,
         TpmsRsaParms, TpmsSchemeEcdaa, TpmsSchemeHash, TpmsSchemeXor, TpmtEccScheme, TpmtKdfScheme,
         TpmtKeyedhashScheme, TpmtPublic, TpmtRsaScheme, TpmtSymDefObject, TpmuAsymScheme,
-        TpmuKdfScheme, TpmuKeyedhashScheme, TpmuPublicId, TpmuPublicParms, TpmuSymKeyBits,
-        TpmuSymMode,
+        TpmuKeyedhashScheme, TpmuPublicId, TpmuPublicParms, TpmuSymKeyBits, TpmuSymMode,
     },
 };
 
@@ -396,10 +395,7 @@ fn parse_keyedhash(hash_alg: &str, scheme: TpmAlgId) -> Result<TpmPublicTemplate
         TpmAlgId::Null => TpmuKeyedhashScheme::Null,
         TpmAlgId::Xor => TpmuKeyedhashScheme::Xor(TpmsSchemeXor {
             hash_alg: name_alg_id,
-            kdf: TpmtKdfScheme {
-                scheme: TpmAlgId::Kdf1Sp800_108,
-                details: TpmuKdfScheme::Null,
-            },
+            kdf: TpmAlgId::Kdf1Sp800_108,
         }),
         TpmAlgId::Hmac => TpmuKeyedhashScheme::Hmac(TpmsSchemeHash {
             hash_alg: name_alg_id,
