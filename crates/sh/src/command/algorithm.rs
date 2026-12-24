@@ -11,8 +11,8 @@ use tpm2_device::{TpmDevice, TpmDeviceError};
 use tpm2_protocol::{
     basic::TpmUint16,
     data::{
-        TpmAlgId, TpmRcBase, TpmsKeyedhashParms, TpmsRsaParms, TpmsSchemeHash, TpmsSchemeXor,
-        TpmtKeyedhashScheme, TpmtPublicParms, TpmuKeyedhashScheme, TpmuPublicParms,
+        TpmAlgId, TpmRc, TpmRcBase, TpmsKeyedhashParms, TpmsRsaParms, TpmsSchemeHash,
+        TpmsSchemeXor, TpmtKeyedhashScheme, TpmtPublicParms, TpmuKeyedhashScheme, TpmuPublicParms,
     },
     frame::TpmTestParmsCommand,
 };
@@ -89,7 +89,7 @@ impl Algorithm {
         name_algs: &[TpmHash],
         all_algs: &HashSet<TpmAlgId>,
         results: &mut Vec<String>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         const RSA_SCHEMES: [(&str, TpmAlgId); 4] = [
             ("rsassa", TpmAlgId::Rsassa),
             ("rsapss", TpmAlgId::Rsapss),
@@ -100,6 +100,12 @@ impl Algorithm {
             match Self::test_rsa_parms(device, bits) {
                 Ok(()) => {}
                 Err(TpmDeviceError::TpmRc(rc)) if rc.base() == TpmRcBase::Value => continue,
+                Err(TpmDeviceError::TpmRc(TpmRc::Fmt0(TpmRcBase::CommandCode))) => {
+                    log::warn!(
+                        "TPM lacks TestParms; omitting unverified RSA and keyed-hash templates"
+                    );
+                    return Ok(false);
+                }
                 Err(e) => return Err(device_err(e)),
             }
             for hash in name_algs {
@@ -111,7 +117,7 @@ impl Algorithm {
                 );
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     fn fetch_ecc_algs(
@@ -173,15 +179,14 @@ impl Algorithm {
             .filter(|&hash| all_algs.contains(&hash.into()))
             .collect();
 
-        if all_algs.contains(&TpmAlgId::Rsa) {
-            Self::fetch_rsa_algs(device, &name_algs, &all_algs, &mut results)?;
-        }
+        let test_parms_available = !all_algs.contains(&TpmAlgId::Rsa)
+            || Self::fetch_rsa_algs(device, &name_algs, &all_algs, &mut results)?;
 
         if all_algs.contains(&TpmAlgId::Ecc) {
             Self::fetch_ecc_algs(device, &name_algs, &all_algs, &mut results)?;
         }
 
-        if all_algs.contains(&TpmAlgId::KeyedHash) {
+        if test_parms_available && all_algs.contains(&TpmAlgId::KeyedHash) {
             Self::fetch_keyedhash_algs(device, &name_algs, &mut results);
         }
         Ok(results)
