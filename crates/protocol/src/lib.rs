@@ -9,9 +9,10 @@
 //! # Inspect a command and its reply
 //!
 //! [`frame::TpmCommand::cast`] and [`frame::TpmResponse::cast`] borrow one
-//! complete frame and check its envelope, and `validate` checks the body. A
-//! reply omits the command code, so pass the code of the request to
-//! [`frame::TpmResponse::validate`].
+//! complete frame and check its envelope. [`frame::TpmCommand::validate`] and
+//! [`frame::TpmResponse::validate`] check framing and authorization structure
+//! without decoding typed parameters. Pass the request's command code to
+//! `TpmResponse::validate` because the reply omits it.
 //!
 //! ```
 //! use tpm2_protocol::frame::{TpmCommand, TpmResponse};
