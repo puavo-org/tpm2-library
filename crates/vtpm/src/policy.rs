@@ -123,8 +123,8 @@ impl VtpmPolicyCommand {
                 let inner = command
                     .unmarshal::<TpmPolicySecretCommand>()
                     .map_err(VtpmError::Unmarshal)?;
-                if !inner.nonce_tpm.is_empty()
-                    || !inner.cp_hash_a.is_empty()
+                if !inner.nonce_tpm.as_ref().is_empty()
+                    || !inner.cp_hash_a.as_ref().is_empty()
                     || inner.expiration.value() != 0
                 {
                     return Err(VtpmError::UnsupportedPolicySecretParameters);
