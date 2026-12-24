@@ -10,7 +10,7 @@ use nix::{
 };
 use std::{
     fs::{File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     os::fd::AsFd,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -18,7 +18,7 @@ use std::{
 
 use crate::{
     TpmDeviceError, TpmTransport,
-    transport::{TPM_HEADER_SIZE, frame_size},
+    transport::{TPM_HEADER_SIZE, frame_size, write_frame},
 };
 use tpm2_protocol::{TpmError, constant::TPM_MAX_COMMAND_SIZE};
 use zeroize::Zeroize;
@@ -113,9 +113,7 @@ impl TpmPosixDevice {
 
 impl TpmTransport for TpmPosixDevice {
     fn send(&mut self, frame: &[u8]) -> Result<(), TpmDeviceError> {
-        self.file.write_all(frame)?;
-        self.file.flush()?;
-        Ok(())
+        write_frame(&mut self.file, frame)
     }
 
     fn recv(&mut self, buf: &mut Vec<u8>) -> Result<(), TpmDeviceError> {
