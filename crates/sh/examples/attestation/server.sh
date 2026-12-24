@@ -1,24 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (c) 2026 Jarkko Sakkinen
-#
-# Verifies one remote attestation client and prints its verdict.
-#
+
 # Usage: server.sh CA_DIR BASELINE [ADDRESS [PORT]]
-#
-# CA_DIR is the challenge CA directory described in tpm2sh(1). The server
-# runs challenge with --offline, so CA_DIR also holds the intermediate
-# certificates in issuers/ and current revocation lists in crls/.
-#
-# BASELINE holds the PCR values of a trusted boot of the client
-# configuration. Record it on the client with:
-#
-#   tpm2sh read --pcrs sha256:0,2,7 -O baseline.txt
-#
-# The server listens on ADDRESS (default 127.0.0.1) and PORT (default 23230)
-# for a single client and needs no TPM. Each message is one line of base64.
-# The connection is unauthenticated and unencrypted. Outside a test setup,
-# carry it over TLS or SSH.
+# See README.md for setup and defaults. Messages are single lines of base64.
+# Test only: The connection is unauthenticated and unencrypted.
 
 set -euo pipefail
 umask 077

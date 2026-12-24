@@ -1,16 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (c) 2026 Jarkko Sakkinen
-#
-# Attests the boot state of this machine to server.sh.
-#
+
 # Usage: client.sh [ADDRESS [PORT [EVENT_LOG]]]
-#
-# The client connects to ADDRESS (default 127.0.0.1) and PORT (default
-# 23230). It creates an attestation key under the TCG low-range RSA EK,
-# proves with the server's challenge that both reside in the same TPM, and
-# then quotes the PCRs selected by the server. EVENT_LOG defaults to the
-# firmware event log of the Linux TPM driver.
+# See README.md for setup and defaults.
 
 set -euo pipefail
 umask 077
