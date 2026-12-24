@@ -10,7 +10,7 @@ use crate::{
     error::device_err,
     handle::ObjectHandle,
     io::{
-        read_binary, read_bounded, read_public_file, stage_binary, write_binary, write_new,
+        check_new_file, read_binary, read_bounded, read_public_file, stage_binary, write_binary,
         write_object,
     },
     task::{Auth, TaskContext, TaskState},
@@ -26,7 +26,7 @@ use openssl::{
 use pem::{EncodeConfig, LineEnding, Pem};
 use std::{
     fs,
-    io::{self, Write},
+    io::Write,
     path::{Path, PathBuf},
 };
 use tpm2_crypto::{TpmEccExternalKey, TpmHash, TpmRsaExternalKey, tpm_make_name};
@@ -281,6 +281,8 @@ impl Enrollment {
 }
 
 /// Issue an activation challenge.
+///
+/// Use the challenge only after this command exits successfully.
 #[derive(FromArgs, Debug)]
 #[argh(
     subcommand,
@@ -341,11 +343,32 @@ impl Task for Challenge {
         plaintext[..2].copy_from_slice(&u16::try_from(ACTIVATION_SECRET_SIZE)?.to_be_bytes());
         rand_bytes(&mut plaintext[2..])?;
         let bytes = ek.wrap(&ak, &*plaintext)?.encode()?;
-        write_new(
+        let output = self.output.as_deref();
+        for path in std::iter::once(self.state.as_path()).chain(output) {
+            check_new_file(path)?;
+        }
+
+        let state = stage_binary(
             &self.state,
             &[PENDING_HEADER, &plaintext[2..], &enrollment.public],
         )?;
-        write_binary(writer, self.output.as_deref(), &bytes)
+        let output = if let Some(path) = output {
+            Some((path, stage_binary(path, &[&bytes])?))
+        } else {
+            write_binary(writer, None, &bytes)?;
+            None
+        };
+        state
+            .persist_noclobber(&self.state)
+            .map_err(|err| err.error)
+            .with_context(|| format!("creating {}", self.state.display()))?;
+        if let Some((path, staged)) = output {
+            staged
+                .persist_noclobber(path)
+                .map_err(|err| err.error)
+                .with_context(|| format!("creating {}", path.display()))?;
+        }
+        Ok(())
     }
 }
 
@@ -404,13 +427,7 @@ impl Task for Enroll {
             response.len() == ACTIVATION_SECRET_SIZE,
             "invalid activation response size"
         );
-        match self.output.symlink_metadata() {
-            Ok(_) => bail!("{} already exists", self.output.display()),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => (),
-            Err(err) => {
-                return Err(err).with_context(|| format!("checking {}", self.output.display()));
-            }
-        }
+        check_new_file(&self.output)?;
         let state = self.lock_state()?;
         let pending = read_bounded(
             &state,
