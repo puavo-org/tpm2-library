@@ -939,7 +939,7 @@ pub type TpmPolicySessionBuilder = TpmSessionBuilder<TpmPolicySession>;
 /// Builder for an HMAC session.
 pub type TpmHmacSessionBuilder = TpmSessionBuilder<TpmHmacSession>;
 
-/// Parameters shared by both kinds of authorization session.
+/// Parameters shared by TPM sessions.
 pub struct TpmSessionBuilder<S> {
     bind: TpmHandle,
     tpm_key: TpmHandle,
@@ -1062,8 +1062,8 @@ impl TpmPolicySessionBuilder {
     ///
     /// # Errors
     /// Returns an error if nonce generation or `TPM2_StartAuthSession` fails.
-    pub fn open_trial(self, device: &mut TpmDevice) -> Result<TpmPolicySession, TpmDeviceError> {
-        self.start(device, TpmSe::Trial).map(TpmPolicySession)
+    pub fn open_trial(self, device: &mut TpmDevice) -> Result<TpmTrialSession, TpmDeviceError> {
+        self.start(device, TpmSe::Trial).map(TpmTrialSession)
     }
 }
 
@@ -1083,8 +1083,8 @@ impl TpmHmacSessionBuilder {
     }
 }
 
-/// Shared state of an active authorization session.
-#[derive(Debug, Clone)]
+/// Shared state of an active TPM session.
+#[derive(Debug)]
 pub struct TpmSessionState {
     handle: TpmHandle,
     attributes: TpmaSession,
@@ -1101,7 +1101,7 @@ impl TpmSessionState {
     }
 }
 
-/// Operations shared by policy and HMAC sessions.
+/// Operations shared by TPM sessions.
 pub trait TpmSession {
     /// Borrows the session state without transferring ownership of the handle.
     fn state(&self) -> &TpmSessionState;
@@ -1158,11 +1158,8 @@ impl TpmHmacSession {
     }
 }
 
-/// An active policy or trial session.
-///
-/// Cloning copies the local state but refers to the same TPM session. Flushing
-/// either copy invalidates the other; prefer borrowing the original session.
-#[derive(Debug, Clone)]
+/// An active policy session.
+#[derive(Debug)]
 #[must_use = "flush the session when it is no longer needed"]
 pub struct TpmPolicySession(TpmSessionState);
 
@@ -1205,24 +1202,59 @@ impl TpmPolicySession {
 
     /// Applies a list of policy commands to this session.
     ///
-    /// Sets the session handle before sending each command. The session is
-    /// the second handle for `PolicySecret` and the first for other commands.
+    /// Sets the session handle before sending each command.
     ///
     /// # Errors
     ///
     /// Returns [`TpmDeviceError::InvalidCc`] for an unsupported command.
-    /// Propagates errors from [`TpmDevice::transmit`].
+    /// Propagates errors from [`TpmDevice::transmit`] and response validation.
     pub fn run(
         &self,
         device: &mut TpmDevice,
         commands: impl IntoIterator<Item = (TpmCommand, TpmAuthCommands)>,
     ) -> Result<(), TpmDeviceError> {
+        self.0.run_policy(device, commands)
+    }
+}
+
+/// An active trial session for computing policy digests.
+///
+/// Open with [`TpmPolicySessionBuilder::open_trial`]. A trial session cannot
+/// authorize a command through the device's typed authorization API.
+#[derive(Debug)]
+#[must_use = "flush the session when it is no longer needed"]
+pub struct TpmTrialSession(TpmSessionState);
+
+impl TpmSession for TpmTrialSession {
+    fn state(&self) -> &TpmSessionState {
+        &self.0
+    }
+}
+
+impl TpmTrialSession {
+    /// Applies policy commands as in [`TpmPolicySession::run`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`TpmPolicySession::run`].
+    pub fn run(
+        &self,
+        device: &mut TpmDevice,
+        commands: impl IntoIterator<Item = (TpmCommand, TpmAuthCommands)>,
+    ) -> Result<(), TpmDeviceError> {
+        self.0.run_policy(device, commands)
+    }
+}
+
+impl TpmSessionState {
+    fn run_policy(
+        &self,
+        device: &mut TpmDevice,
+        commands: impl IntoIterator<Item = (TpmCommand, TpmAuthCommands)>,
+    ) -> Result<(), TpmDeviceError> {
         for (mut command_body, auth_sessions) in commands {
-            // Policy commands take the policy session handle either as the
-            // first handle (`sessionHandle`), the second handle for commands
-            // with an entity (`authHandle`, `sessionHandle`), or the third
-            // handle for commands with two preceding handles.
-            let session_handle = self.handle();
+            // The session handle follows zero, one, or two entity handles.
+            let session_handle = self.handle;
             match &mut command_body {
                 TpmCommand::PolicyPcr(cmd) => cmd.handles[0] = session_handle,
                 TpmCommand::PolicyOr(cmd) => cmd.handles[0] = session_handle,
