@@ -2,7 +2,10 @@
 // Copyright (c) 2025 Opinsys Oy
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
-use crate::{TpmKeyError, asn1::TpmKeyCommandAsn1};
+use crate::{
+    TpmKeyError,
+    asn1::{PolicyOctets, TpmKeyCommandAsn1},
+};
 use tpm2_protocol::data::TpmCc;
 
 /// A command code and its `TPMKey` policy body, without a TPM frame header.
@@ -71,10 +74,10 @@ impl TpmKeyAuthPolicy {
     }
 }
 
-impl TryFrom<TpmKeyCommandAsn1> for TpmKeyPolicyCommand {
+impl TryFrom<TpmKeyCommandAsn1<PolicyOctets<Vec<u8>>>> for TpmKeyPolicyCommand {
     type Error = TpmKeyError;
 
-    fn try_from(val: TpmKeyCommandAsn1) -> Result<Self, Self::Error> {
+    fn try_from(val: TpmKeyCommandAsn1<PolicyOctets<Vec<u8>>>) -> Result<Self, Self::Error> {
         let cc = TpmCc::try_from(val.command_code)
             .map_err(|_| TpmKeyError::InvalidCc(val.command_code))?;
 
@@ -84,7 +87,7 @@ impl TryFrom<TpmKeyCommandAsn1> for TpmKeyPolicyCommand {
 
         Ok(Self {
             cc,
-            body: val.command_policy.as_ref().to_vec(),
+            body: val.command_policy.0,
         })
     }
 }
@@ -120,11 +123,11 @@ pub(crate) fn tpm_is_policy_cc(cc: TpmCc) -> bool {
     )
 }
 
-impl From<&TpmKeyPolicyCommand> for TpmKeyCommandAsn1 {
-    fn from(c: &TpmKeyPolicyCommand) -> Self {
+impl<'a> From<&'a TpmKeyPolicyCommand> for TpmKeyCommandAsn1<PolicyOctets<&'a [u8]>> {
+    fn from(c: &'a TpmKeyPolicyCommand) -> Self {
         Self {
             command_code: c.cc.value(),
-            command_policy: rasn::types::OctetString::from_slice(&c.body),
+            command_policy: PolicyOctets(c.body()),
         }
     }
 }

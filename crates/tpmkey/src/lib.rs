@@ -84,13 +84,9 @@ mod policy;
 pub use error::*;
 pub use policy::*;
 
-use crate::asn1::{TpmAuthPolicyAsn1, TpmKeyAsn1, TpmKeyCommandAsn1};
+use crate::asn1::{PolicyOctets, TpmAuthPolicyAsn1, TpmKeyAsn1, TpmKeyCommandAsn1};
 use pem::{EncodeConfig, LineEnding, Pem};
-use rasn::{
-    Codec,
-    error::DecodeError,
-    types::{ObjectIdentifier, Utf8String},
-};
+use rasn::{Codec, error::DecodeError, types::ObjectIdentifier};
 use std::{borrow::Cow, fmt};
 use tpm2_protocol::{
     TpmMarshal, TpmSized, TpmWriter,
@@ -474,7 +470,7 @@ impl TpmKeyFile {
         Self::from_asn1(asn1)
     }
 
-    fn to_asn1(&self) -> TpmKeyAsn1<&EncodedField> {
+    fn to_asn1(&self) -> TpmKeyAsn1<&EncodedField, PolicyOctets<&[u8]>, &str> {
         let policy = (!self.policy.is_empty())
             .then(|| self.policy.iter().map(TpmKeyCommandAsn1::from).collect());
         let auth_policy = self
@@ -486,7 +482,7 @@ impl TpmKeyFile {
             policy,
             secret: self.secret.as_ref(),
             auth_policy,
-            description: self.description.as_deref().map(Utf8String::from),
+            description: self.description(),
             rsa_parent: self.rsa_parent.then_some(true),
             parent: self.parent.into(),
             pubkey: &self.public,
@@ -494,7 +490,9 @@ impl TpmKeyFile {
         }
     }
 
-    fn from_asn1(asn1: TpmKeyAsn1<EncodedField>) -> Result<Self, TpmKeyError> {
+    fn from_asn1(
+        asn1: TpmKeyAsn1<EncodedField, PolicyOctets<Vec<u8>>, String>,
+    ) -> Result<Self, TpmKeyError> {
         let public_alg = Tpm2bPublicWire::cast(asn1.pubkey.bytes())
             .and_then(Tpm2bPublicWire::inner)
             .map_err(TpmKeyError::Unmarshal)?
@@ -538,10 +536,12 @@ impl TpmKeyFile {
     }
 }
 
-impl TryFrom<TpmAuthPolicyAsn1> for TpmKeyAuthPolicy {
+impl TryFrom<TpmAuthPolicyAsn1<PolicyOctets<Vec<u8>>, String>> for TpmKeyAuthPolicy {
     type Error = TpmKeyError;
 
-    fn try_from(val: TpmAuthPolicyAsn1) -> Result<Self, Self::Error> {
+    fn try_from(
+        val: TpmAuthPolicyAsn1<PolicyOctets<Vec<u8>>, String>,
+    ) -> Result<Self, Self::Error> {
         let cmds = val
             .policy
             .into_iter()
@@ -552,10 +552,10 @@ impl TryFrom<TpmAuthPolicyAsn1> for TpmKeyAuthPolicy {
     }
 }
 
-impl From<&TpmKeyAuthPolicy> for TpmAuthPolicyAsn1 {
-    fn from(p: &TpmKeyAuthPolicy) -> Self {
+impl<'a> From<&'a TpmKeyAuthPolicy> for TpmAuthPolicyAsn1<PolicyOctets<&'a [u8]>, &'a str> {
+    fn from(p: &'a TpmKeyAuthPolicy) -> Self {
         Self {
-            name: p.name().map(Utf8String::from),
+            name: p.name(),
             policy: p.policy().iter().map(TpmKeyCommandAsn1::from).collect(),
         }
     }
