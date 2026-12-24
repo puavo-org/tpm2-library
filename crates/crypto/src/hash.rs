@@ -337,6 +337,10 @@ impl TpmHash {
         key_bits: usize,
     ) -> Result<Vec<u8>, TpmCryptoError> {
         let (key_bytes, _) = checked_kdf_key_bits(key_bits)?;
+        if hmac_key.is_empty() {
+            return Err(TpmCryptoError::MissingKey);
+        }
+        self.fixed_md()?;
         let mut key_stream = vec![0; key_bytes];
         let len = self.kdfa_into(
             hmac_key,
@@ -443,6 +447,9 @@ impl TpmHash {
         key_bits: usize,
     ) -> Result<Vec<u8>, TpmCryptoError> {
         let (key_bytes, _) = checked_kdf_key_bits(key_bits)?;
+        if key_bytes != 0 {
+            self.md()?;
+        }
         let mut key_stream = vec![0; key_bytes];
         let len = self.kdfe_into(z, label, context_u, context_v, key_bits, &mut key_stream)?;
         key_stream.truncate(len);
