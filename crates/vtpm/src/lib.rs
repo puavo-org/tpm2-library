@@ -775,13 +775,18 @@ impl VtpmCache {
     }
 
     fn remove_record(&mut self, handle: TpmHandle) -> Result<(), VtpmError> {
-        if let Entry::Occupied(entry) = self.contexts.entry(handle) {
-            entry.get().key.delete(&self.cache_dir)?;
-            let record = entry.remove();
-            self.dirty.remove(&handle);
-            self.unpublish_name(handle, record.name);
+        if let Some(record) = self.contexts.get(&handle) {
+            record.key.delete(&self.cache_dir)?;
+            self.forget_record(handle);
         }
         Ok(())
+    }
+
+    fn forget_record(&mut self, handle: TpmHandle) -> Option<Box<CachedKey>> {
+        self.dirty.remove(&handle);
+        let record = self.contexts.remove(&handle)?;
+        self.unpublish_name(handle, record.name);
+        Some(record)
     }
 
     /// Flushes all dirty contexts to disk.
@@ -860,6 +865,30 @@ impl VtpmCache {
             }
         }
         Err(VtpmError::TooManyHandles)
+    }
+
+    /// Rolls back a record just added by [`Self::save_transient`] if publishing
+    /// its handle fails. Call before reusing or modifying the record.
+    /// Other records are left intact.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a non-transient handle or if deleting the flushed
+    /// record fails. The record is forgotten even if deletion fails, so
+    /// teardown cannot write it back.
+    pub fn rollback_transient(&mut self, handle: TpmHandle) -> Result<(), VtpmError> {
+        let ht = handle.as_bytes()[0];
+        if ht != TpmHt::Transient.value() {
+            return Err(VtpmError::InvalidHandleType(ht));
+        }
+        // A newly saved record is dirty until its file is installed.
+        let dirty = self.dirty.contains(&handle);
+        if let Some(record) = self.forget_record(handle)
+            && !dirty
+        {
+            record.key.delete(&self.cache_dir)?;
+        }
+        Ok(())
     }
 
     /// Caches metadata for a persistent key.

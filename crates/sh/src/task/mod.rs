@@ -174,9 +174,9 @@ impl TaskState {
 
     /// Writes and flushes the handle for a tracked transient object.
     ///
-    /// With a vTPM cache, save the context before writing its virtual handle.
-    /// Without a cache, leave the object loaded only after its physical handle
-    /// is successfully delivered.
+    /// With a vTPM cache, save the context before writing its virtual handle
+    /// and roll back the new record if saving or delivery fails. Without a
+    /// cache, leave the object loaded only after its handle is delivered.
     ///
     /// # Errors
     ///
@@ -191,20 +191,31 @@ impl TaskState {
         parent_public: TpmtPublic,
         policy: Vec<VtpmPolicyCommand>,
     ) -> Result<()> {
-        let output_handle = if let Some(cache) = &mut self.cache {
+        let mut write_handle = |handle: TpmHandle| {
+            writeln!(writer, "{handle:08x}")?;
+            writer.flush()
+        };
+        if let Some(cache) = &mut self.cache {
             let context = device.save_context(handle).map_err(device_err)?;
             let vhandle = cache.save_transient(context, public, parent_public, policy)?;
-            cache.flush()?;
-            vhandle
+            let result = cache
+                .flush()
+                .map_err(anyhow::Error::from)
+                .and_then(|()| write_handle(vhandle).map_err(anyhow::Error::from));
+            if result.is_err()
+                && let Err(err) = cache.rollback_transient(vhandle)
+            {
+                log::error!(
+                    "failed to roll back vTPM record {vhandle:08x}: {:#}",
+                    anyhow::Error::from(err)
+                );
+            }
+            result
         } else {
-            handle
-        };
-        writeln!(writer, "{output_handle:08x}")?;
-        writer.flush()?;
-        if self.cache.is_none() {
+            write_handle(handle)?;
             self.untrack(handle);
+            Ok(())
         }
-        Ok(())
     }
 
     /// Returns the authorization for a handle, or the default empty password.
