@@ -3,11 +3,6 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
 use std::{fs, io, path::Path};
-use tpm2_device::{TpmDeviceError, TpmTbsDevice};
-
-pub(crate) fn open_transport() -> Result<TpmTbsDevice, TpmDeviceError> {
-    TpmTbsDevice::open()
-}
 
 pub(crate) fn create_private(path: &Path) -> io::Result<fs::File> {
     use std::{

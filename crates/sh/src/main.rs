@@ -53,6 +53,8 @@ use indicatif::ProgressBar;
 pub use tpm2_cli::TEARDOWN;
 use tpm2_cli::{handle_signals, log_builder, parse_cli};
 use tpm2_device::TpmDevice;
+#[cfg(windows)]
+use tpm2_device::TpmTbsDevice;
 
 struct CliProgress(ProgressBar);
 
@@ -141,17 +143,9 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
             return run_task(command, None, None, HashMap::new(), &mut stdout, is_tty);
         }
         let auth = build_auth_map(cli.auth)?;
-        let vtpm_dir = cli.vtpm.or_else(|| {
-            std::env::var_os("TPM2SH_VTPM")
-                .filter(|path| !path.is_empty())
-                .map(PathBuf::from)
-        });
+        let vtpm_dir = cli.vtpm.or_else(|| env_path("TPM2SH_VTPM"));
         #[cfg(unix)]
-        let device_path = cli.device.or_else(|| {
-            std::env::var_os("TPM2SH_DEVICE")
-                .filter(|path| !path.is_empty())
-                .map(PathBuf::from)
-        });
+        let device_path = cli.device.or_else(|| env_path("TPM2SH_DEVICE"));
         #[cfg(target_os = "linux")]
         let device_path = device_path.as_deref().unwrap_or(Path::new("/dev/tpmrm0"));
         #[cfg(all(unix, not(target_os = "linux")))]
@@ -165,7 +159,7 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
         #[cfg(windows)]
         let mut device = TpmDevice::new(match cli.pipe.as_deref() {
             Some(pipe) => Box::new(host::pipe::NamedPipe::connect(pipe)?),
-            None => Box::new(host::io::open_transport().map_err(device_err)?),
+            None => Box::new(TpmTbsDevice::open().map_err(device_err)?),
         });
         run_task(
             command,
@@ -178,6 +172,11 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     })
 }
 
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
 fn run_task(
     command: &dyn Task,
     device: Option<&mut TpmDevice>,
