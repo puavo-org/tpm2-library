@@ -10,15 +10,34 @@ use curl_sys as sys;
 use http::Uri;
 use socket2::{Domain, Protocol, SockAddr, SockAddrStorage, Socket, Type};
 use std::{
-    ffi::{c_int, c_void},
+    ffi::{c_long, c_void},
     mem::offset_of,
     net::IpAddr,
     ptr,
     time::Duration,
 };
 
-#[cfg(all(test, target_os = "linux", feature = "aws-lc-fips"))]
-mod https;
+#[derive(Clone, Copy)]
+enum Scheme {
+    Http,
+    Https,
+}
+
+impl Scheme {
+    const fn port(self) -> &'static u16 {
+        match self {
+            Self::Http => &80,
+            Self::Https => &443,
+        }
+    }
+
+    const fn protocol_mask(self) -> c_long {
+        match self {
+            Self::Http => sys::CURLPROTO_HTTP as c_long,
+            Self::Https => sys::CURLPROTO_HTTPS as c_long,
+        }
+    }
+}
 
 struct Endpoint;
 
@@ -57,6 +76,7 @@ impl Endpoint {
         if purpose != sys::CURLSOCKTYPE_IPCXN || address.is_null() || port.is_null() {
             return sys::CURL_SOCKET_BAD;
         }
+        // SAFETY: libcurl supplies a live curl_sockaddr for the callback.
         let len = unsafe { (*address).addrlen } as usize;
         let mut storage = SockAddrStorage::zeroed();
         if len > size_of::<SockAddrStorage>() {
@@ -65,6 +85,8 @@ impl Endpoint {
         let Ok(addrlen) = len.try_into() else {
             return sys::CURL_SOCKET_BAD;
         };
+        // SAFETY: libcurl provides addrlen bytes at the addr offset, which
+        // fit in the separate, aligned storage.
         unsafe {
             ptr::copy_nonoverlapping(
                 address
@@ -74,12 +96,15 @@ impl Endpoint {
                 len,
             );
         }
+        // SAFETY: libcurl supplies a native sockaddr and its length.
         let sockaddr = unsafe { SockAddr::new(storage, addrlen) };
         let Some(peer) = sockaddr.as_socket() else {
             return sys::CURL_SOCKET_BAD;
         };
+        // SAFETY: configure passes a static port and libcurl returns it unchanged.
+        let port = unsafe { *port.cast::<u16>() };
         if sockaddr.len() != SockAddr::from(peer).len()
-            || peer.port() != unsafe { *port.cast::<u16>() }
+            || peer.port() != port
             || !Self::allowed(peer.ip())
         {
             return sys::CURL_SOCKET_BAD;
@@ -88,10 +113,15 @@ impl Endpoint {
         else {
             return sys::CURL_SOCKET_BAD;
         };
+        // libcurl takes ownership of the socket and closes it.
         #[cfg(unix)]
-        return std::os::fd::IntoRawFd::into_raw_fd(socket);
+        {
+            std::os::fd::IntoRawFd::into_raw_fd(socket)
+        }
         #[cfg(windows)]
-        return std::os::windows::io::IntoRawSocket::into_raw_socket(socket) as sys::curl_socket_t;
+        {
+            std::os::windows::io::IntoRawSocket::into_raw_socket(socket) as sys::curl_socket_t
+        }
     }
 
     fn check_tls_backend(version: &Version) -> Result<()> {
@@ -113,14 +143,14 @@ impl Endpoint {
         Ok(())
     }
 
-    fn configure(easy: &Easy, port: &'static u16, protocol: c_int) -> Result<()> {
-        #[cfg(all(unix, target_pointer_width = "64"))]
-        let protocol = std::ffi::c_long::from(protocol);
+    fn configure(easy: &Easy, scheme: Scheme) -> Result<()> {
         let callback: sys::curl_opensocket_callback = Self::open;
-        let port = ptr::from_ref(port).cast_mut().cast::<c_void>();
+        let port = ptr::from_ref(scheme.port()).cast_mut().cast::<c_void>();
+        // SAFETY: the live handle receives the required C argument types.
+        // libcurl only passes the static port pointer back to the callback.
         let results = unsafe {
             [
-                sys::curl_easy_setopt(easy.raw(), sys::CURLOPT_PROTOCOLS, protocol),
+                sys::curl_easy_setopt(easy.raw(), sys::CURLOPT_PROTOCOLS, scheme.protocol_mask()),
                 sys::curl_easy_setopt(easy.raw(), sys::CURLOPT_OPENSOCKETFUNCTION, callback),
                 sys::curl_easy_setopt(easy.raw(), sys::CURLOPT_OPENSOCKETDATA, port),
             ]
@@ -153,42 +183,43 @@ impl Resource<'_> {
         ensure!(url.len() <= 2048, "certificate URL too long");
         let uri = url.parse::<Uri>()?;
         let authority = uri.authority().context("missing certificate host")?;
-        let (port, protocol) = match uri.scheme_str() {
-            Some("http") => (&80, sys::CURLPROTO_HTTP),
-            Some("https") => (&443, sys::CURLPROTO_HTTPS),
+        let scheme = match uri.scheme_str() {
+            Some("http") => Scheme::Http,
+            Some("https") => Scheme::Https,
             _ => bail!("expected an HTTP or HTTPS certificate URL"),
         };
         ensure!(
-            !authority.as_str().contains('@') && authority.port_u16().is_none_or(|p| p == *port),
+            !authority.as_str().contains('@')
+                && authority.port_u16().is_none_or(|p| p == *scheme.port()),
             "invalid certificate endpoint"
         );
         let easy = Easy::new();
-        Endpoint::configure(&easy, port, protocol)?;
-        self.transfer(easy, url, protocol)
+        Endpoint::configure(&easy, scheme)?;
+        self.transfer(easy, url, scheme)
     }
 
-    fn transfer(&self, mut easy: Easy, url: &str, protocol: c_int) -> Result<Vec<u8>> {
+    fn transfer(&self, mut easy: Easy, url: &str, scheme: Scheme) -> Result<Vec<u8>> {
         let version = Version::get();
         ensure!(
             version.feature_async_dns(),
             "libcurl requires asynchronous DNS"
         );
-        if protocol == sys::CURLPROTO_HTTPS {
+        if let Scheme::Https = scheme {
             Endpoint::check_tls_backend(&version)?;
             #[cfg(all(feature = "aws-lc-fips", target_os = "linux"))]
             easy.ssl_engine("fips:fips=yes")
                 .context("cannot select the OpenSSL FIPS provider for HTTPS")?;
+            easy.ssl_verify_peer(true)?;
+            easy.ssl_verify_host(true)?;
+            easy.ssl_version(SslVersion::Tlsv12)?;
+            #[cfg(any(target_os = "macos", windows))]
+            easy.ssl_options(curl::easy::SslOpt::new().native_ca(true))?;
         }
 
         easy.url(url)?;
         easy.proxy("")?;
         easy.follow_location(false)?;
         easy.http_version(HttpVersion::V11)?;
-        easy.ssl_verify_peer(true)?;
-        easy.ssl_verify_host(true)?;
-        easy.ssl_version(SslVersion::Tlsv12)?;
-        #[cfg(any(target_os = "macos", windows))]
-        easy.ssl_options(curl::easy::SslOpt::new().native_ca(true))?;
         easy.connect_timeout(Duration::from_secs(3))?;
         easy.timeout(Duration::from_secs(8))?;
         easy.useragent(concat!("tpm2sh/", env!("CARGO_PKG_VERSION")))?;

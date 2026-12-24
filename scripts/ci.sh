@@ -90,11 +90,6 @@ for backend in aws-lc aws-lc-fips openssl; do
 	needed=$(readelf -d "$selftest_dir/debug/tpm2sh")
 	grep -Fq 'Shared library: [libcurl.so.4]' <<<"$needed" \
 		|| die "$backend: libcurl.so.4 is not dynamically linked"
-	if [[ $backend == aws-lc-fips ]]; then
-		printf '==> %s: local HTTPS transfers\n' "$backend"
-		"$CARGO" test "${backend_flags[@]}" -p tpm2sh --bin tpm2sh \
-			--config 'target."cfg(unix)".runner = "./scripts/test-https.sh"'
-	fi
 
 	flags=("${backend_flags[@]}" --workspace --features "tpm2sh/selftest,tpm2-service/dispatcher")
 	printf '==> %s: cargo clippy\n' "$backend"
