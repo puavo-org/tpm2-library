@@ -12,10 +12,9 @@ authenticated encrypted channel such as SSH or TLS.
 
 ## Run the example
 
-1. On the verifier, prepare the EK certificate trust store as described
-   under `challenge` in [tpm2sh(1)]. The server runs
-   `challenge --offline`, so provide the trusted roots, any intermediate
-   certificates, and current revocation lists locally.
+1. Prepare the verifier's EK trust store as described under `challenge` in
+   [tpm2sh(1)]. For `challenge --offline`, supply trusted roots, any
+   intermediate certificates, and current revocation lists locally.
 2. During a trusted boot of the client configuration, record the baseline
    with `tpm2sh read --pcrs sha256:0,2,7 -O baseline.txt`. Transfer it to the
    verifier over an authenticated channel.
@@ -27,8 +26,8 @@ authenticated encrypted channel such as SSH or TLS.
    to `127.0.0.1:23230` and reads the firmware event log from
    `/sys/kernel/security/tpm0/binary_bios_measurements` unless overridden.
 
-Without hardware, use the [Finineon example](../finineon) to provision a
-software TPM for a QEMU guest. It also shows an offline check in the guest.
+Without hardware, use the [Finineon example](../finineon) for a software TPM
+and an offline quote check in a QEMU guest.
 
 ## Attestation sequence
 
@@ -51,8 +50,7 @@ sequenceDiagram
     S->>C: OK or REJECT
 ```
 
-Enrollment binds the AK to the certified TPM. The quote binds the measured
-PCRs to the verifier's fresh nonce. The verifier sends `REJECT` and ends
-the exchange if `challenge`, `enroll`, or `verify` fails.
+If `challenge`, `enroll`, or `verify` fails, the verifier sends `REJECT` and
+ends the exchange.
 
 [tpm2sh(1)]: ../../../../man/man1/tpm2sh.1

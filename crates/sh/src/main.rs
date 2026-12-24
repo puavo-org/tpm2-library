@@ -4,14 +4,8 @@
 
 //! Manage TPM 2.0 objects, policies, and measurements on Linux, macOS and Windows.
 //!
-//! Device commands use a Unix character device, Windows TPM Base Services, or
-//! a local Windows named pipe. A context directory lets later invocations reuse
-//! a virtual handle.
-//!
-//! `serve` exposes a persistent software TPM to QEMU on Linux and macOS or to
-//! local named pipe clients on Windows. Linux also supports the kernel vTPM
-//! proxy and can detach as a daemon. The optional Linux `selftest` command
-//! runs the same software TPM in process without opening a socket or device.
+//! `serve` runs a persistent software TPM. On Linux, the optional `selftest`
+//! feature exercises it in process without opening a socket or device.
 
 #![deny(clippy::all)]
 #![deny(clippy::pedantic)]

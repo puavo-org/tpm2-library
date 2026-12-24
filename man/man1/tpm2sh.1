@@ -31,61 +31,32 @@ tpm2sh \- manage TPM 2.0 objects and measurements or serve a software TPM
 .SH DESCRIPTION
 .B tpm2sh
 manages TPM 2.0 keys, signs messages, seals data and verifies attestations.
-On Linux the default device is the resource manager,
-.IR /dev/tpmrm0 .
-For TPM access on other Unix systems, including macOS, specify a compatible
-character device with
-.B \-\-device
-or
-.BR TPM2SH_DEVICE .
-On Windows,
-.B tpm2sh
-opens a TPM 2.0 context through TPM Base Services (TBS).
-Windows policy can restrict which commands TBS submits.
-.P
-.BR challenge ,
-.BR enroll ,
-.BR return\-code ,
-.BR verify ,
-and
-.B seal \-\-approve
-do not open a TPM.
-.P
-.B serve
-runs the internal software TPM without opening the host TPM. It serves QEMU
-on Linux and macOS, the kernel vTPM proxy on Linux, and local named pipe
-clients on Windows. Only Linux supports
-.BR \-\-daemon .
-.P
-The resource manager releases transient objects when the device closes.
-To use a transient handle across invocations, give each command the same
-.B \-\-vtpm
-directory.
-The directory holds saved TPM contexts and their virtual handles.
-A TPM reset can invalidate saved contexts.
-Keep the TPMKey file and the information needed to restore its parent.
 .SH OPTIONS
 Global options precede the command.
 .TP
 .BI "\-d, \-\-device " device
 On Unix, open the TPM character device at
 .IR device .
-Overrides
+This option overrides
 .BR TPM2SH_DEVICE .
+Linux defaults to
+.IR /dev/tpmrm0 ;
+on other Unix systems, including macOS, specify a compatible character device.
 .TP
 .BI "\-\-pipe " name
-On Windows, connect to the local software TPM pipe with this name instead of
-using TBS. Give the same name as on the server, without a pipe path prefix.
+On Windows, connect to the local software TPM pipe instead of opening a TPM 2.0
+context through TPM Base Services (TBS). Windows policy can restrict which
+commands TBS submits. Give the server's pipe name without a path prefix.
 .TP
 .BI "\-\-vtpm " directory
-Save contexts in
-.I directory
-and assign virtual handles to transient objects.
-Create the directory if necessary.
-Use a private, writable directory on a filesystem that supports advisory
-file locking.
-A command fails immediately if another instance is using the same cache.
-Do not remove or replace the
+Save contexts and assign virtual handles to transient objects. Reuse the same
+directory across invocations: the resource manager releases transient objects
+when the device closes. A TPM reset can invalidate saved contexts. Keep the
+TPMKey file and the information needed to restore its parent.
+.IP
+The command creates the directory if needed. Use a private, writable directory
+on a filesystem that supports advisory file locking. A command fails immediately
+if another instance is using the cache. Do not remove or replace the
 .B .lock
 file while the cache may be in use.
 .TP
@@ -158,9 +129,13 @@ Use the PCR selection syntax of
 A change in the PCR update counter between reads aborts the command.
 .TP
 .BI "return\-code " code
-Decode a TPM return code locally.
-Specify a decimal number or a hexadecimal number prefixed with
+Decode a TPM return code without opening a TPM. Use decimal or prefix
+hexadecimal with
 .BR 0x .
+For example,
+.B "tpm2sh return\-code 0x101"
+prints
+.BR TPM_RC_FAILURE .
 .SS Credential activation
 .TP
 .B challenge \fIenrollment\fB \-\-state \fIfile
@@ -168,10 +143,9 @@ Specify a decimal number or a hexadecimal number prefixed with
 .RB [ \-\-offline ]
 .RB [ \-O " \fIfile\fR]"
 .br
-On the verifier, check the endorsement key (EK) certificate in the request
-from
+On the verifier, check the endorsement key (EK) certificate in the request from
 .B create \-\-enrollment
-and issue an activation challenge.
+and issue an activation challenge without opening a TPM.
 .IP
 Select the CA directory with
 .B \-\-ca
@@ -234,9 +208,9 @@ create a private file.
 .B enroll \fIstate\fB \-O \fIfile
 .RB [ \-I " \fIresponse\fR]"
 .br
-Read the raw activation response from standard input or
-.BR \-I .
-Check it against the pending state written by
+Without opening a TPM, read the raw activation response from standard input or
+.B \-I
+and check it against the pending state written by
 .BR "challenge \-\-state" .
 A mismatch leaves the state intact.
 On a match, consume the pending state before writing the trusted AK record
@@ -276,7 +250,7 @@ A change in the PCR update counter between reads aborts the command.
 .RB [ \-\-event\-log " \fIfile\fR]"
 .RB [ \-I " \fIfile\fR]"
 .br
-Check the quote signature with the trusted AK record from
+Without opening a TPM, check the quote signature with the trusted AK record from
 .BR enroll ,
 then check the quote type, nonce and PCR digest.
 .B \-\-baseline
@@ -380,7 +354,7 @@ selects the object's Name algorithm, for example
 .BR sha256 .
 .TP
 .B seal \fIparent hash\fB \-\-approve \fIfile\fB \-\-policy \fIbranch\fR ...
-Append signed branches to an existing sealed TPMKey file offline.
+Append signed branches to an existing sealed TPMKey file without opening a TPM.
 Supply the original parent, object hash, signing key, and signer Name hash.
 Use an explicit composite digest for each PCR assertion.
 This form assumes 24 PCRs per bank and preserves the sealed data, object
@@ -488,7 +462,11 @@ With
 .BR \-O ,
 write binary data to a new file.
 On Linux the mode is 0600, subject to the umask.
-On Windows the file has an owner-only ACL.
+On Windows the file has an owner-only ACL. For example, in PowerShell
+from the extracted directory, run:
+.EX
+\&.\etpm2sh.exe random 32 \-O seed.bin
+.EE
 .IP
 By default, the TPM returns the bytes in cleartext.
 .B \-\-bind
@@ -502,9 +480,9 @@ with
 .B \-A
 or
 .BR TPM2SH_AUTH .
-The command verifies each response before decrypting the random bytes
-with AES-128-CFB.
-A binding failure terminates the command.
+Use a strong random value for binding. The command verifies each response
+before decrypting the random bytes with AES-128-CFB. A binding failure
+terminates the command.
 .TP
 .B reset\-lock
 Reset the dictionary attack lockout counter.
@@ -521,7 +499,8 @@ and
 .BR \-A .
 .TP
 .B serve
-Choose one endpoint supported by the host; see the synopsis for syntax.
+Run the internal software TPM without opening the host TPM. Choose one
+endpoint supported by the host; see the synopsis for syntax.
 Read a KDL profile of up to 16 KiB, such as
 .IR crates/sh/examples/finineon/profile.kdl .
 The profile requires three blocks named after TPM2_GetCapability categories:
@@ -1003,16 +982,12 @@ Cached object context and policy for the eight-digit hexadecimal virtual
 handle.
 A guest's context cache is separate from the host's TPM state.
 .SH NOTES
-An unbound HMAC session authenticates commands and responses.
-Parameters travel in cleartext, including data returned by
-.B activate
-and
-.BR unseal .
+An unbound HMAC session authenticates commands and responses but leaves
+parameters in cleartext, including activation secrets and unsealed data.
 Only
 .B random \-\-bind
-encrypts response parameters.
-Use a strong random hierarchy authorization value for binding.
-Unsalted sessions permit offline guessing of weak passwords.
+encrypts response parameters. Unsalted sessions permit offline guessing of
+weak passwords.
 .P
 Other processes may have access to command arguments and environment
 variables.
@@ -1025,11 +1000,6 @@ On Windows, use a volume that supports persistent ACLs, such as NTFS, for
 and
 .BR "unseal \-O" .
 .SH EXAMPLES
-.SS Decode a return code
-.EX
-$ tpm2sh return\-code 0x101
-TPM_RC_FAILURE
-.EE
 .SS Provision an endorsement key and an attestation key
 On the client, use a private cache directory so that
 .B create
@@ -1097,22 +1067,15 @@ tpm2sh verify enrolled.ak \-\-nonce "$nonce" \-\-baseline baseline.txt \e
 .EE
 .P
 The verifier must invalidate each nonce after one use.
-.SS Query the TPM on Windows
-In PowerShell, run these commands from the extracted directory:
-.P
-.EX
-\&.\etpm2sh.exe algorithm
-\&.\etpm2sh.exe random 32 \-O seed.bin
-.EE
 .SS Create a Linux vTPM proxy device
 .EX
 tpm2sh serve \-\-state ./proxy\-state \-\-vtpm\-proxy \e
     crates/sh/examples/finineon/profile.kdl
 .EE
 .P
-If the server prints /dev/tpm1, wait for /dev/tpmrm1 to appear, then run
+If the server prints /dev/tpm1, run
 .B tpm2sh \-d /dev/tpmrm1 read \-\-pcrs sha256:0
-in another terminal.
+in another terminal after the resource manager device appears.
 .SS Serve a TPM to a QEMU guest
 From the source tree on the Linux host, start the server in the background
 and then the guest:
