@@ -28,7 +28,7 @@
 
 extern crate std;
 
-use crate::{TpmEngine, TpmLocality, TpmOutcome, TpmService, TpmServiceError};
+use crate::{TpmEngine, TpmLocality, TpmService, TpmServiceError};
 use core::sync::atomic::AtomicBool;
 use rustix::{
     event::{PollFd, PollFlags},
@@ -46,6 +46,7 @@ use tpm2_protocol::{
     TpmError,
     constant::TPM_MAX_COMMAND_SIZE,
     data::{TpmRc, TpmRcBase, TpmSt},
+    frame::TpmResponse,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -171,7 +172,7 @@ impl VtpmProxy {
             let frame = &mut command[..len];
             let status;
             let reply = if let Some(rc) = Self::set_locality(&mut service, frame) {
-                status = TpmOutcome::status_frame(rc);
+                status = TpmResponse::status_frame(rc);
                 &status[..]
             } else {
                 service.dispatch(engine, frame, response)?

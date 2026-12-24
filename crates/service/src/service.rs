@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use crate::TpmOutcome;
+use crate::{TpmOutcome, reply::write_status};
 use core::{error::Error, fmt};
 use tpm2_protocol::{
     TpmError,
     constant::TPM_MAX_COMMAND_SIZE,
-    data::{TpmRc, TpmRcBase},
+    data::{TpmCc, TpmRc, TpmRcBase},
     frame::{TPM_HEADER_SIZE, TpmCommand},
 };
 use zeroize::Zeroize;
@@ -109,12 +109,14 @@ impl TpmService {
         self.locality.ok_or(TpmRcBase::Initialize)
     }
 
-    pub(crate) fn command(frame: &[u8]) -> Result<&TpmCommand, TpmRcBase> {
-        TpmCommand::cast(frame).map_err(|err| match err {
+    pub(crate) fn command(frame: &[u8]) -> Result<(&TpmCommand, TpmCc), TpmRcBase> {
+        let command = TpmCommand::cast(frame).map_err(|err| match err {
             TpmError::InvalidTag { .. } => TpmRcBase::BadTag,
             TpmError::InvalidCc { .. } => TpmRcBase::CommandCode,
             _ => TpmRcBase::CommandSize,
-        })
+        })?;
+        let cc = command.cc().map_err(|_| TpmRcBase::CommandCode)?;
+        Ok((command, cc))
     }
 
     /// Execute one complete command and return the validated prefix of `response`.
@@ -153,15 +155,19 @@ impl TpmService {
     ) -> Result<usize, TpmServiceError<E::Error>> {
         let request = self
             .locality_for(frame.len())
-            .and_then(|locality| Self::command(frame).map(|command| (locality, command)));
-        let outcome = match request {
-            Ok((locality, command)) => engine
-                .execute(locality, command, response)
-                .map_err(TpmServiceError::Engine),
-            Err(rc) => Ok(TpmOutcome::Rejected(TpmRc::Fmt0(rc))),
+            .and_then(|locality| Self::command(frame).map(|(command, cc)| (locality, command, cc)));
+        let (locality, command, cc) = match request {
+            Ok(request) => request,
+            Err(rc) => return Ok(write_status(response, TpmRc::Fmt0(rc))),
         };
-        outcome
-            .and_then(|outcome| outcome.finish(response).map_err(TpmServiceError::Protocol))
+        engine
+            .execute(locality, command, response)
+            .map_err(TpmServiceError::Engine)
+            .and_then(|outcome| {
+                outcome
+                    .finish(response, cc)
+                    .map_err(TpmServiceError::Protocol)
+            })
             .inspect_err(|_| response.zeroize())
     }
 }

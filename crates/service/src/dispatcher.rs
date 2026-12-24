@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use crate::{TpmLocality, TpmOutcome, TpmService};
+use crate::{TpmLocality, TpmOutcome, TpmService, reply::write_status};
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 use core::{error::Error, fmt, ops::Range};
 use tpm2_protocol::{
     TpmError,
     constant::TPM_MAX_COMMAND_SIZE,
-    data::{TpmRc, TpmRcBase},
+    data::{TpmCc, TpmRc, TpmRcBase},
     frame::TpmCommand,
 };
 use zeroize::Zeroize;
@@ -52,17 +52,16 @@ pub enum Action<'a> {
 enum Phase {
     Idle,
     Command(TpmLocality),
-    Execute(TpmLocality),
+    Execute { locality: TpmLocality, cc: TpmCc },
     Reset,
     WriteReply(Range<usize>),
 }
 
 impl Phase {
     fn reject<'a>(&mut self, reply: &'a mut [u8; TPM_MAX_COMMAND_SIZE], rc: TpmRcBase) -> &'a [u8] {
-        let frame = TpmOutcome::status_frame(TpmRc::Fmt0(rc));
-        reply[..frame.len()].copy_from_slice(&frame);
-        *self = Self::WriteReply(0..frame.len());
-        &reply[..frame.len()]
+        let len = write_status(reply, TpmRc::Fmt0(rc));
+        *self = Self::WriteReply(0..len);
+        &reply[..len]
     }
 }
 
@@ -228,11 +227,11 @@ impl TpmDispatcher {
                     bytes: &self.reply[pending.clone()],
                 };
             }
-            Phase::Command(locality) | Phase::Execute(locality) => locality,
+            Phase::Command(locality) | Phase::Execute { locality, .. } => locality,
         };
         match TpmService::command(&self.command[..self.command_len]) {
-            Ok(command) => {
-                self.phase = Phase::Execute(locality);
+            Ok((command, cc)) => {
+                self.phase = Phase::Execute { locality, cc };
                 Action::Execute {
                     id,
                     locality,
@@ -259,10 +258,10 @@ impl TpmDispatcher {
         outcome: TpmOutcome,
     ) -> Result<(), TpmDispatcherError> {
         self.ensure_current(id)?;
-        if !matches!(self.phase, Phase::Execute(_)) {
+        let Phase::Execute { cc, .. } = self.phase else {
             return Err(TpmDispatcherError::UnexpectedAction);
-        }
-        let len = outcome.finish(&mut self.reply).map_err(|err| {
+        };
+        let len = outcome.finish(&mut self.reply, cc).map_err(|err| {
             self.clear_operation();
             TpmDispatcherError::InvalidReply(err)
         })?;
@@ -332,7 +331,7 @@ impl TpmDispatcher {
     fn clear_operation(&mut self) {
         self.clear_command();
         match &self.phase {
-            Phase::Execute(_) => self.reply.zeroize(),
+            Phase::Execute { .. } => self.reply.zeroize(),
             Phase::WriteReply(pending) => self.reply[pending.clone()].zeroize(),
             Phase::Idle | Phase::Command(_) | Phase::Reset => {}
         }
@@ -358,7 +357,7 @@ pub enum TpmDispatcherError {
     UnexpectedAction,
     /// The caller acknowledged more bytes than were offered.
     InvalidProgress,
-    /// The engine produced an invalid response envelope.
+    /// The engine produced an invalid response frame.
     InvalidReply(TpmError),
 }
 

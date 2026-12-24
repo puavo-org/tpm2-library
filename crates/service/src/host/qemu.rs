@@ -43,7 +43,7 @@
 
 extern crate std;
 
-use crate::{TpmLocality, TpmOutcome, TpmReset, TpmService, TpmServiceError};
+use crate::{TpmLocality, TpmReset, TpmService, TpmServiceError};
 use core::error::Error;
 use rustix::{
     event::{PollFd, PollFlags},
@@ -87,6 +87,7 @@ use tpm2_protocol::{
     TpmError,
     constant::TPM_MAX_COMMAND_SIZE,
     data::{TpmRc, TpmRcBase},
+    frame::TpmResponse,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -433,7 +434,7 @@ impl Qemu {
                         response[..len].zeroize();
                     }
                     Err(TpmDeviceError::InvalidFrameSize(_)) => {
-                        let reply = TpmOutcome::status_frame(TpmRc::Fmt0(TpmRcBase::CommandSize));
+                        let reply = TpmResponse::status_frame(TpmRc::Fmt0(TpmRcBase::CommandSize));
                         write_frame(data, &reply)?;
                         self.data = None;
                     }
