@@ -386,15 +386,12 @@ fn parse_primary(
                 if tokens.next() != Some(Token::LParen) {
                     return Err(TpmPolicyError::InvalidExpression);
                 }
-                let code = match tokens.next() {
-                    Some(Token::Ident(name)) => TpmCc::ALL
-                        .iter()
-                        .copied()
-                        .find(|&cc| command_name(cc).eq(name.chars()))
-                        .ok_or_else(|| TpmPolicyError::InvalidToken(name.to_owned()))?,
-                    Some(token) => return Err(TpmPolicyError::InvalidToken(token.to_string())),
-                    None => return Err(TpmPolicyError::UnexpectedEnd),
-                };
+                let name = expect_ident(tokens)?;
+                let code = TpmCc::ALL
+                    .iter()
+                    .copied()
+                    .find(|&cc| command_name(cc).eq(name.chars()))
+                    .ok_or_else(|| TpmPolicyError::InvalidToken(name.to_owned()))?;
                 if tokens.next() != Some(Token::RParen) {
                     return Err(TpmPolicyError::ParenthesisMismatch);
                 }
