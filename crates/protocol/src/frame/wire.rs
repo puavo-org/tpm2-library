@@ -791,7 +791,11 @@ fn frame_prefix_size(buf: &[u8]) -> TpmResult<usize> {
         });
     }
 
-    let size = read_u32(buf, SIZE_OFFSET) as usize;
+    let raw_size = read_u32(buf, SIZE_OFFSET);
+    let size = usize::try_from(raw_size).map_err(|_| TpmError::IntegerTooLarge {
+        offset: SIZE_OFFSET,
+        value: u64::from(raw_size),
+    })?;
     if size < HEADER_SIZE {
         return Err(TpmError::UnexpectedEnd {
             offset: SIZE_OFFSET,
