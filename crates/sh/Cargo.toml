@@ -16,15 +16,18 @@ path = "src/main.rs"
 [features]
 default = ["openssl"]
 openssl = [
+    "tpm2-cli/openssl",
     "tpm2-crypto/openssl", "tpm2-device/openssl", "tpm2-policy-language/openssl",
     "tpm2-service/openssl", "tpm2-vtpm/openssl",
 ]
 aws-lc = [
+    "tpm2-cli/aws-lc",
     "dep:foreign-types",
     "tpm2-crypto/aws-lc", "tpm2-device/aws-lc", "tpm2-policy-language/aws-lc",
     "tpm2-service/aws-lc", "tpm2-vtpm/aws-lc",
 ]
 aws-lc-fips = [
+    "tpm2-cli/aws-lc-fips",
     "dep:foreign-types",
     "tpm2-crypto/aws-lc-fips", "tpm2-device/aws-lc-fips", "tpm2-policy-language/aws-lc-fips",
     "tpm2-service/aws-lc-fips", "tpm2-vtpm/aws-lc-fips",
@@ -32,9 +35,8 @@ aws-lc-fips = [
 selftest = ["dep:rand", "tpm2-service/in-process"]
 
 [dependencies]
-anyhow = "1.0"
-argh = { version = "0.1", default-features = false, features = ["help"] }
-ctrlc = { version = "3.4", features = ["termination"] }
+anyhow.workspace = true
+argh.workspace = true
 curl-sys = { version = "0.4.91", default-features = false }
 env_logger = { version = "0.11", default-features = false }
 foreign-types = { version = "0.3", optional = true }
@@ -49,6 +51,7 @@ socket2 = "0.6"
 strum.workspace = true
 tabled = { version = "0.22", default-features = false, features = ["std", "derive", "ansi"] }
 tempfile.workspace = true
+tpm2-cli.workspace = true
 tpm2-crypto.workspace = true
 tpm2-device.workspace = true
 tpm2-policy-language.workspace = true

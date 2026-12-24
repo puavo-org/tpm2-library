@@ -1,0 +1,25 @@
+[package]
+authors.workspace = true
+description = "Shared application support for TPM 2.0 command-line tools"
+edition.workspace = true
+license = "GPL-2.0-or-later"
+name = "tpm2-cli"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[features]
+default = ["openssl"]
+openssl = ["tpm2-device/openssl"]
+aws-lc = ["tpm2-device/aws-lc"]
+aws-lc-fips = ["tpm2-device/aws-lc-fips"]
+
+[dependencies]
+anyhow.workspace = true
+argh.workspace = true
+ctrlc = { version = "3.4", features = ["termination"] }
+env_logger = { version = "0.11", default-features = false }
+openssl.workspace = true
+tpm2-device.workspace = true
+tpm2-protocol.workspace = true
+zeroize.workspace = true

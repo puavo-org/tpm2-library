@@ -12,6 +12,7 @@ config:
 ---
 flowchart TB
     sh("tpm2sh<br/>Command line")
+    app["tpm2-cli<br/>Application support"]
     device["tpm2-device<br/>Commands and sessions"]
     service["tpm2-service<br/>Backend dispatch"]
     policy["tpm2-policy-language<br/>Policy compiler"]
@@ -21,6 +22,8 @@ flowchart TB
     protocol["tpm2-protocol<br/>Wire types and framing"]
 
     sh --> device & policy & vtpm & tpmkey
+    sh --> app
+    app --> device
     sh -->|serve| service
     device & policy & vtpm --> crypto
     crypto & service & tpmkey --> protocol
@@ -29,7 +32,7 @@ flowchart TB
     classDef library fill:#d4f4ec,stroke:#54a795,color:#154e48
     classDef shared fill:#ebe5ff,stroke:#9983d0,color:#443178
     class sh cli
-    class device,service,policy,vtpm,tpmkey library
+    class app,device,service,policy,vtpm,tpmkey library
     class crypto,protocol shared
 ```
 
@@ -51,6 +54,7 @@ internal software TPM for QEMU or the Linux vTPM proxy.
 | [tpm2-policy-language] | Policy expressions, command lists, and digests      |
 | [tpm2-tpmkey]          | PEM and DER encodings of ASN.1 TPMKey files         |
 | [tpm2-vtpm]            | Virtual handles for saved object contexts           |
+| [tpm2-cli]             | Argument parsing, logging, signals and TPM access   |
 
 `tpm2-protocol` and both `tpm2-service` dispatch APIs need only `core`.
 The caller drives the polling API. Only the host adapters require `std`.
@@ -111,7 +115,8 @@ address.
 
 ## License
 
-The libraries use `MIT OR Apache-2.0`. `tpm2sh` uses `GPL-2.0-or-later`.
+`tpm2sh` and `tpm2-cli` use `GPL-2.0-or-later`. The other crates use
+`MIT OR Apache-2.0`.
 
 [tpm2-protocol]: crates/protocol
 [tpm2-device]: crates/device
@@ -120,6 +125,7 @@ The libraries use `MIT OR Apache-2.0`. `tpm2sh` uses `GPL-2.0-or-later`.
 [tpm2-policy-language]: crates/policy-language
 [tpm2-tpmkey]: crates/tpmkey
 [tpm2-vtpm]: crates/vtpm
+[tpm2-cli]: crates/cli
 [tpm2sh]: crates/sh
 [tpm2sh(1)]: man/man1/tpm2sh.1
 [prs]: https://github.com/puavo-org/tpm2-library/pulls

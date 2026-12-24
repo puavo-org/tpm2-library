@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/cli",
     "crates/crypto",
     "crates/device",
     "crates/policy-language",
@@ -19,6 +20,8 @@ rust-version = "1.95"
 version = "1.9.4"
 
 [workspace.dependencies]
+anyhow = "1.0"
+argh = { version = "0.1", default-features = false, features = ["help"] }
 hex = "0.4"
 log = "0.4"
 openssl = "0.10.82"
@@ -26,6 +29,7 @@ pem = "4.0"
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3.10"
 thiserror = "2"
+tpm2-cli = { version = "1.9.4", path = "crates/cli", default-features = false }
 tpm2-crypto = { version = "1.9.4", path = "crates/crypto", default-features = false }
 tpm2-device = { version = "1.9.4", path = "crates/device", default-features = false }
 tpm2-policy-language = { version = "1.9.4", path = "crates/policy-language", default-features = false }

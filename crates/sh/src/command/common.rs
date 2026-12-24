@@ -16,14 +16,12 @@ use tpm2_crypto::{TpmCryptoError, TpmHash, TpmPublicTemplate, tpm_make_name};
 use tpm2_device::{TpmDevice, TpmDeviceError};
 use tpm2_policy_language::TpmPolicyContext;
 use tpm2_protocol::{
-    basic::{TpmHandle, TpmUint16, TpmUint32},
+    basic::{TpmHandle, TpmUint32},
     constant::MAX_DIGEST_SIZE,
     data::{
         Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bPublic, Tpm2bSensitive,
-        Tpm2bSensitiveCreate, TpmAlgId, TpmCc, TpmEccCurve, TpmHt, TpmRcBase, TpmRh, TpmaObject,
-        TpmlDigest, TpmlPcrSelection, TpmsEccParms, TpmsEccPoint, TpmtEccScheme, TpmtKdfScheme,
-        TpmtPublic, TpmtSymDefObject, TpmuPublicId, TpmuPublicParms, TpmuSensitiveComposite,
-        TpmuSymKeyBits, TpmuSymMode,
+        Tpm2bSensitiveCreate, TpmCc, TpmHt, TpmRcBase, TpmRh, TpmaObject, TpmlDigest,
+        TpmlPcrSelection, TpmtPublic, TpmtSymDefObject, TpmuSensitiveComposite,
     },
     frame::{
         TpmCreateCommand, TpmCreatePrimaryCommand, TpmCreatePrimaryResponse, TpmCreateResponse,
@@ -274,43 +272,7 @@ pub(super) fn policy_context(
     TpmPolicyContext::new(names, read_all_pcrs(device)?).context("policy")
 }
 
-/// Returns the default symmetric parameters (AES-128-CFB) used to wrap the
-/// sensitive area of storage and sealed objects.
-#[must_use]
-pub fn default_symmetric() -> TpmtSymDefObject {
-    TpmtSymDefObject {
-        algorithm: TpmAlgId::Aes,
-        key_bits: TpmuSymKeyBits::Aes(TpmUint16::from(128)),
-        mode: TpmuSymMode::Aes(TpmAlgId::Cfb),
-    }
-}
-
-/// Returns the TCG H-2 ECC NIST P-256 storage primary template.
-///
-/// TPMKey hierarchy parents are recreated from this template, which is also
-/// used by the kernel trusted-key backend.
-#[must_use]
-pub fn storage_primary_template() -> TpmtPublic {
-    TpmtPublic {
-        object_type: TpmAlgId::Ecc,
-        name_alg: TpmAlgId::Sha256,
-        object_attributes: TpmaObject::FIXED_TPM
-            | TpmaObject::FIXED_PARENT
-            | TpmaObject::SENSITIVE_DATA_ORIGIN
-            | TpmaObject::USER_WITH_AUTH
-            | TpmaObject::NO_DA
-            | TpmaObject::RESTRICTED
-            | TpmaObject::DECRYPT,
-        auth_policy: Tpm2bDigest::default(),
-        parameters: TpmuPublicParms::Ecc(TpmsEccParms {
-            symmetric: default_symmetric(),
-            scheme: TpmtEccScheme::default(),
-            curve_id: TpmEccCurve::NistP256,
-            kdf: TpmtKdfScheme::default(),
-        }),
-        unique: TpmuPublicId::Ecc(TpmsEccPoint::default()),
-    }
-}
+pub use tpm2_cli::{default_symmetric, storage_primary_template};
 
 /// Creates the storage primary of a TPMKey hierarchy parent.
 ///
