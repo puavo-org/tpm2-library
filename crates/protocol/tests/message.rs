@@ -81,6 +81,11 @@ fn header(tag: u16, size: u32, code: u32) -> Vec<u8> {
     out
 }
 
+fn error_header(code: u32) -> Vec<u8> {
+    let tag = if code == 0x001e { 0x00c4 } else { NO_SESSIONS };
+    header(tag, HEADER as u32, code)
+}
+
 fn set_size(bytes: &mut [u8]) {
     let size = bytes.len() as u32;
     bytes[2..6].copy_from_slice(&size.to_be_bytes());
@@ -751,7 +756,7 @@ fn response_truncated(rng: &mut Rng, table: &[Command]) {
 fn response_error(rng: &mut Rng, table: &[Command]) {
     let command = *rng.pick(table);
     let rc = random_error_rc(rng);
-    let bytes = header(NO_SESSIONS, HEADER as u32, rc.value());
+    let bytes = error_header(rc.value());
 
     let response = TpmResponse::cast(&bytes).unwrap();
     response.validate(command.cc).unwrap();
@@ -767,7 +772,7 @@ fn response_error(rng: &mut Rng, table: &[Command]) {
     longer.extend(rng.bytes(extra));
     set_size(&mut longer);
     expect_err(
-        TpmResponse::cast(&longer).unwrap().validate(command.cc),
+        TpmResponse::cast(&longer),
         TpmError::TrailingData {
             offset: HEADER,
             actual: extra,
@@ -777,7 +782,7 @@ fn response_error(rng: &mut Rng, table: &[Command]) {
 
     let tagged = header(SESSIONS, HEADER as u32, rc.value());
     expect_err(
-        TpmResponse::cast(&tagged).unwrap().validate(command.cc),
+        TpmResponse::cast(&tagged),
         TpmError::InvalidTag {
             offset: 0,
             value: u64::from(SESSIONS),
@@ -1027,10 +1032,7 @@ where
         tpm_marshal_response(&response, rc, &[], &mut writer).unwrap();
         writer.len()
     };
-    assert_eq!(
-        &storage[..written],
-        header(NO_SESSIONS, HEADER as u32, rc.value()).as_slice()
-    );
+    assert_eq!(&storage[..written], error_header(rc.value()).as_slice());
 
     let (auth, _) = gen_auth_response(rng);
     let mut writer = TpmWriter::new(&mut storage);

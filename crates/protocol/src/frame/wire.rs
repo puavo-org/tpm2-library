@@ -14,7 +14,7 @@ use core::{mem::size_of, ops::Range};
 const HEADER_SIZE: usize = TPM_HEADER_SIZE as usize;
 const TAG_OFFSET: usize = 0;
 const SIZE_OFFSET: usize = 2;
-const CODE_OFFSET: usize = 6;
+pub(super) const CODE_OFFSET: usize = 6;
 
 /// A zero-copy TPM command wire view over caller-owned bytes.
 #[repr(transparent)]
@@ -404,6 +404,18 @@ crate::tpm_byte_view!(TpmCommand);
 pub struct TpmResponse([u8]);
 
 impl TpmResponse {
+    /// Encodes a header-only response with the wire value of `rc`.
+    /// Uses the legacy `TPM_ST_RSP_COMMAND` tag only for `TPM_RC_BAD_TAG`.
+    #[must_use]
+    pub fn status_frame(rc: TpmRc) -> [u8; HEADER_SIZE] {
+        let rc = rc.value();
+        let mut frame = [0; HEADER_SIZE];
+        write_u16(&mut frame, TAG_OFFSET, status_tag(rc).value());
+        write_u32(&mut frame, SIZE_OFFSET, TPM_HEADER_SIZE);
+        write_u32(&mut frame, CODE_OFFSET, rc);
+        frame
+    }
+
     /// Casts a byte slice into a TPM response wire view.
     ///
     /// # Errors
@@ -502,12 +514,7 @@ impl TpmResponse {
     ///
     /// Returns `Err(TpmError)` when the response code is malformed.
     pub fn rc(&self) -> TpmResult<TpmRc> {
-        let raw = read_u32(&self.0, CODE_OFFSET);
-
-        TpmRc::try_from(raw).map_err(|_| TpmError::InvalidRc {
-            offset: CODE_OFFSET,
-            value: u64::from(raw),
-        })
+        response_code(&self.0)
     }
 
     /// Sets the response tag without changing the frame shape.
@@ -554,24 +561,8 @@ impl TpmResponse {
     /// # Errors
     /// Returns an error if the frame boundaries are invalid for `cc`.
     pub fn parameters_and_auth(&self, cc: TpmCc) -> TpmResult<(&[u8], &[u8])> {
-        Self::validate_envelope(&self.0)?;
-        let tag = self.tag()?;
-
-        if !matches!(self.rc()?, TpmRc::Fmt0(TpmRcBase::Success)) {
-            if tag != TpmSt::NoSessions {
-                return Err(TpmError::InvalidTag {
-                    offset: TAG_OFFSET,
-                    value: u64::from(tag.value()),
-                });
-            }
-
-            if self.0.len() != HEADER_SIZE {
-                return Err(TpmError::TrailingData {
-                    offset: HEADER_SIZE,
-                    actual: self.0.len().saturating_sub(HEADER_SIZE),
-                });
-            }
-
+        let (tag, rc) = Self::validate_envelope(&self.0)?;
+        if rc != TpmRc::Fmt0(TpmRcBase::Success) {
             return Ok((&[], &[]));
         }
 
@@ -673,26 +664,36 @@ impl TpmResponse {
         self.0.len()
     }
 
-    fn validate_envelope(buf: &[u8]) -> TpmResult<()> {
+    fn validate_envelope(buf: &[u8]) -> TpmResult<(TpmSt, TpmRc)> {
         validate_frame_size(buf)?;
         let raw_tag = read_u16(buf, TAG_OFFSET);
-        let tag = TpmSt::try_from(raw_tag).map_err(|_| TpmError::InvalidTag {
+        let invalid_tag = || TpmError::InvalidTag {
             offset: TAG_OFFSET,
             value: u64::from(raw_tag),
-        })?;
-        if tag != TpmSt::NoSessions && tag != TpmSt::Sessions {
-            return Err(TpmError::InvalidTag {
-                offset: TAG_OFFSET,
-                value: u64::from(raw_tag),
-            });
+        };
+        let Ok(tag @ (TpmSt::NoSessions | TpmSt::Sessions | TpmSt::RspCommand)) =
+            TpmSt::try_from(raw_tag)
+        else {
+            return Err(invalid_tag());
+        };
+        let rc = response_code(buf)?;
+        if rc == TpmRc::Fmt0(TpmRcBase::Success) {
+            if tag == TpmSt::RspCommand {
+                return Err(invalid_tag());
+            }
+        } else {
+            if tag != status_tag(rc.value()) {
+                return Err(invalid_tag());
+            }
+            if buf.len() != HEADER_SIZE {
+                return Err(TpmError::TrailingData {
+                    offset: HEADER_SIZE,
+                    actual: buf.len() - HEADER_SIZE,
+                });
+            }
         }
-        let raw_rc = read_u32(buf, CODE_OFFSET);
-        let _ = TpmRc::try_from(raw_rc).map_err(|_| TpmError::InvalidRc {
-            offset: CODE_OFFSET,
-            value: u64::from(raw_rc),
-        })?;
 
-        Ok(())
+        Ok((tag, rc))
     }
 }
 
@@ -736,6 +737,19 @@ fn command_code(buf: &[u8]) -> TpmResult<TpmCc> {
         offset: CODE_OFFSET,
         value: u64::from(raw),
     })
+}
+
+fn response_code(buf: &[u8]) -> TpmResult<TpmRc> {
+    let raw = read_u32(buf, CODE_OFFSET);
+    TpmRc::try_from(raw).map_err(|err| err.rebase(CODE_OFFSET))
+}
+
+fn status_tag(rc: u32) -> TpmSt {
+    if rc == TpmRcBase::BadTag.value() {
+        TpmSt::RspCommand
+    } else {
+        TpmSt::NoSessions
+    }
 }
 
 fn validate_frame_size(buf: &[u8]) -> TpmResult<()> {

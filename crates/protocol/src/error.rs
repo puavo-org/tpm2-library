@@ -76,8 +76,7 @@ pub enum TpmError {
         value: u64,
     },
 
-    /// Tag is neither [`Sessions`](crate::data::TpmSt::Sessions) nor
-    /// [`NoSessions`](crate::data::TpmSt::NoSessions).
+    /// Tag is invalid for this wire frame.
     InvalidTag {
         /// Byte offset from the start of the buffer.
         offset: usize,

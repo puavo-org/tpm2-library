@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Opinsys Oy
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
-use super::{TPM_HEADER_SIZE, TpmFrame};
+use super::{TPM_HEADER_SIZE, TpmFrame, TpmResponse, wire::CODE_OFFSET};
 use crate::{
     TpmError, TpmMarshal, TpmResult, TpmSized,
     basic::TpmUint32,
@@ -166,6 +166,7 @@ where
 ///
 /// Returns [`InvalidTag`](TpmError::InvalidTag) when `sessions` is non-empty for
 /// a non-success response, which the wire format encodes as a bare header.
+/// Returns [`InvalidRc`](TpmError::InvalidRc) for an invalid response code.
 /// Returns [`TooManyItems`](TpmError::TooManyItems) when `sessions` exceeds
 /// [`MAX_SESSIONS`].
 /// Returns `Err(TpmError)` on a marshal failure.
@@ -179,6 +180,7 @@ where
     R: TpmFrame,
 {
     check_session_count(sessions, writer.len())?;
+    let rc = TpmRc::try_from(rc.value()).map_err(|err| err.rebase(writer.len() + CODE_OFFSET))?;
 
     if !matches!(rc, TpmRc::Fmt0(TpmRcBase::Success)) {
         // An error response is a bare header, so any session would be dropped.
@@ -189,10 +191,7 @@ where
             });
         }
 
-        TpmSt::NoSessions.marshal(writer)?;
-        TpmUint32::from(TPM_HEADER_SIZE).marshal(writer)?;
-        rc.marshal(writer)?;
-        return Ok(());
+        return writer.write_bytes(&TpmResponse::status_frame(rc));
     }
 
     let tag = if sessions.is_empty() {
