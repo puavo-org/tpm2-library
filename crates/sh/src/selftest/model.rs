@@ -3,7 +3,7 @@
 
 //! The model of key files, loaded objects and PCR 16.
 
-use super::{PARENT, PCR, Shell, catch_panic, rollback::Journal};
+use super::{Outcome, PARENT, PCR, Shell, catch_panic, rollback::Journal};
 use crate::{TEARDOWN, command::HandleClass, handle::TransientHandle};
 use anyhow::{Context, Result, anyhow, ensure};
 use rand::{RngExt, SeedableRng, rngs::Xoshiro256PlusPlus, seq::IndexedRandom};
@@ -99,8 +99,7 @@ enum Rule {
 pub(super) struct Report {
     pub(super) cached: bool,
     pub(super) steps: u32,
-    pub(super) failure: Option<anyhow::Error>,
-    pub(super) interrupted: bool,
+    pub(super) outcome: Outcome,
     pub(super) trace: Vec<String>,
 }
 
@@ -145,18 +144,17 @@ impl<'a> Case<'a> {
             baseline: Vec::new(),
         };
         let mut done = 0;
-        let mut interrupted = false;
-        let failure = catch_panic(|| case.execute(steps, &mut done, &mut interrupted)).err();
+        let outcome =
+            catch_panic(|| case.execute(steps, &mut done)).unwrap_or_else(Outcome::Failed);
         Report {
             cached,
             steps: done,
-            failure,
-            interrupted,
+            outcome,
             trace: case.shell.trace,
         }
     }
 
-    fn execute(&mut self, steps: u32, done: &mut u32, interrupted: &mut bool) -> Result<()> {
+    fn execute(&mut self, steps: u32, done: &mut u32) -> Result<Outcome> {
         let slots = self
             .shell
             .device
@@ -171,13 +169,12 @@ impl<'a> Case<'a> {
 
         for _ in 0..steps {
             if TEARDOWN.load(Ordering::Relaxed) {
-                *interrupted = true;
-                break;
+                return Ok(Outcome::Interrupted);
             }
             self.step()?;
             *done = done.saturating_add(1);
         }
-        Ok(())
+        Ok(Outcome::Passed)
     }
 
     fn step(&mut self) -> Result<()> {

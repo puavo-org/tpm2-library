@@ -132,6 +132,12 @@ impl<'a> Shell<'a> {
     }
 }
 
+enum Outcome {
+    Passed,
+    Failed(anyhow::Error),
+    Interrupted,
+}
+
 /// Totals of a run.
 #[derive(Default)]
 struct Summary {
@@ -254,12 +260,10 @@ impl Selftest {
 
             let mode = if report.cached { "cached" } else { "direct" };
             let number = index.saturating_add(1);
-            let verdict = if report.failure.is_some() {
-                "failed"
-            } else if report.interrupted {
-                "interrupted"
-            } else {
-                "passed"
+            let verdict = match &report.outcome {
+                Outcome::Passed => "passed",
+                Outcome::Failed(_) => "failed",
+                Outcome::Interrupted => "interrupted",
             };
             writeln!(
                 out,
@@ -268,21 +272,21 @@ impl Selftest {
                 started.elapsed().as_secs_f64()
             )?;
 
-            if let Some(failure) = &report.failure {
-                summary.failed = summary.failed.saturating_add(1);
-                writeln!(out, "  reason: {failure:#}")?;
-                writeln!(out, "  trace:")?;
-                for line in &report.trace {
-                    writeln!(out, "    {line}")?;
+            match &report.outcome {
+                Outcome::Failed(failure) => {
+                    summary.failed = summary.failed.saturating_add(1);
+                    writeln!(out, "  reason: {failure:#}")?;
+                    writeln!(out, "  trace:")?;
+                    for line in &report.trace {
+                        writeln!(out, "    {line}")?;
+                    }
+                    writeln!(
+                        out,
+                        "  replay: tpm2sh selftest --seed {case_seed:#018x} --cases 1 --steps {steps}"
+                    )?;
                 }
-                writeln!(
-                    out,
-                    "  replay: tpm2sh selftest --seed {case_seed:#018x} --cases 1 --steps {steps}"
-                )?;
-            } else if report.interrupted {
-                summary.interrupted = true;
-            } else {
-                summary.passed = summary.passed.saturating_add(1);
+                Outcome::Interrupted => summary.interrupted = true,
+                Outcome::Passed => summary.passed = summary.passed.saturating_add(1),
             }
 
             rollback.with_context(|| format!("case {number} rollback"))?;
