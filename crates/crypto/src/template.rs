@@ -340,11 +340,7 @@ fn parse_rsa(suffix: &str) -> Result<TpmPublicTemplate, TpmCryptoError> {
     }
     let name_alg =
         TpmHash::from_str(name_alg_str).map_err(|_| TpmCryptoError::InvalidObjectType)?;
-    let (scheme, usage) = parse_asym_form(scheme_str)?;
-    if !is_rsa_scheme(scheme) {
-        return Err(TpmCryptoError::InvalidObjectType);
-    }
-    let (scheme, details) = asym_scheme(scheme, name_alg.into())?;
+    let (scheme, details, usage) = parse_asym_form(scheme_str, AsymFamily::Rsa, name_alg)?;
 
     let parms = TpmuPublicParms::Rsa(TpmsRsaParms {
         symmetric: TpmtSymDefObject::default(),
@@ -369,11 +365,7 @@ fn parse_ecc(suffix: &str) -> Result<TpmPublicTemplate, TpmCryptoError> {
         .into();
     let name_alg =
         TpmHash::from_str(name_alg_str).map_err(|_| TpmCryptoError::InvalidObjectType)?;
-    let (scheme, usage) = parse_asym_form(scheme_str)?;
-    if !is_ecc_scheme(scheme) {
-        return Err(TpmCryptoError::InvalidObjectType);
-    }
-    let (scheme, details) = asym_scheme(scheme, name_alg.into())?;
+    let (scheme, details, usage) = parse_asym_form(scheme_str, AsymFamily::Ecc, name_alg)?;
 
     let parms = TpmuPublicParms::Ecc(TpmsEccParms {
         symmetric: TpmtSymDefObject::default(),
@@ -429,38 +421,84 @@ fn split_name_and_scheme(rest: &str) -> Result<(&str, Option<&str>), TpmCryptoEr
     }
 }
 
-fn parse_asym_form(scheme_str: Option<&str>) -> Result<(TpmAlgId, TpmaObject), TpmCryptoError> {
-    match scheme_str {
-        None => Ok((TpmAlgId::Null, TpmaObject::DECRYPT | TpmaObject::RESTRICTED)),
-        Some(s) => {
-            let scheme = ASYM_SCHEMES
-                .iter()
-                .find_map(|&(name, scheme)| (name == s).then_some(scheme))
-                .ok_or(TpmCryptoError::InvalidObjectType)?;
-            let usage = match scheme {
-                TpmAlgId::Null => TpmaObject::SIGN_ENCRYPT | TpmaObject::DECRYPT,
-                scheme if is_sign_scheme(scheme) => TpmaObject::SIGN_ENCRYPT,
-                scheme if is_decrypt_scheme(scheme) => TpmaObject::DECRYPT,
-                _ => return Err(TpmCryptoError::InvalidObjectType),
-            };
-            Ok((scheme, usage))
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AsymFamily {
+    Rsa,
+    Ecc,
+}
+
+struct AsymScheme {
+    name: &'static str,
+    id: TpmAlgId,
+    family: Option<AsymFamily>,
+    usage: TpmaObject,
+}
+
+impl AsymScheme {
+    const fn new(
+        name: &'static str,
+        id: TpmAlgId,
+        family: Option<AsymFamily>,
+        usage: TpmaObject,
+    ) -> Self {
+        Self {
+            name,
+            id,
+            family,
+            usage,
         }
     }
 }
 
-const ASYM_SCHEMES: [(&str, TpmAlgId); 11] = [
-    ("null", TpmAlgId::Null),
-    ("rsassa", TpmAlgId::Rsassa),
-    ("rsapss", TpmAlgId::Rsapss),
-    ("rsaes", TpmAlgId::Rsaes),
-    ("oaep", TpmAlgId::Oaep),
-    ("ecdsa", TpmAlgId::Ecdsa),
-    ("ecdh", TpmAlgId::Ecdh),
-    ("ecdaa", TpmAlgId::Ecdaa),
-    ("ecschnorr", TpmAlgId::Ecschnorr),
-    ("sm2", TpmAlgId::Sm2),
-    ("ecmqv", TpmAlgId::Ecmqv),
-];
+const ASYM_SCHEMES: &[AsymScheme] = &{
+    use AsymFamily::{Ecc, Rsa};
+
+    const SIGN: TpmaObject = TpmaObject::SIGN_ENCRYPT;
+    const DECRYPT: TpmaObject = TpmaObject::DECRYPT;
+
+    [
+        AsymScheme::new("null", TpmAlgId::Null, None, SIGN.union(DECRYPT)),
+        AsymScheme::new("rsassa", TpmAlgId::Rsassa, Some(Rsa), SIGN),
+        AsymScheme::new("rsapss", TpmAlgId::Rsapss, Some(Rsa), SIGN),
+        AsymScheme::new("rsaes", TpmAlgId::Rsaes, Some(Rsa), DECRYPT),
+        AsymScheme::new("oaep", TpmAlgId::Oaep, Some(Rsa), DECRYPT),
+        AsymScheme::new("ecdsa", TpmAlgId::Ecdsa, Some(Ecc), SIGN),
+        AsymScheme::new("ecdh", TpmAlgId::Ecdh, Some(Ecc), DECRYPT),
+        AsymScheme::new("ecdaa", TpmAlgId::Ecdaa, Some(Ecc), SIGN),
+        AsymScheme::new("ecschnorr", TpmAlgId::Ecschnorr, Some(Ecc), SIGN),
+        AsymScheme::new("sm2", TpmAlgId::Sm2, Some(Ecc), SIGN),
+        AsymScheme::new("ecmqv", TpmAlgId::Ecmqv, Some(Ecc), DECRYPT),
+    ]
+};
+
+fn parse_asym_form(
+    scheme_str: Option<&str>,
+    family: AsymFamily,
+    name_alg: TpmHash,
+) -> Result<(TpmAlgId, TpmuAsymScheme, TpmaObject), TpmCryptoError> {
+    let Some(name) = scheme_str else {
+        return Ok((
+            TpmAlgId::Null,
+            TpmuAsymScheme::Null,
+            TpmaObject::DECRYPT | TpmaObject::RESTRICTED,
+        ));
+    };
+    let scheme = ASYM_SCHEMES
+        .iter()
+        .find(|scheme| scheme.name == name)
+        .filter(|scheme| scheme.family.is_none_or(|allowed| allowed == family))
+        .ok_or(TpmCryptoError::InvalidObjectType)?;
+    let hash_alg = name_alg.into();
+    let details = match scheme.id {
+        TpmAlgId::Null | TpmAlgId::Rsaes => TpmuAsymScheme::Null,
+        TpmAlgId::Ecdaa => TpmuAsymScheme::Ecdaa(TpmsSchemeEcdaa {
+            hash_alg,
+            count: TpmUint16::new(0),
+        }),
+        _ => TpmuAsymScheme::Hash(TpmsSchemeHash { hash_alg }),
+    };
+    Ok((scheme.id, details, scheme.usage))
+}
 
 fn format_asym(
     kind: &str,
@@ -474,76 +512,10 @@ fn format_asym(
     let scheme = template.scheme().ok_or(TpmCryptoError::InvalidObjectType)?;
     let scheme_str = ASYM_SCHEMES
         .iter()
-        .find_map(|&(name, id)| (id == scheme).then_some(name))
-        .ok_or(TpmCryptoError::InvalidObjectType)?;
+        .find(|entry| entry.id == scheme)
+        .ok_or(TpmCryptoError::InvalidObjectType)?
+        .name;
     Ok(format!("{kind}-{selector}:{name_alg}:{scheme_str}"))
-}
-
-const fn is_sign_scheme(scheme: TpmAlgId) -> bool {
-    matches!(
-        scheme,
-        TpmAlgId::Rsassa
-            | TpmAlgId::Rsapss
-            | TpmAlgId::Ecdsa
-            | TpmAlgId::Ecdaa
-            | TpmAlgId::Ecschnorr
-            | TpmAlgId::Sm2
-    )
-}
-
-const fn is_decrypt_scheme(scheme: TpmAlgId) -> bool {
-    matches!(
-        scheme,
-        TpmAlgId::Oaep | TpmAlgId::Rsaes | TpmAlgId::Ecdh | TpmAlgId::Ecmqv
-    )
-}
-
-const fn is_rsa_scheme(scheme: TpmAlgId) -> bool {
-    matches!(
-        scheme,
-        TpmAlgId::Null | TpmAlgId::Rsassa | TpmAlgId::Rsapss | TpmAlgId::Rsaes | TpmAlgId::Oaep
-    )
-}
-
-const fn is_ecc_scheme(scheme: TpmAlgId) -> bool {
-    matches!(
-        scheme,
-        TpmAlgId::Null
-            | TpmAlgId::Ecdsa
-            | TpmAlgId::Ecdh
-            | TpmAlgId::Ecdaa
-            | TpmAlgId::Ecschnorr
-            | TpmAlgId::Sm2
-            | TpmAlgId::Ecmqv
-    )
-}
-
-fn asym_scheme(
-    scheme: TpmAlgId,
-    name_alg: TpmAlgId,
-) -> Result<(TpmAlgId, TpmuAsymScheme), TpmCryptoError> {
-    match scheme {
-        TpmAlgId::Null | TpmAlgId::Rsaes => Ok((scheme, TpmuAsymScheme::Null)),
-        TpmAlgId::Ecdaa => Ok((
-            scheme,
-            TpmuAsymScheme::Ecdaa(TpmsSchemeEcdaa {
-                hash_alg: name_alg,
-                count: TpmUint16::new(0),
-            }),
-        )),
-        TpmAlgId::Rsassa
-        | TpmAlgId::Rsapss
-        | TpmAlgId::Oaep
-        | TpmAlgId::Ecdsa
-        | TpmAlgId::Ecdh
-        | TpmAlgId::Ecschnorr
-        | TpmAlgId::Sm2
-        | TpmAlgId::Ecmqv => Ok((
-            scheme,
-            TpmuAsymScheme::Hash(TpmsSchemeHash { hash_alg: name_alg }),
-        )),
-        _ => Err(TpmCryptoError::InvalidObjectType),
-    }
 }
 
 fn fill_scheme_hash(
