@@ -5,6 +5,7 @@ PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 MANDIR ?= $(PREFIX)/share/man
 CARGO ?= cargo
+CARGO_TARGET_DIR ?= target
 CARGO_ZIGBUILD ?= cargo-zigbuild
 ZIG ?= zig
 GH ?= gh
@@ -42,10 +43,10 @@ update: ## Update Cargo.lock
 	$(CARGO) update
 
 install: ## Install tpm2sh, tpm2cd and the tpm2sh manual page
-	$(CARGO) build --release -p tpm2sh -p tpm2cd
+	$(CARGO) build --release -p tpm2sh -p tpm2cd --target-dir "$(CARGO_TARGET_DIR)"
 	$(INSTALL) -d "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(MANDIR)/man1"
-	$(INSTALL) -m 755 target/release/tpm2sh "$(DESTDIR)$(BINDIR)/tpm2sh"
-	$(INSTALL) -m 755 target/release/tpm2cd "$(DESTDIR)$(BINDIR)/tpm2cd"
+	$(INSTALL) -m 755 "$(CARGO_TARGET_DIR)/release/tpm2sh" "$(DESTDIR)$(BINDIR)/tpm2sh"
+	$(INSTALL) -m 755 "$(CARGO_TARGET_DIR)/release/tpm2cd" "$(DESTDIR)$(BINDIR)/tpm2cd"
 	$(INSTALL) -m 644 man/man1/tpm2sh.1 "$(DESTDIR)$(MANDIR)/man1/tpm2sh.1"
 
 uninstall: ## Remove tpm2sh, tpm2cd and the tpm2sh manual page
