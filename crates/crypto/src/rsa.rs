@@ -4,7 +4,7 @@
 //! TPM 2.0 RSA cryptographic operations.
 
 use super::TpmPublicTemplate;
-use crate::{TpmCryptoError, TpmExternalKey, TpmHash, TpmPublicAreaField};
+use crate::{TpmCryptoError, TpmExternalKey, TpmHash, TpmPrivateComponent, TpmPublicAreaField};
 use openssl::{
     bn::BigNum,
     hash::MessageDigest,
@@ -18,8 +18,8 @@ use tpm2_protocol::{
     basic::{TpmUint16, TpmUint32},
     constant::{MAX_DIGEST_SIZE, MAX_RSA_KEY_BYTES},
     data::{
-        Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bPrivateKeyRsa, Tpm2bPublicKeyRsa, TpmAlgId,
-        TpmsRsaParms, TpmtPublic, TpmuPublicId, TpmuPublicParms,
+        Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bPublicKeyRsa, TpmAlgId, TpmsRsaParms, TpmtPublic,
+        TpmuPublicId, TpmuPublicParms,
     },
 };
 use zeroize::Zeroizing;
@@ -157,7 +157,7 @@ impl TpmRsaExternalKey {
     /// prime is missing or too large for the TPM.
     pub fn from_private_key(
         rsa: &RsaRef<Private>,
-    ) -> Result<(Self, Tpm2bPrivateKeyRsa), TpmCryptoError> {
+    ) -> Result<(Self, <Self as TpmExternalKey>::Sensitive), TpmCryptoError> {
         let public = Self::from_rsa(rsa)?;
         let prime = rsa.p().ok_or(TpmCryptoError::MissingRsaPrivatePrime)?;
         Ok((public, crate::private_component(prime)?))
@@ -185,7 +185,7 @@ impl TpmRsaExternalKey {
 }
 
 impl TpmExternalKey for TpmRsaExternalKey {
-    type Sensitive = Tpm2bPrivateKeyRsa;
+    type Sensitive = TpmPrivateComponent<{ MAX_RSA_KEY_BYTES / 2 }>;
 
     fn from_der(bytes: &[u8]) -> Result<(Self, Self::Sensitive), TpmCryptoError> {
         let key = PKey::private_key_from_der(bytes)?;

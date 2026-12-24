@@ -87,7 +87,7 @@ pub trait TpmExternalKey
 where
     Self: Sized,
 {
-    /// TPM buffer type holding the sensitive private component.
+    /// Type holding the sensitive private component.
     type Sensitive;
 
     /// Parses a DER-encoded private key.
@@ -122,19 +122,33 @@ where
     >;
 }
 
+/// A size-checked private key component that is zeroized on drop.
+pub struct TpmPrivateComponent<const N: usize>(zeroize::Zeroizing<Vec<u8>>);
+
+impl<const N: usize> AsRef<[u8]> for TpmPrivateComponent<N> {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
+impl<const N: usize> std::fmt::Debug for TpmPrivateComponent<N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TpmPrivateComponent")
+            .finish_non_exhaustive()
+    }
+}
+
 fn private_component<const N: usize>(
     value: &openssl::bn::BigNumRef,
-) -> Result<tpm2_protocol::basic::TpmBuffer<N>, TpmCryptoError> {
+) -> Result<TpmPrivateComponent<N>, TpmCryptoError> {
     // Round up without the signed addition in `BigNumRef::num_bytes`.
     let len = value.num_bits().cast_unsigned().div_ceil(8) as usize;
     let max = N.min(usize::from(u16::MAX));
-    let invalid_size = TpmCryptoError::InvalidPrivateKeySize { len, max };
     if len > max {
-        return Err(invalid_size);
+        return Err(TpmCryptoError::InvalidPrivateKeySize { len, max });
     }
 
-    let bytes = zeroize::Zeroizing::new(value.to_vec());
-    bytes.as_slice().try_into().map_err(|_| invalid_size)
+    Ok(TpmPrivateComponent(zeroize::Zeroizing::new(value.to_vec())))
 }
 
 /// Computes an object's Name from its public area.

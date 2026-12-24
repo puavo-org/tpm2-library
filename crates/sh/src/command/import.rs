@@ -214,14 +214,16 @@ impl Import {
         match key.id() {
             Id::RSA | Id::RSA_PSS => {
                 let (key, private) = TpmRsaExternalKey::from_private_key(key.rsa()?.as_ref())?;
-                let sensitive = area(TpmAlgId::Rsa, TpmuSensitiveComposite::Rsa(private));
+                let component = TpmuSensitiveComposite::Rsa(private.as_ref().try_into()?);
+                let sensitive = area(TpmAlgId::Rsa, component);
                 let template =
                     self.resolve_import_template(ImportKeyShape::Rsa(key.key_bits()), name_alg)?;
                 Ok((key.to_public(&template), sensitive))
             }
             id if ec_ids.contains(&id) => {
                 let (key, private) = TpmEccExternalKey::from_private_key(key.ec_key()?.as_ref())?;
-                let sensitive = area(TpmAlgId::Ecc, TpmuSensitiveComposite::Ecc(private));
+                let component = TpmuSensitiveComposite::Ecc(private.as_ref().try_into()?);
+                let sensitive = area(TpmAlgId::Ecc, component);
                 let template = self
                     .resolve_import_template(ImportKeyShape::Ecc(key.curve().into()), name_alg)?;
                 Ok((key.to_public(&template), sensitive))

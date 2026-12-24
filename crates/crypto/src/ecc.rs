@@ -5,7 +5,10 @@
 //! TPM 2.0 ECC curves and cryptographic operations.
 
 use super::TpmPublicTemplate;
-use crate::{KDF_LABEL_DUPLICATE, TpmCryptoError, TpmExternalKey, TpmHash, TpmPublicAreaField};
+use crate::{
+    KDF_LABEL_DUPLICATE, TpmCryptoError, TpmExternalKey, TpmHash, TpmPrivateComponent,
+    TpmPublicAreaField,
+};
 use openssl::{
     bn::{BigNum, BigNumContext},
     derive::Deriver,
@@ -248,7 +251,7 @@ impl TpmEccExternalKey {
     /// scalar is too large for the TPM.
     pub fn from_private_key(
         ec_key: &EcKeyRef<Private>,
-    ) -> Result<(Self, Tpm2bEccParameter), TpmCryptoError> {
+    ) -> Result<(Self, <Self as TpmExternalKey>::Sensitive), TpmCryptoError> {
         let public = Self::from_ec_key(ec_key)?;
         Ok((public, crate::private_component(ec_key.private_key())?))
     }
@@ -276,7 +279,7 @@ impl TpmEccExternalKey {
 }
 
 impl TpmExternalKey for TpmEccExternalKey {
-    type Sensitive = Tpm2bEccParameter;
+    type Sensitive = TpmPrivateComponent<MAX_ECC_KEY_BYTES>;
 
     fn from_der(bytes: &[u8]) -> Result<(Self, Self::Sensitive), TpmCryptoError> {
         let key = PKey::private_key_from_der(bytes)?;
