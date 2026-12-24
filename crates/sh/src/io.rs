@@ -3,7 +3,7 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
 use crate::host::io::create_private;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 
 use std::{
     fs,
@@ -113,6 +113,15 @@ pub(crate) fn stage_binary(path: &Path, parts: &[&[u8]]) -> Result<tempfile::Tem
     })
 }
 
+/// Reject an existing destination, including a dangling symlink.
+pub(crate) fn check_new_file(path: &Path) -> Result<()> {
+    match path.symlink_metadata() {
+        Ok(_) => bail!("{} already exists", path.display()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err).with_context(|| format!("checking {}", path.display())),
+    }
+}
+
 pub(crate) fn write_new(path: &Path, parts: &[&[u8]]) -> Result<()> {
     stage_binary(path, parts)?
         .persist_noclobber(path)
@@ -168,17 +177,22 @@ pub fn write_key_data(
     tpm_key: &TpmKeyFile,
     output: Option<&Path>,
 ) -> Result<()> {
+    KeyOutput::new(writer, output).write(encode_key(tpm_key)?.as_bytes())
+}
+
+pub(crate) fn encode_key(tpm_key: &TpmKeyFile) -> Result<Zeroizing<String>> {
     let pem = Zeroizing::new(tpm_key.to_pem()?);
     ensure!(
         pem.len() <= MAX_KEY_INPUT,
         "TPMKey exceeds {MAX_KEY_INPUT} bytes"
     );
-    KeyOutput::new(writer, output).write(pem.as_bytes())
+    Ok(pem)
 }
 
 pub(crate) enum KeyOutput<'a> {
     Stream(&'a mut dyn Write),
     File(&'a Path),
+    NewFile(&'a Path),
 }
 
 impl<'a> KeyOutput<'a> {
@@ -190,22 +204,29 @@ impl<'a> KeyOutput<'a> {
     }
 
     pub(crate) fn write(self, data: &[u8]) -> Result<()> {
-        let path = match self {
+        let (path, replace) = match self {
             Self::Stream(writer) => return write_binary(writer, None, data),
-            Self::File(path) => path,
+            Self::File(path) => (path, true),
+            Self::NewFile(path) => (path, false),
         };
-        match path.symlink_metadata() {
-            Ok(meta) => ensure!(meta.is_file(), "key output must be a regular file"),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err.into()),
+        if replace {
+            match path.symlink_metadata() {
+                Ok(meta) => ensure!(meta.is_file(), "key output must be a regular file"),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
         }
-        stage_private(path, |file| {
+        let staged = stage_private(path, |file| {
             file.write_all(data)?;
             file.sync_all()
-        })?
-        .persist(path)
-        .map_err(|err| err.error)?;
-        Ok(())
+        })?;
+        if replace {
+            staged.persist(path)
+        } else {
+            staged.persist_noclobber(path)
+        }
+        .map_err(|err| err.error)
+        .with_context(|| format!("writing key to {}", path.display()))
     }
 }
 

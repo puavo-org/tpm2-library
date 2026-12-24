@@ -11,7 +11,7 @@ use crate::{
     command::ek::EndorsementKey,
     command::policy::{self, ObjectPolicy, PolicyArg},
     error::device_err,
-    io::{write_binary, write_key_data},
+    io::{KeyOutput, check_new_file, encode_key, write_binary, write_key_data},
     task::{TaskContext, TaskState},
 };
 use anyhow::Result;
@@ -194,13 +194,24 @@ impl Create {
         .with_policy(policy.common)
         .with_auth_policy(policy.paths);
 
+        let output = self.output.as_deref();
         if let Some((path, certificate)) = enrollment {
+            for dest in std::iter::once(path.as_path()).chain(output) {
+                check_new_file(dest)?;
+            }
+            let pem = encode_key(&tpm_key)?;
             let enrollment = Enrollment {
                 public: tpm_key.public().to_vec(),
                 certificate,
             };
-            write_binary(writer, Some(path), enrollment.encode().as_bytes())?;
+            let request = enrollment.encode();
+            write_binary(writer, Some(path), request.as_bytes())?;
+            let key_output = match output {
+                Some(path) => KeyOutput::NewFile(path),
+                None => KeyOutput::Stream(writer),
+            };
+            return key_output.write(pem.as_bytes());
         }
-        write_key_data(writer, &tpm_key, self.output.as_deref())
+        write_key_data(writer, &tpm_key, output)
     }
 }

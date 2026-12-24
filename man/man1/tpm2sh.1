@@ -359,6 +359,10 @@ a CERTIFICATE block containing the EK certificate.
 must be a TCG low-range EK whose public key matches the certificate at
 NV index 01c00002 (RSA) or 01c0000a (ECC).
 The command checks this before it creates the key.
+With
+.BR \-O ,
+the request and key must use separate new files. Neither file is overwritten.
+If writing the key fails, the request file may remain.
 .TP
 .B import \fR[\fB\-\-loadable\fR] \fIparent\fR [\fIalgorithm\fR]
 Convert a PEM RSA or EC private key to an importable PEM TPMKey file.
