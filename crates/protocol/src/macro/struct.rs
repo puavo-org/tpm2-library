@@ -269,11 +269,11 @@ macro_rules! tpm_struct {
                 $($field_type: for<'a> $crate::TpmField<'a>,)*
             {
                 let wire_len = Self::validate_prefix(buf)?;
-                if buf.len() < wire_len {
-                    return Err($crate::TpmError::UnexpectedEnd { offset: 0, needed: wire_len, available: buf.len() });
-                }
-
-                let (head, tail) = buf.split_at(wire_len);
+                let (head, tail) = buf.split_at_checked(wire_len).ok_or($crate::TpmError::UnexpectedEnd {
+                    offset: 0,
+                    needed: wire_len,
+                    available: buf.len(),
+                })?;
 
                 // SAFETY: `validate_prefix` checked the complete wire structure.
                 Ok((unsafe { Self::cast_unchecked(head) }, tail))
@@ -541,11 +541,11 @@ macro_rules! tpm2b_struct {
                     });
                 }
 
-                if payload.len() < payload_len {
-                    return Err($crate::TpmError::UnexpectedEnd { offset: $crate::tpm_offset(buf, payload), needed: payload_len, available: payload.len() });
-                }
-
-                let (inner_bytes, _) = payload.split_at(payload_len);
+                let inner_bytes = payload.get(..payload_len).ok_or_else(|| $crate::TpmError::UnexpectedEnd {
+                    offset: $crate::tpm_offset(buf, payload),
+                    needed: payload_len,
+                    available: payload.len(),
+                })?;
                 let (_, tail) = <$inner_ty as $crate::TpmField>::cast_prefix_field(inner_bytes)?;
 
                 if !tail.is_empty() {
@@ -609,15 +609,11 @@ macro_rules! tpm2b_struct {
                     });
                 }
 
-                if buffer.len() < size {
-                    return Err($crate::TpmError::UnexpectedEnd {
-                        offset: <$crate::basic::TpmUint16 as $crate::TpmSized>::SIZE,
-                        needed: size,
-                        available: buffer.len(),
-                    });
-                }
-
-                let (inner_buffer, remainder) = buffer.split_at(size);
+                let (inner_buffer, remainder) = buffer.split_at_checked(size).ok_or($crate::TpmError::UnexpectedEnd {
+                    offset: <$crate::basic::TpmUint16 as $crate::TpmSized>::SIZE,
+                    needed: size,
+                    available: buffer.len(),
+                })?;
                 let (inner, tail) = <$inner_ty as $crate::TpmUnmarshal>::unmarshal(inner_buffer)
                     .map_err(|e| e.rebase(<$crate::basic::TpmUint16 as $crate::TpmSized>::SIZE))?;
                 if !tail.is_empty() {

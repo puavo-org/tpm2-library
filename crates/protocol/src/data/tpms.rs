@@ -131,16 +131,13 @@ impl<'a> crate::TpmField<'a> for TpmsPcrSelect {
             });
         }
 
-        if remainder.len() < size {
-            return Err(TpmError::UnexpectedEnd {
+        remainder
+            .split_at_checked(size)
+            .ok_or(TpmError::UnexpectedEnd {
                 offset: size_of::<TpmUint8>(),
                 needed: size,
                 available: remainder.len(),
-            });
-        }
-
-        let (pcr_select, remainder) = remainder.split_at(size);
-        Ok((pcr_select, remainder))
+            })
     }
 }
 
