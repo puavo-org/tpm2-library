@@ -76,7 +76,7 @@ pub use transport::{TpmStreamTransport, TpmTransport, read_frame, read_frame_or_
 
 use log::{debug, trace};
 use openssl::{error::ErrorStack, rand::rand_bytes};
-use std::{cell::RefCell, marker::PhantomData, rc::Rc};
+use std::{cell::RefCell, marker::PhantomData, mem::MaybeUninit, rc::Rc};
 
 use tpm2_crypto::{TpmCryptoError, TpmHash};
 use tpm2_protocol::{
@@ -1202,7 +1202,9 @@ impl TpmPolicySession {
 
     /// Applies a list of policy commands to this session.
     ///
-    /// Sets the session handle before sending each command.
+    /// Sets the session handle before sending each command. Scrubs each yielded
+    /// authorization list when its command finishes or fails. Unyielded items
+    /// and copies retained by the caller are unaffected.
     ///
     /// # Errors
     ///
@@ -1253,6 +1255,11 @@ impl TpmSessionState {
         commands: impl IntoIterator<Item = (TpmCommand, TpmAuthCommands)>,
     ) -> Result<(), TpmDeviceError> {
         for (mut command_body, auth_sessions) in commands {
+            // TpmAuthCommands only exposes an immutable slice. Scrub its
+            // backing storage via MaybeUninit after the last borrow.
+            let auth_sessions = Zeroizing::new(MaybeUninit::new(auth_sessions));
+            // SAFETY: The guard contains the initialized list until drop.
+            let sessions: &[TpmsAuthCommand] = unsafe { auth_sessions.assume_init_ref() };
             // The session handle follows zero, one, or two entity handles.
             let session_handle = self.handle;
             match &mut command_body {
@@ -1285,8 +1292,8 @@ impl TpmSessionState {
                     return Err(TpmDeviceError::InvalidCc(command_body.cc()));
                 }
             }
-            let response = device.transmit(&command_body, &auth_sessions)?;
-            if let [auth] = &auth_sessions[..]
+            let response = device.transmit(&command_body, sessions)?;
+            if let [auth] = sessions
                 && auth.session_handle.value() == TpmRh::Pw.value()
             {
                 let reply =
