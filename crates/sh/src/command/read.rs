@@ -45,6 +45,12 @@ pub(crate) enum HandleClass {
     NvIndex,
 }
 
+#[derive(Clone, Copy)]
+enum PhysicalObjectClass {
+    Transient,
+    Persistent,
+}
+
 #[derive(Tabled)]
 struct HandleRow {
     #[tabled(rename = "HANDLE", format = "{:08x}")]
@@ -156,7 +162,7 @@ impl Read {
     }
 
     fn format_algorithm(public: &TpmtPublic) -> String {
-        public_to_template(public).map_or_else(
+        TpmPublicTemplate::try_from(public).map_or_else(
             |_| format!("{:?}", public.object_type),
             |t| (&t).try_into().unwrap_or_else(|_| "unknown".to_string()),
         )
@@ -257,10 +263,10 @@ impl Read {
     ) -> Result<()> {
         let mut rows: Vec<HandleRow> = Vec::new();
 
-        Self::fetch_persistent_rows(device, &mut rows)?;
+        Self::fetch_object_rows(device, &mut rows, PhysicalObjectClass::Persistent)?;
 
         if no_cache || session.cache.is_none() {
-            Self::fetch_device_transient_rows(device, &mut rows)?;
+            Self::fetch_object_rows(device, &mut rows, PhysicalObjectClass::Transient)?;
         } else {
             Self::fetch_cached_transient_rows(session, device, &mut rows)?;
         }
@@ -272,36 +278,27 @@ impl Read {
         print_table(&rows, writer, is_tty)
     }
 
-    fn fetch_persistent_rows(device: &mut TpmDevice, rows: &mut Vec<HandleRow>) -> Result<()> {
-        for handle in device
-            .fetch_handles(TpmHt::Persistent)
-            .map_err(device_err)?
-        {
-            let (public, _) = device.read_public(handle).map_err(device_err)?;
-            let details: String = (&public_to_template(&public)?).try_into()?;
-
-            let hierarchy = Self::resolve_hierarchy_str(None, handle);
-
-            rows.push(HandleRow {
-                handle,
-                class: HandleClass::Persistent,
-                details: format!("{hierarchy}:{details}").into(),
-            });
-        }
-        Ok(())
-    }
-
-    fn fetch_device_transient_rows(
+    fn fetch_object_rows(
         device: &mut TpmDevice,
         rows: &mut Vec<HandleRow>,
+        class: PhysicalObjectClass,
     ) -> Result<()> {
-        for handle in device.fetch_handles(TpmHt::Transient).map_err(device_err)? {
+        let (handle_type, class) = match class {
+            PhysicalObjectClass::Transient => (TpmHt::Transient, HandleClass::Transient),
+            PhysicalObjectClass::Persistent => (TpmHt::Persistent, HandleClass::Persistent),
+        };
+        for handle in device.fetch_handles(handle_type).map_err(device_err)? {
             let (public, _) = device.read_public(handle).map_err(device_err)?;
-            let details: String = (&public_to_template(&public)?).try_into()?;
-
+            let details = String::try_from(&TpmPublicTemplate::try_from(&public)?)?;
+            let details = if class == HandleClass::Persistent {
+                let hierarchy = Self::resolve_hierarchy_str(None, handle);
+                format!("{hierarchy}:{details}")
+            } else {
+                details
+            };
             rows.push(HandleRow {
                 handle,
-                class: HandleClass::Transient,
+                class,
                 details: details.into(),
             });
         }
@@ -326,7 +323,7 @@ impl Read {
 
             let parent_str = Self::resolve_parent_str(cache, key);
 
-            let details = public_to_template(key.public()).map_or_else(
+            let details = TpmPublicTemplate::try_from(key.public()).map_or_else(
                 |_| TpmHash::try_from(key.public().object_type).map(|hash| hash.to_string()),
                 |t| String::try_from(&t),
             )?;
@@ -529,8 +526,4 @@ impl Read {
         let expression = TpmPolicyExpression::from_commands(&commands).ok()?;
         Some(expression.to_string())
     }
-}
-
-fn public_to_template(public: &TpmtPublic) -> Result<TpmPublicTemplate> {
-    TpmPublicTemplate::try_from(public).map_err(Into::into)
 }
