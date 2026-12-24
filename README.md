@@ -1,63 +1,39 @@
 # TPM 2.0 library crates
 
+Rust libraries for the Trusted Platform Module (TPM) 2.0 and [tpm2sh(1)],
+a command-line utility for Linux, macOS and Windows.
+
 ```mermaid
 ---
 config:
-  block:
-    padding: 4
+  flowchart:
+    nodeSpacing: 20
+    rankSpacing: 28
 ---
-block-beta
-    columns 4
-    block:entry
-        columns 1
-        entryTitle["Entry points"]
-        sh("tpm2sh")
-        service("tpm2-service")
-        space
-    end
-    block:logic
-        columns 1
-        servicesTitle["Services"]
-        device("tpm2-device")
-        policy("tpm2-policy-language")
-        vtpm("tpm2-vtpm")
-    end
-    block:primitives
-        columns 1
-        primitivesTitle["Primitives"]
-        crypto("tpm2-crypto")
-        tpmkey("tpm2-tpmkey")
-        space
-    end
-    block:wire
-        columns 1
-        protocolTitle["Protocol"]
-        protocol("tpm2-protocol")
-        space:2
-    end
+flowchart TB
+    sh("tpm2sh<br/>Command line")
+    device["tpm2-device<br/>Commands and sessions"]
+    service["tpm2-service<br/>Backend dispatch"]
+    policy["tpm2-policy-language<br/>Policy compiler"]
+    vtpm["tpm2-vtpm<br/>Saved object contexts"]
+    tpmkey["tpm2-tpmkey<br/>Key files"]
+    crypto["tpm2-crypto<br/>Cryptographic operations"]
+    protocol["tpm2-protocol<br/>Wire types and framing"]
 
-    classDef layer fill:#94a3b812,stroke:#94a3b870,rx:10,ry:10
-    classDef heading fill:none,stroke:none,font-weight:bold
-    classDef blue fill:#dbeafe,stroke:#6395d5,color:#173e70
-    classDef teal fill:#d4f4ec,stroke:#54a795,color:#154e48
-    classDef violet fill:#ebe5ff,stroke:#9983d0,color:#443178
-    classDef slate fill:#e7edf3,stroke:#8b98a5,color:#24374a
-    classDef inner rx:14px,ry:14px,padding-block:4px
-    classDef center display:block,min-width:10em,text-align:center
+    sh --> device & policy & vtpm & tpmkey
+    sh -->|serve| service
+    device & policy & vtpm --> crypto
+    crypto & service & tpmkey --> protocol
 
-    class entry,logic,primitives,wire layer
-    class entryTitle,servicesTitle,primitivesTitle,protocolTitle heading
-    class sh,service blue
-    class device,policy,vtpm teal
-    class crypto,tpmkey violet
-    class protocol slate
-    class entryTitle,servicesTitle,primitivesTitle,protocolTitle center
-    class sh,service,device,policy,vtpm,crypto,tpmkey,protocol center
-    class sh,service,device,policy,vtpm,crypto,tpmkey,protocol inner
+    classDef cli fill:#dbeafe,stroke:#6395d5,color:#173e70
+    classDef library fill:#d4f4ec,stroke:#54a795,color:#154e48
+    classDef shared fill:#ebe5ff,stroke:#9983d0,color:#443178
+    class sh cli
+    class device,service,policy,vtpm,tpmkey library
+    class crypto,protocol shared
 ```
 
-Rust libraries for the Trusted Platform Module (TPM) 2.0 and [tpm2sh(1)],
-a command-line utility for Linux, macOS and Windows.
+Arrows show selected crate dependencies.
 
 [tpm2sh] covers installation and the first commands. The [remote attestation
 example](crates/sh/examples/attestation) shows the client and verifier
