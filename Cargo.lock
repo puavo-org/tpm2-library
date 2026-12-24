@@ -1147,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "tpm2-crypto"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "openssl",
  "strum",
@@ -1158,7 +1158,7 @@ dependencies = [
 
 [[package]]
 name = "tpm2-device"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "hex",
  "log",
@@ -1173,7 +1173,7 @@ dependencies = [
 
 [[package]]
 name = "tpm2-policy-language"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "hex",
  "thiserror",
@@ -1183,11 +1183,11 @@ dependencies = [
 
 [[package]]
 name = "tpm2-protocol"
-version = "1.9.5"
+version = "1.9.6"
 
 [[package]]
 name = "tpm2-service"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "log",
  "rustix",
@@ -1199,7 +1199,7 @@ dependencies = [
 
 [[package]]
 name = "tpm2-tpmkey"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "pem",
  "rasn",
@@ -1210,7 +1210,7 @@ dependencies = [
 
 [[package]]
 name = "tpm2-vtpm"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "log",
  "tempfile",
@@ -1222,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "tpm2_cli"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "anyhow",
  "argh",
@@ -1236,7 +1236,7 @@ dependencies = [
 
 [[package]]
 name = "tpm2cd"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "anyhow",
  "argh",
@@ -1252,7 +1252,7 @@ dependencies = [
 
 [[package]]
 name = "tpm2sh"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "anyhow",
  "argh",
