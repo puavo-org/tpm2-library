@@ -148,8 +148,6 @@ Export a transient or persistent RSA or ECC public key as SubjectPublicKeyInfo.
 Use PEM by default or
 .B \-\-der
 for binary DER.
-.B \-O
-replaces an existing regular file atomically and rejects symbolic links.
 .TP
 .B read \-\-pcrs \fIselection\fR [\fB\-O\fI file\fR]
 Write unsigned PCR values to standard output or a new file in the same
@@ -522,11 +520,8 @@ is random. The command ignores device and environment settings and rejects
 and
 .BR \-A .
 .TP
-.BI "serve \-\-state " directory " (\-\-socket " path " [\-\-startup\-clear]" \
-" | \-\-vtpm\-proxy | \-\-pipe " name ") " \
-"[\-\-ca\-cert " file " \-\-ca\-key " file "] " \
-"[\-\-daemon [\-\-pid\-file " file "]] " profile
-Run the internal software TPM. Choose one endpoint supported by the host.
+.B serve
+Choose one endpoint supported by the host; see the synopsis for syntax.
 Read a KDL profile of up to 16 KiB, such as
 .IR crates/sh/examples/finineon/profile.kdl .
 The profile requires three blocks named after TPM2_GetCapability categories:
@@ -988,8 +983,6 @@ unless overridden by
 TPM character device path on Unix. Ignored if empty or if
 .B \-\-device
 is set.
-On Linux, the fallback is
-.IR /dev/tpmrm0 .
 .TP
 .B TPM2SH_VTPM
 Context directory to use when the command line omits
