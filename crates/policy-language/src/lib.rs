@@ -421,19 +421,28 @@ fn parse_digest(value: &str) -> Option<Tpm2bDigest> {
     Tpm2bDigest::try_from(&*digest).ok()
 }
 
+fn expect_token(
+    tokens: &mut Peekable<Tokens<'_>>,
+    expected: &Token<'_>,
+) -> Result<(), TpmPolicyError> {
+    match tokens.next().ok_or(TpmPolicyError::UnexpectedEnd)? {
+        token if &token == expected => Ok(()),
+        token => Err(TpmPolicyError::InvalidToken(token.to_string())),
+    }
+}
+
+fn expect_ident<'a>(tokens: &mut Peekable<Tokens<'a>>) -> Result<&'a str, TpmPolicyError> {
+    match tokens.next().ok_or(TpmPolicyError::UnexpectedEnd)? {
+        Token::Ident(ident) => Ok(ident),
+        token => Err(TpmPolicyError::InvalidToken(token.to_string())),
+    }
+}
+
 fn parse_pcr_call(
     tokens: &mut Peekable<Tokens<'_>>,
     context: &TpmPolicyContext,
 ) -> Result<TpmPolicyExpression, TpmPolicyError> {
-    match tokens.next() {
-        Some(Token::LParen) => {}
-        Some(actual_token) => {
-            return Err(TpmPolicyError::InvalidToken(actual_token.to_string()));
-        }
-        None => {
-            return Err(TpmPolicyError::UnexpectedEnd);
-        }
-    }
+    expect_token(tokens, &Token::LParen)?;
 
     let mut buf = Cow::Borrowed("");
     loop {
@@ -474,28 +483,11 @@ fn parse_pcr_call(
 fn parse_secret_call(
     tokens: &mut Peekable<Tokens<'_>>,
 ) -> Result<TpmPolicyExpression, TpmPolicyError> {
-    match tokens.next() {
-        Some(Token::LParen) => {}
-        Some(actual_token) => {
-            return Err(TpmPolicyError::InvalidToken(actual_token.to_string()));
-        }
-        None => {
-            return Err(TpmPolicyError::UnexpectedEnd);
-        }
-    }
-
-    let auth_handle = match tokens.next() {
-        Some(Token::Ident(s)) => parse_handle(s)?,
-        Some(token) => return Err(TpmPolicyError::InvalidToken(token.to_string())),
-        None => return Err(TpmPolicyError::UnexpectedEnd),
-    };
+    expect_token(tokens, &Token::LParen)?;
+    let auth_handle = parse_handle(expect_ident(tokens)?)?;
 
     let copy_ref = if tokens.next_if_eq(&Token::Comma).is_some() {
-        let ident = match tokens.next() {
-            Some(Token::Ident(s)) => s,
-            Some(token) => return Err(TpmPolicyError::InvalidToken(token.to_string())),
-            None => return Err(TpmPolicyError::UnexpectedEnd),
-        };
+        let ident = expect_ident(tokens)?;
         let digest = ident
             .strip_prefix("copy_ref:")
             .and_then(parse_digest)
@@ -505,15 +497,7 @@ fn parse_secret_call(
         None
     };
 
-    match tokens.next() {
-        Some(Token::RParen) => {}
-        Some(actual_token) => {
-            return Err(TpmPolicyError::InvalidToken(actual_token.to_string()));
-        }
-        None => {
-            return Err(TpmPolicyError::UnexpectedEnd);
-        }
-    }
+    expect_token(tokens, &Token::RParen)?;
 
     Ok(TpmPolicyExpression::Secret {
         auth_handle,
