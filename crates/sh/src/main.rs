@@ -41,17 +41,13 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 
 use std::{
-    collections::HashMap,
-    io::IsTerminal,
-    path::{Path, PathBuf},
-    process,
-    sync::atomic::Ordering,
+    collections::HashMap, io::IsTerminal, path::Path, process, sync::atomic::Ordering,
     time::Duration,
 };
 
 use indicatif::ProgressBar;
 pub use tpm2_cli::TEARDOWN;
-use tpm2_cli::{handle_signals, log_builder, parse_cli};
+use tpm2_cli::{env_path, handle_signals, log_builder, parse_cli};
 use tpm2_device::TpmDevice;
 #[cfg(windows)]
 use tpm2_device::TpmTbsDevice;
@@ -145,16 +141,12 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
         let auth = build_auth_map(cli.auth)?;
         let vtpm_dir = cli.vtpm.or_else(|| env_path("TPM2SH_VTPM"));
         #[cfg(unix)]
-        let device_path = cli.device.or_else(|| env_path("TPM2SH_DEVICE"));
-        #[cfg(target_os = "linux")]
-        let device_path = device_path.as_deref().unwrap_or(Path::new("/dev/tpmrm0"));
-        #[cfg(all(unix, not(target_os = "linux")))]
-        let device_path = device_path.as_deref().context(UsageError(
+        let path = tpm2_cli::device_path(cli.device, "TPM2SH_DEVICE").context(UsageError(
             "specify a TPM device with --device or TPM2SH_DEVICE",
         ))?;
         #[cfg(unix)]
         let mut device = TpmDevice::new(Box::new(
-            tpm2_cli::open_transport(device_path).map_err(device_err)?,
+            tpm2_cli::open_transport(&path).map_err(device_err)?,
         ));
         #[cfg(windows)]
         let mut device = TpmDevice::new(match cli.pipe.as_deref() {
@@ -172,11 +164,6 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     })
 }
 
-fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-}
 fn run_task(
     command: &dyn Task,
     device: Option<&mut TpmDevice>,

@@ -10,7 +10,11 @@ mod primary;
 use anyhow::{Context, Result};
 use argh::{EarlyExit, FromArgs};
 pub use primary::{default_symmetric, storage_primary_template};
-use std::{path::Path, process, sync::atomic::Ordering};
+use std::{
+    path::{Path, PathBuf},
+    process,
+    sync::atomic::Ordering,
+};
 use zeroize::Zeroizing;
 
 /// A global flag to signal graceful teardown of the application.
@@ -99,6 +103,22 @@ pub fn check_backend() -> Result<()> {
     #[cfg(feature = "aws-lc-fips")]
     anyhow::ensure!(openssl::fips::enabled(), "AWS-LC FIPS mode is not active");
     Ok(())
+}
+
+/// Read a nonempty path from the environment without requiring UTF-8.
+#[must_use]
+pub fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Resolve an explicit device path, an environment override or the Linux default.
+#[cfg(unix)]
+#[must_use]
+pub fn device_path(path: Option<PathBuf>, env: &str) -> Option<PathBuf> {
+    path.or_else(|| env_path(env))
+        .or_else(|| cfg!(target_os = "linux").then(|| PathBuf::from("/dev/tpmrm0")))
 }
 
 /// Open an interruptible TPM device.

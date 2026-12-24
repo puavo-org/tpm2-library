@@ -83,15 +83,8 @@ fn main() -> Result<()> {
     );
     #[cfg(unix)]
     let transport = {
-        let path = opts.device.or_else(|| {
-            std::env::var_os("TPM2CD_DEVICE")
-                .filter(|p| !p.is_empty())
-                .map(PathBuf::from)
-        });
-        #[cfg(target_os = "linux")]
-        let path = path.unwrap_or_else(|| PathBuf::from("/dev/tpmrm0"));
-        #[cfg(not(target_os = "linux"))]
-        let path = path.context("specify --device or TPM2CD_DEVICE")?;
+        let path = tpm2_cli::device_path(opts.device, "TPM2CD_DEVICE")
+            .context("specify --device or TPM2CD_DEVICE")?;
         tpm2_cli::open_transport(&path).with_context(|| path.display().to_string())?
     };
     #[cfg(windows)]
