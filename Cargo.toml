@@ -30,7 +30,7 @@ pem = "4.0"
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3.10"
 thiserror = "2"
-tpm2-cli = { version = "1.9.5", path = "crates/cli", default-features = false }
+tpm2-cli = { package = "tpm2_cli", version = "1.9.5", path = "crates/cli", default-features = false }
 tpm2-crypto = { version = "1.9.5", path = "crates/crypto", default-features = false }
 tpm2-device = { version = "1.9.5", path = "crates/device", default-features = false }
 tpm2-policy-language = { version = "1.9.5", path = "crates/policy-language", default-features = false }

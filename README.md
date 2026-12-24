@@ -13,7 +13,7 @@ config:
 flowchart TB
     sh("tpm2sh<br/>Command line")
     cd("tpm2cd<br/>OpenPGP card")
-    app["tpm2-cli<br/>Application support"]
+    app["tpm2_cli<br/>Application support"]
     device["tpm2-device<br/>Commands and sessions"]
     service["tpm2-service<br/>Backend dispatch"]
     policy["tpm2-policy-language<br/>Policy compiler"]
@@ -56,7 +56,7 @@ internal software TPM for QEMU or the Linux vTPM proxy.
 | [tpm2-policy-language] | Policy expressions, command lists, and digests      |
 | [tpm2-tpmkey]          | PEM and DER encodings of ASN.1 TPMKey files         |
 | [tpm2-vtpm]            | Virtual handles for saved object contexts           |
-| [tpm2-cli]             | Argument parsing, logging, signals and TPM access   |
+| [tpm2_cli]             | Argument parsing, logging, signals and TPM access   |
 
 `tpm2-protocol` and both `tpm2-service` dispatch APIs need only `core`.
 The caller drives the polling API. Only the host adapters require `std`.
@@ -119,7 +119,7 @@ address.
 
 ## License
 
-`tpm2sh`, `tpm2cd` and `tpm2-cli` use `GPL-2.0-or-later`. The other crates
+`tpm2sh`, `tpm2cd` and `tpm2_cli` use `GPL-2.0-or-later`. The other crates
 use `MIT OR Apache-2.0`.
 
 [tpm2-protocol]: crates/protocol
@@ -129,7 +129,7 @@ use `MIT OR Apache-2.0`.
 [tpm2-policy-language]: crates/policy-language
 [tpm2-tpmkey]: crates/tpmkey
 [tpm2-vtpm]: crates/vtpm
-[tpm2-cli]: crates/cli
+[tpm2_cli]: crates/cli
 [tpm2cd]: crates/cd
 [tpm2sh]: crates/sh
 [tpm2sh(1)]: man/man1/tpm2sh.1

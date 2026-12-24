@@ -1146,20 +1146,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tpm2-cli"
-version = "1.9.5"
-dependencies = [
- "anyhow",
- "argh",
- "ctrlc",
- "env_logger",
- "openssl",
- "tpm2-device",
- "tpm2-protocol",
- "zeroize",
-]
-
-[[package]]
 name = "tpm2-crypto"
 version = "1.9.5"
 dependencies = [
@@ -1235,6 +1221,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tpm2_cli"
+version = "1.9.5"
+dependencies = [
+ "anyhow",
+ "argh",
+ "ctrlc",
+ "env_logger",
+ "openssl",
+ "tpm2-device",
+ "tpm2-protocol",
+ "zeroize",
+]
+
+[[package]]
 name = "tpm2cd"
 version = "1.9.5"
 dependencies = [
@@ -1243,10 +1243,10 @@ dependencies = [
  "hex",
  "log",
  "openssl",
- "tpm2-cli",
  "tpm2-device",
  "tpm2-protocol",
  "tpm2-tpmkey",
+ "tpm2_cli",
  "zeroize",
 ]
 
@@ -1276,7 +1276,6 @@ dependencies = [
  "strum",
  "tabled",
  "tempfile",
- "tpm2-cli",
  "tpm2-crypto",
  "tpm2-device",
  "tpm2-policy-language",
@@ -1284,6 +1283,7 @@ dependencies = [
  "tpm2-service",
  "tpm2-tpmkey",
  "tpm2-vtpm",
+ "tpm2_cli",
  "windows-sys 0.101.0",
  "x509-cert",
  "zeroize",
