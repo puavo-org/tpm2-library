@@ -64,11 +64,8 @@ The caller drives the polling API. Only the host adapters require `std`.
 ## Build
 
 Run `make` with Rust 1.95 or later, `pkg-config`, and the OpenSSL development
-files. Build the library documentation with `cargo doc --workspace --no-deps`.
-For EK certificate discovery, `tpm2sh` uses libcurl for HTTP and HTTPS and
-validates the downloaded certificates and revocation data separately. On
-Linux it requires the libcurl shared library built with OpenSSL and its
-development files.
+files. See [tpm2sh] for Linux libcurl requirements. Build the library
+documentation with `cargo doc --workspace --no-deps`.
 
 To use AWS-LC instead of OpenSSL for TPM operations on Linux, run:
 
