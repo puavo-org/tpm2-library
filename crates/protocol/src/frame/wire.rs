@@ -276,34 +276,9 @@ impl TpmCommand {
         }
 
         let after_handles = &self.0[after_handles_start..];
-
-        if after_handles.len() < size_of::<u32>() {
-            return Err(TpmError::UnexpectedEnd {
-                offset: after_handles_start,
-                needed: size_of::<u32>(),
-                available: after_handles.len(),
-            });
-        }
-
-        let auth_size = read_u32(after_handles, 0) as usize;
-        let auth_start = size_of::<u32>();
-        let auth_end = auth_start
-            .checked_add(auth_size)
-            .ok_or(TpmError::IntegerTooLarge {
-                offset: after_handles_start,
-                value: crate::tpm_value(auth_size),
-            })?;
-
-        if after_handles.len() < auth_end {
-            return Err(TpmError::UnexpectedEnd {
-                offset: after_handles_start + auth_start,
-                needed: auth_size,
-                available: after_handles.len().saturating_sub(auth_start),
-            });
-        }
-
-        let auth_start = after_handles_start + auth_start;
-        let auth_end = after_handles_start + auth_end;
+        let (auth, _) = split_u32_prefixed_section(after_handles, after_handles_start)?;
+        let auth_start = after_handles_start + size_of::<u32>();
+        let auth_end = auth_start + auth.len();
 
         Ok((auth_start..auth_end, auth_end..self.0.len()))
     }
@@ -336,30 +311,7 @@ impl TpmCommand {
 
         if tag == TpmSt::Sessions {
             let after_handles = &body[handle_area_size..];
-            if after_handles.len() < size_of::<u32>() {
-                return Err(TpmError::UnexpectedEnd {
-                    offset: HEADER_SIZE + handle_area_size,
-                    needed: size_of::<u32>(),
-                    available: after_handles.len(),
-                });
-            }
-
-            let auth_size = read_u32(after_handles, 0) as usize;
-            let auth_end =
-                size_of::<u32>()
-                    .checked_add(auth_size)
-                    .ok_or(TpmError::IntegerTooLarge {
-                        offset: HEADER_SIZE + handle_area_size,
-                        value: crate::tpm_value(auth_size),
-                    })?;
-
-            if after_handles.len() < auth_end {
-                return Err(TpmError::UnexpectedEnd {
-                    offset: HEADER_SIZE + handle_area_size + size_of::<u32>(),
-                    needed: auth_size,
-                    available: after_handles.len().saturating_sub(size_of::<u32>()),
-                });
-            }
+            split_u32_prefixed_section(after_handles, HEADER_SIZE + handle_area_size)?;
         }
 
         Ok(())
@@ -580,32 +532,8 @@ impl TpmResponse {
         if tag != TpmSt::Sessions {
             return Ok((after_handles, &[]));
         }
-        if after_handles.len() < size_of::<u32>() {
-            return Err(TpmError::UnexpectedEnd {
-                offset: HEADER_SIZE + handle_area_size,
-                needed: size_of::<u32>(),
-                available: after_handles.len(),
-            });
-        }
 
-        let params_len = read_u32(after_handles, 0) as usize;
-        let sessions_start =
-            size_of::<u32>()
-                .checked_add(params_len)
-                .ok_or(TpmError::IntegerTooLarge {
-                    offset: HEADER_SIZE + handle_area_size,
-                    value: crate::tpm_value(params_len),
-                })?;
-
-        if after_handles.len() < sessions_start {
-            return Err(TpmError::UnexpectedEnd {
-                offset: HEADER_SIZE + handle_area_size + size_of::<u32>(),
-                needed: params_len,
-                available: after_handles.len().saturating_sub(size_of::<u32>()),
-            });
-        }
-
-        Ok(after_handles[size_of::<u32>()..].split_at(params_len))
+        split_u32_prefixed_section(after_handles, HEADER_SIZE + handle_area_size)
     }
 
     /// Reconstructs an owned body from a successful response.
@@ -780,6 +708,34 @@ fn handle_area_size(handles: usize, offset: usize) -> TpmResult<usize> {
             offset,
             value: crate::tpm_value(handles),
         })
+}
+
+fn split_u32_prefixed_section(buf: &[u8], offset: usize) -> TpmResult<(&[u8], &[u8])> {
+    let prefix_len = size_of::<u32>();
+    if buf.len() < prefix_len {
+        return Err(TpmError::UnexpectedEnd {
+            offset,
+            needed: prefix_len,
+            available: buf.len(),
+        });
+    }
+
+    let len = read_u32(buf, 0) as usize;
+    let end = prefix_len
+        .checked_add(len)
+        .ok_or(TpmError::IntegerTooLarge {
+            offset,
+            value: crate::tpm_value(len),
+        })?;
+    let Some((prefixed, rest)) = buf.split_at_checked(end) else {
+        return Err(TpmError::UnexpectedEnd {
+            offset: offset + prefix_len,
+            needed: len,
+            available: buf.len() - prefix_len,
+        });
+    };
+
+    Ok((&prefixed[prefix_len..], rest))
 }
 
 fn frame_prefix_size(buf: &[u8]) -> TpmResult<usize> {

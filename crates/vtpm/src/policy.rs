@@ -406,16 +406,14 @@ pub(crate) fn vtpm_unmarshal_policy_list(
         let (len_u32, tail_next) = TpmUint32::unmarshal(tail_next).map_err(VtpmError::Unmarshal)?;
         let len = len_u32.value() as usize;
 
-        if tail_next.len() < len {
+        let Some((body, rest)) = tail_next.split_at_checked(len) else {
             return Err(VtpmError::Unmarshal(TpmError::UnexpectedEnd {
                 offset: buffer.len() - tail_next.len(),
                 needed: len,
                 available: tail_next.len(),
             }));
-        }
-
-        let (body, tail_next) = tail_next.split_at(len);
-        tail = tail_next;
+        };
+        tail = rest;
 
         policy.push(VtpmPolicyCommand::from_parts(cc, body, alg)?);
     }
