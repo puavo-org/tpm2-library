@@ -152,18 +152,21 @@ pub(crate) fn write_hex(writer: &mut dyn Write, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn write_hex_line(writer: &mut dyn Write, data: &[u8]) -> Result<()> {
+    write_hex(writer, data)?;
+    Ok(writeln!(writer)?)
+}
+
 pub(crate) fn write_secret(
     writer: &mut dyn Write,
     output: Option<&Path>,
     data: &[u8],
 ) -> Result<()> {
-    if output.is_some() {
-        write_binary(writer, output, data)?;
+    if let Some(path) = output {
+        write_new(path, &[data])
     } else {
-        write_hex(writer, data)?;
-        writeln!(writer)?;
+        write_hex_line(writer, data)
     }
-    Ok(())
 }
 
 /// Writes the key in PEM format to `output`, or to `writer` if no path is set.

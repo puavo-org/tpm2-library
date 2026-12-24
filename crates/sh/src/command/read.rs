@@ -7,7 +7,7 @@ use crate::{
     command::print_table,
     error::device_err,
     handle::{ReadHandle, persistent_hierarchy},
-    io::{KeyOutput, write_binary, write_hex},
+    io::{KeyOutput, write_binary, write_hex_line},
     pcr::PcrSelection,
     task::{TaskContext, TaskState},
 };
@@ -445,12 +445,10 @@ impl Read {
                 std::mem::take(&mut *cert_bytes),
             ));
             writeln!(writer, "{pem_cert}")?;
+            Ok(())
         } else {
-            write_hex(writer, &cert_bytes)?;
-            writeln!(writer)?;
+            write_hex_line(writer, &cert_bytes)
         }
-
-        Ok(())
     }
 
     fn fetch_nv_details(
