@@ -470,7 +470,7 @@ impl VtpmCache {
         handles: HashMap<Tpm2bName, TpmHandle>,
     ) -> Result<Self, VtpmError> {
         for handle in handles.values() {
-            Self::check_persistent(*handle)?;
+            Self::check_handle_type(*handle, TpmHt::Persistent)?;
         }
 
         // Anchor the path before locking without resolving symlinks.
@@ -555,8 +555,7 @@ impl VtpmCache {
     fn check_snapshot(snapshot: &HashMap<TpmHandle, Tpm2bName>) -> Result<(), VtpmError> {
         snapshot
             .keys()
-            .copied()
-            .try_for_each(Self::check_persistent)
+            .try_for_each(|&handle| Self::check_handle_type(handle, TpmHt::Persistent))
     }
 
     fn apply_snapshot(&mut self, snapshot: HashMap<TpmHandle, Tpm2bName>) -> Result<(), VtpmError> {
@@ -586,9 +585,9 @@ impl VtpmCache {
         Ok(())
     }
 
-    fn check_persistent(handle: TpmHandle) -> Result<(), VtpmError> {
+    fn check_handle_type(handle: TpmHandle, expected: TpmHt) -> Result<(), VtpmError> {
         let ht = handle.as_bytes()[0];
-        if ht != TpmHt::Persistent.value() {
+        if ht != expected.value() {
             return Err(VtpmError::InvalidHandleType(ht));
         }
         Ok(())
@@ -877,10 +876,7 @@ impl VtpmCache {
     /// record fails. The record is forgotten even if deletion fails, so
     /// teardown cannot write it back.
     pub fn rollback_transient(&mut self, handle: TpmHandle) -> Result<(), VtpmError> {
-        let ht = handle.as_bytes()[0];
-        if ht != TpmHt::Transient.value() {
-            return Err(VtpmError::InvalidHandleType(ht));
-        }
+        Self::check_handle_type(handle, TpmHt::Transient)?;
         // A newly saved record is dirty until its file is installed.
         let dirty = self.dirty.contains(&handle);
         if let Some(record) = self.forget_record(handle)
@@ -912,7 +908,7 @@ impl VtpmCache {
         parent_public: TpmtPublic,
         policy: Vec<VtpmPolicyCommand>,
     ) -> Result<(), VtpmError> {
-        Self::check_persistent(handle)?;
+        Self::check_handle_type(handle, TpmHt::Persistent)?;
 
         let key = VtpmKey::new(
             handle,
@@ -953,10 +949,7 @@ impl VtpmCache {
         transient: TpmHandle,
         persistent: TpmHandle,
     ) -> Result<(), VtpmError> {
-        let ht = transient.as_bytes()[0];
-        if ht != TpmHt::Transient.value() {
-            return Err(VtpmError::InvalidHandleType(ht));
-        }
+        Self::check_handle_type(transient, TpmHt::Transient)?;
         let key = self
             .find_by_handle(transient)
             .ok_or(VtpmError::HandleNotFound(transient))?;
