@@ -235,6 +235,7 @@ fn parse_tpml_pcr_selection_str(
             .ok_or(TpmPolicyError::InvalidPcrSelection)?;
 
         let alg = alg_str
+            .trim()
             .parse::<TpmHash>()
             .map_err(|_| TpmPolicyError::InvalidPcrDigestAlgorithm)?;
 
@@ -245,6 +246,7 @@ fn parse_tpml_pcr_selection_str(
         let mut pcr_select_bytes = [0; TPM_PCR_SELECT_MAX as usize];
         for index in indices_str.split(',') {
             let pcr_index = index
+                .trim()
                 .parse::<usize>()
                 .map_err(|_| TpmPolicyError::InvalidPcrSelection)?;
             if pcr_index >= context.pcr_count {
@@ -433,12 +435,17 @@ fn parse_pcr_call(
         }
     }
 
-    // Cow borrows the first token and allocates only when joining tokens.
     let mut buf = Cow::Borrowed("");
     loop {
         match tokens.next() {
             Some(Token::RParen) => break,
-            Some(Token::Ident(s)) => buf += s,
+            Some(Token::Ident(s)) => {
+                // Keep whitespace-separated tokens from merging into one value.
+                if !buf.is_empty() {
+                    buf += " ";
+                }
+                buf += s;
+            }
             Some(Token::Comma) => buf += ",",
             Some(tok @ (Token::And | Token::Or | Token::LParen)) => {
                 return Err(TpmPolicyError::InvalidToken(tok.to_string()));
@@ -449,7 +456,7 @@ fn parse_pcr_call(
 
     if let Some((selection_part, digest_part)) = buf.rsplit_once(':')
         && let Ok(selections) = parse_tpml_pcr_selection_str(selection_part, context)
-        && let Some(digest) = parse_digest(digest_part)
+        && let Some(digest) = parse_digest(digest_part.trim())
     {
         return Ok(TpmPolicyExpression::Pcr {
             selections,
