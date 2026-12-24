@@ -34,6 +34,54 @@ macro_rules! tpm_struct {
         }
     };
 
+    (@frame_impls $name:ident, $cc:expr, $count:literal { $(pub $param_field:ident: $param_type:ty),* }) => {
+        impl $crate::frame::TpmHeader for $name {
+            const CC: $crate::data::TpmCc = $cc;
+            const HANDLES: usize = $count;
+        }
+
+        impl $crate::frame::TpmFrame for $name {
+            fn cc(&self) -> $crate::data::TpmCc {
+                Self::CC
+            }
+            fn handles(&self) -> usize {
+                Self::HANDLES
+            }
+        }
+
+        impl $crate::TpmSized for $name {
+            const SIZE: usize = (Self::HANDLES * <$crate::basic::TpmHandle>::SIZE) $(+ <$param_type>::SIZE)*;
+            fn len(&self) -> usize {
+                (self.handles.len() * <$crate::basic::TpmHandle>::SIZE) $(+ $crate::TpmSized::len(&self.$param_field))*
+            }
+        }
+
+        impl $crate::TpmMarshal for $name {
+            fn marshal(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
+                <Self as $crate::frame::TpmMarshalBody>::marshal_handles(self, writer)?;
+                <Self as $crate::frame::TpmMarshalBody>::marshal_parameters(self, writer)
+            }
+        }
+
+        impl $crate::frame::TpmMarshalBody for $name {
+            #[allow(unused_variables)]
+            fn marshal_handles(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
+                for handle in &self.handles {
+                    $crate::TpmMarshal::marshal(handle, writer)?;
+                }
+                Ok(())
+            }
+
+            #[allow(unused_variables)]
+            fn marshal_parameters(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
+                $($crate::TpmMarshal::marshal(&self.$param_field, writer)?;)*
+                Ok(())
+            }
+        }
+
+        $crate::tpm_struct!(@unmarshal_body $name, $count { $(pub $param_field: $param_type),* });
+    };
+
     (@wire_field_methods [$($prev_type:ty,)*], pub $field_name:ident: $field_type:ty $(, pub $rest_field:ident: $rest_type:ty)* $(,)?) => {
         /// Returns a borrowed field view.
         ///
@@ -82,11 +130,6 @@ macro_rules! tpm_struct {
             )*
         }
 
-        impl $crate::frame::TpmHeader for $name {
-            const CC: $crate::data::TpmCc = $cc;
-            const HANDLES: usize = $count;
-        }
-
         impl $name {
             /// Casts a command frame into a typed wire view for this command.
             ///
@@ -125,53 +168,13 @@ macro_rules! tpm_struct {
             }
         }
 
-        impl $crate::frame::TpmFrame for $name {
-            fn cc(&self) -> $crate::data::TpmCc {
-                Self::CC
-            }
-            fn handles(&self) -> usize {
-                Self::HANDLES
-            }
-        }
-
         impl AsRef<[$crate::basic::TpmHandle]> for $name {
             fn as_ref(&self) -> &[$crate::basic::TpmHandle] {
                 &self.handles
             }
         }
 
-        impl $crate::TpmSized for $name {
-            const SIZE: usize = (Self::HANDLES * <$crate::basic::TpmHandle>::SIZE) $(+ <$param_type>::SIZE)*;
-            fn len(&self) -> usize {
-                (self.handles.len() * <$crate::basic::TpmHandle>::SIZE) $(+ $crate::TpmSized::len(&self.$param_field))*
-            }
-        }
-
-        impl $crate::TpmMarshal for $name {
-            #[allow(unused_variables)]
-            fn marshal(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
-                <Self as $crate::frame::TpmMarshalBody>::marshal_handles(self, writer)?;
-                <Self as $crate::frame::TpmMarshalBody>::marshal_parameters(self, writer)
-            }
-        }
-
-        impl $crate::frame::TpmMarshalBody for $name {
-            #[allow(unused_variables)]
-            fn marshal_handles(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
-                for handle in &self.handles {
-                    $crate::TpmMarshal::marshal(handle, writer)?;
-                }
-                Ok(())
-            }
-
-            #[allow(unused_variables)]
-            fn marshal_parameters(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
-                $($crate::TpmMarshal::marshal(&self.$param_field, writer)?;)*
-                Ok(())
-            }
-        }
-
-        $crate::tpm_struct!(@unmarshal_body $name, $count { $(pub $param_field: $param_type),* });
+        $crate::tpm_struct!(@frame_impls $name, $cc, $count { $(pub $param_field: $param_type),* });
     };
 
     (
@@ -196,11 +199,6 @@ macro_rules! tpm_struct {
             )*
         }
 
-        impl $crate::frame::TpmHeader for $name {
-            const CC: $crate::data::TpmCc = $cc;
-            const HANDLES: usize = $count;
-        }
-
         impl $name {
             /// Casts a response frame into a typed wire view for this response.
             ///
@@ -223,45 +221,7 @@ macro_rules! tpm_struct {
             }
         }
 
-        impl $crate::frame::TpmFrame for $name {
-            fn cc(&self) -> $crate::data::TpmCc {
-                Self::CC
-            }
-            fn handles(&self) -> usize {
-                Self::HANDLES
-            }
-        }
-
-        impl $crate::frame::TpmMarshalBody for $name {
-            #[allow(unused_variables)]
-            fn marshal_handles(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
-                for handle in &self.handles {
-                    $crate::TpmMarshal::marshal(handle, writer)?;
-                }
-                Ok(())
-            }
-            #[allow(unused_variables)]
-            fn marshal_parameters(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
-                $($crate::TpmMarshal::marshal(&self.$param_field, writer)?;)*
-                Ok(())
-            }
-        }
-
-        $crate::tpm_struct!(@unmarshal_body $name, $count { $(pub $param_field: $param_type),* });
-
-        impl $crate::TpmSized for $name {
-            const SIZE: usize = (Self::HANDLES * <$crate::basic::TpmHandle>::SIZE) $(+ <$param_type>::SIZE)*;
-            fn len(&self) -> usize {
-                (self.handles.len() * <$crate::basic::TpmHandle>::SIZE) $(+ $crate::TpmSized::len(&self.$param_field))*
-            }
-        }
-
-        impl $crate::TpmMarshal for $name {
-            fn marshal(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
-                <Self as $crate::frame::TpmMarshalBody>::marshal_handles(self, writer)?;
-                <Self as $crate::frame::TpmMarshalBody>::marshal_parameters(self, writer)
-            }
-        }
+        $crate::tpm_struct!(@frame_impls $name, $cc, $count { $(pub $param_field: $param_type),* });
     };
 
     (
