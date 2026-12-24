@@ -80,10 +80,7 @@ impl TryFrom<TpmKeyCommandAsn1<PolicyOctets<Vec<u8>>>> for TpmKeyPolicyCommand {
     fn try_from(val: TpmKeyCommandAsn1<PolicyOctets<Vec<u8>>>) -> Result<Self, Self::Error> {
         let cc = TpmCc::try_from(val.command_code)
             .map_err(|_| TpmKeyError::InvalidCc(val.command_code))?;
-
-        if !tpm_is_policy_cc(cc) {
-            return Err(TpmKeyError::InvalidCc(val.command_code));
-        }
+        validate_policy_cc(cc)?;
 
         Ok(Self {
             cc,
@@ -92,9 +89,9 @@ impl TryFrom<TpmKeyCommandAsn1<PolicyOctets<Vec<u8>>>> for TpmKeyPolicyCommand {
     }
 }
 
-/// Returns `true` when `cc` is a policy command allowed in a TPMKEY policy.
-pub(crate) fn tpm_is_policy_cc(cc: TpmCc) -> bool {
-    matches!(
+/// Checks whether `cc` is allowed in a TPMKEY policy.
+pub(crate) fn validate_policy_cc(cc: TpmCc) -> Result<(), TpmKeyError> {
+    if matches!(
         cc,
         TpmCc::PolicyNv
             | TpmCc::PolicySecret
@@ -120,7 +117,11 @@ pub(crate) fn tpm_is_policy_cc(cc: TpmCc) -> bool {
             | TpmCc::PolicyCapability
             | TpmCc::PolicyParameters
             | TpmCc::PolicyTransportSpdm
-    )
+    ) {
+        Ok(())
+    } else {
+        Err(TpmKeyError::InvalidCc(cc.value()))
+    }
 }
 
 impl<'a> From<&'a TpmKeyPolicyCommand> for TpmKeyCommandAsn1<PolicyOctets<&'a [u8]>> {

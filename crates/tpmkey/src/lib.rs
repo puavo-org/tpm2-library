@@ -411,9 +411,7 @@ impl TpmKeyFile {
             .iter()
             .chain(branches.flat_map(TpmKeyAuthPolicy::policy))
         {
-            if !tpm_is_policy_cc(command.cc()) {
-                return Err(TpmKeyError::InvalidCc(command.cc().value()));
-            }
+            validate_policy_cc(command.cc())?;
         }
 
         let asn1 = self.to_asn1();
