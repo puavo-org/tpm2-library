@@ -1235,6 +1235,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tpm2cd"
+version = "1.9.4"
+dependencies = [
+ "anyhow",
+ "argh",
+ "hex",
+ "log",
+ "openssl",
+ "tpm2-cli",
+ "tpm2-device",
+ "tpm2-protocol",
+ "tpm2-tpmkey",
+ "zeroize",
+]
+
+[[package]]
 name = "tpm2sh"
 version = "1.9.4"
 dependencies = [

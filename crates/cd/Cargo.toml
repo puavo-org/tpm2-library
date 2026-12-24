@@ -1,0 +1,27 @@
+[package]
+authors.workspace = true
+description = "TPM-backed virtual OpenPGP card"
+edition.workspace = true
+license = "GPL-2.0-or-later"
+name = "tpm2cd"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[features]
+default = ["openssl"]
+openssl = ["tpm2-cli/openssl", "tpm2-device/openssl"]
+aws-lc = ["tpm2-cli/aws-lc", "tpm2-device/aws-lc"]
+aws-lc-fips = ["tpm2-cli/aws-lc-fips", "tpm2-device/aws-lc-fips"]
+
+[dependencies]
+anyhow.workspace = true
+argh.workspace = true
+hex.workspace = true
+log.workspace = true
+openssl.workspace = true
+tpm2-cli.workspace = true
+tpm2-device.workspace = true
+tpm2-protocol.workspace = true
+tpm2-tpmkey.workspace = true
+zeroize.workspace = true

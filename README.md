@@ -1,7 +1,7 @@
 # TPM 2.0 library crates
 
-Rust libraries for the Trusted Platform Module (TPM) 2.0 and [tpm2sh(1)],
-a command-line utility for Linux, macOS and Windows.
+Rust libraries for the Trusted Platform Module (TPM) 2.0, [tpm2sh(1)] and
+[tpm2cd], a virtual OpenPGP card for Linux, macOS and Windows.
 
 ```mermaid
 ---
@@ -12,6 +12,7 @@ config:
 ---
 flowchart TB
     sh("tpm2sh<br/>Command line")
+    cd("tpm2cd<br/>OpenPGP card")
     app["tpm2-cli<br/>Application support"]
     device["tpm2-device<br/>Commands and sessions"]
     service["tpm2-service<br/>Backend dispatch"]
@@ -22,7 +23,8 @@ flowchart TB
     protocol["tpm2-protocol<br/>Wire types and framing"]
 
     sh --> device & policy & vtpm & tpmkey
-    sh --> app
+    sh & cd --> app
+    cd --> device & tpmkey
     app --> device
     sh -->|serve| service
     device & policy & vtpm --> crypto
@@ -31,7 +33,7 @@ flowchart TB
     classDef cli fill:#dbeafe,stroke:#6395d5,color:#173e70
     classDef library fill:#d4f4ec,stroke:#54a795,color:#154e48
     classDef shared fill:#ebe5ff,stroke:#9983d0,color:#443178
-    class sh cli
+    class sh,cd cli
     class app,device,service,policy,vtpm,tpmkey library
     class crypto,protocol shared
 ```
@@ -115,8 +117,8 @@ address.
 
 ## License
 
-`tpm2sh` and `tpm2-cli` use `GPL-2.0-or-later`. The other crates use
-`MIT OR Apache-2.0`.
+`tpm2sh`, `tpm2cd` and `tpm2-cli` use `GPL-2.0-or-later`. The other crates
+use `MIT OR Apache-2.0`.
 
 [tpm2-protocol]: crates/protocol
 [tpm2-device]: crates/device
@@ -126,6 +128,7 @@ address.
 [tpm2-tpmkey]: crates/tpmkey
 [tpm2-vtpm]: crates/vtpm
 [tpm2-cli]: crates/cli
+[tpm2cd]: crates/cd
 [tpm2sh]: crates/sh
 [tpm2sh(1)]: man/man1/tpm2sh.1
 [prs]: https://github.com/puavo-org/tpm2-library/pulls
