@@ -94,7 +94,7 @@ use tpm2_protocol::{
         TpmContextLoadResponse, TpmContextSaveCommand, TpmContextSaveResponse,
         TpmFlushContextCommand, TpmFrame, TpmGetCapabilityCommand, TpmGetCapabilityResponse,
         TpmReadPublicCommand, TpmReadPublicResponse, TpmResponse, TpmResponseOutcome,
-        TpmResponseView, TpmStartAuthSessionCommand, TpmStartAuthSessionResponse,
+        TpmResponseView, TpmStartAuthSessionCommand, TpmStartAuthSessionResponse, TpmUnmarshalBody,
         tpm_marshal_command,
     },
 };
@@ -275,6 +275,15 @@ impl TpmDevice {
         sessions: &[TpmsAuthCommand],
     ) -> Result<&TpmResponse, TpmDeviceError> {
         self.exchange(command, sessions, |_| Ok(()))
+    }
+
+    fn transmit_no_sessions<R: TpmUnmarshalBody>(
+        &mut self,
+        command: &impl TpmFrame,
+    ) -> Result<R, TpmDeviceError> {
+        self.transmit(command, Self::NO_SESSIONS)?
+            .unmarshal::<R>()
+            .map_err(TpmDeviceError::Unmarshal)
     }
 
     /// Transmits a command with one authorization and checks its response.
@@ -597,10 +606,7 @@ impl TpmDevice {
             handles: [],
         };
 
-        let response = self.transmit(&cmd, Self::NO_SESSIONS)?;
-        let body = response
-            .unmarshal::<TpmGetCapabilityResponse>()
-            .map_err(TpmDeviceError::Unmarshal)?;
+        let body = self.transmit_no_sessions::<TpmGetCapabilityResponse>(&cmd)?;
 
         Ok((body.more_data.into(), body.capability_data))
     }
@@ -639,10 +645,7 @@ impl TpmDevice {
         handle: TpmHandle,
     ) -> Result<(TpmtPublic, Tpm2bName), TpmDeviceError> {
         let cmd = TpmReadPublicCommand { handles: [handle] };
-        let response = self.transmit(&cmd, Self::NO_SESSIONS)?;
-        let body = response
-            .unmarshal::<TpmReadPublicResponse>()
-            .map_err(TpmDeviceError::Unmarshal)?;
+        let body = self.transmit_no_sessions::<TpmReadPublicResponse>(&cmd)?;
 
         Ok((body.out_public.inner, body.name))
     }
@@ -686,10 +689,7 @@ impl TpmDevice {
         let cmd = TpmContextSaveCommand {
             handles: [save_handle],
         };
-        let response = self.transmit(&cmd, Self::NO_SESSIONS)?;
-        let body = response
-            .unmarshal::<TpmContextSaveResponse>()
-            .map_err(TpmDeviceError::Unmarshal)?;
+        let body = self.transmit_no_sessions::<TpmContextSaveResponse>(&cmd)?;
 
         Ok(body.context)
     }
@@ -1033,10 +1033,7 @@ impl<S> TpmSessionBuilder<S> {
             handles: [self.tpm_key, self.bind],
         };
 
-        let response = device.transmit(&cmd, TpmDevice::NO_SESSIONS)?;
-        let body = response
-            .unmarshal::<TpmStartAuthSessionResponse>()
-            .map_err(TpmDeviceError::Unmarshal)?;
+        let body = device.transmit_no_sessions::<TpmStartAuthSessionResponse>(&cmd)?;
         let [handle] = body.handles;
         let nonce_tpm = body.nonce_tpm;
 
