@@ -128,40 +128,39 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
         return selftest.run();
     }
 
-    command.dispatch(|command| {
-        let mut stdout = std::io::stdout();
-        let is_tty = stdout.is_terminal();
-        ensure!(
-            !is_tty || !command.requires_redirected_stdout(),
-            "refusing to write binary data to a terminal; use -O or redirect stdout"
-        );
-        if command.is_local() {
-            return run_task(command, None, None, HashMap::new(), &mut stdout, is_tty);
-        }
-        let auth = build_auth_map(cli.auth)?;
-        let vtpm_dir = cli.vtpm.or_else(|| env_path("TPM2SH_VTPM"));
-        #[cfg(unix)]
-        let path = tpm2_cli::device_path(cli.device, "TPM2SH_DEVICE").context(UsageError(
-            "specify a TPM device with --device or TPM2SH_DEVICE",
-        ))?;
-        #[cfg(unix)]
-        let mut device = TpmDevice::new(Box::new(
-            tpm2_cli::open_transport(&path).map_err(device_err)?,
-        ));
-        #[cfg(windows)]
-        let mut device = TpmDevice::new(match cli.pipe.as_deref() {
-            Some(pipe) => Box::new(host::pipe::NamedPipe::connect(pipe)?),
-            None => Box::new(TpmTbsDevice::open().map_err(device_err)?),
-        });
-        run_task(
-            command,
-            Some(&mut device),
-            vtpm_dir.as_deref(),
-            auth,
-            &mut stdout,
-            is_tty,
-        )
-    })
+    let task = command.validated_task()?;
+    let mut stdout = std::io::stdout();
+    let is_tty = stdout.is_terminal();
+    ensure!(
+        !is_tty || !task.requires_redirected_stdout(),
+        "refusing to write binary data to a terminal; use -O or redirect stdout"
+    );
+    if task.is_local() {
+        return run_task(task, None, None, HashMap::new(), &mut stdout, is_tty);
+    }
+    let auth = build_auth_map(cli.auth)?;
+    let vtpm_dir = cli.vtpm.or_else(|| env_path("TPM2SH_VTPM"));
+    #[cfg(unix)]
+    let path = tpm2_cli::device_path(cli.device, "TPM2SH_DEVICE").context(UsageError(
+        "specify a TPM device with --device or TPM2SH_DEVICE",
+    ))?;
+    #[cfg(unix)]
+    let mut device = TpmDevice::new(Box::new(
+        tpm2_cli::open_transport(&path).map_err(device_err)?,
+    ));
+    #[cfg(windows)]
+    let mut device = TpmDevice::new(match cli.pipe.as_deref() {
+        Some(pipe) => Box::new(host::pipe::NamedPipe::connect(pipe)?),
+        None => Box::new(TpmTbsDevice::open().map_err(device_err)?),
+    });
+    run_task(
+        task,
+        Some(&mut device),
+        vtpm_dir.as_deref(),
+        auth,
+        &mut stdout,
+        is_tty,
+    )
 }
 
 fn run_task(

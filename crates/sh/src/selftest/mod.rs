@@ -117,20 +117,17 @@ impl<'a> Shell<'a> {
     fn dispatch(&mut self, args: &[&str]) -> Result<String> {
         let cli =
             TopLevel::from_args(&["tpm2sh"], args).map_err(|exit| anyhow!("{}", exit.output))?;
+        let command = cli.command.as_ref().context("missing command")?;
+        let task = command.validated_task()?;
         let mut output = Vec::new();
-        cli.command
-            .as_ref()
-            .context("missing command")?
-            .dispatch(|task| {
-                run_task(
-                    task,
-                    Some(self.device),
-                    self.cache.as_deref(),
-                    cli.auth.into_iter().collect(),
-                    &mut output,
-                    false,
-                )
-            })?;
+        run_task(
+            task,
+            Some(self.device),
+            self.cache.as_deref(),
+            cli.auth.into_iter().collect(),
+            &mut output,
+            false,
+        )?;
         Ok(String::from_utf8(output)?)
     }
 }

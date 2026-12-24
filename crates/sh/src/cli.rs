@@ -109,12 +109,12 @@ macro_rules! commands {
         }
 
         impl Command {
-            pub(crate) fn dispatch(&self, run: impl FnOnce(&dyn Task) -> Result<()>) -> Result<()> {
+            pub(crate) fn validated_task(&self) -> Result<&dyn Task> {
                 let task: &dyn Task = match self {
                     $($(#[$attr])* Self::$variant(cmd) => commands!(@task cmd $(, $top_level)?),)*
                 };
                 task.validate().context(UsageError("invalid arguments"))?;
-                run(task)
+                Ok(task)
             }
         }
     };
