@@ -86,16 +86,13 @@
 //!
 //! # Host interfaces
 //!
-//! The adapters require `std`. `in-process` connects an engine to
-//! `tpm2_device::TpmDevice` at locality zero. The other adapters are:
+//! The host adapters require `std` and are enabled by Cargo features:
 //!
-//! - On Linux, `vtpm_proxy::VtpmProxy` creates a device via `/dev/vtpmx` or
-//!   adopts a [server descriptor]. The kernel probes the device immediately.
-//!   The adapter handles `TPM2_CC_SET_LOCALITY` and writes each reply in one
-//!   transaction.
-//! - On Linux and macOS, `qemu::Qemu` receives a data socket over the
-//!   [control channel], which handles locality, stop and reset requests.
-//!   Migration is unsupported.
+//! - `in-process` connects an engine directly to `tpm2_device::TpmDevice`.
+//! - `vtpm-proxy` serves Linux TPM proxy devices created via `/dev/vtpmx` or
+//!   adopted through a [server descriptor].
+//! - `qemu` serves guests on Linux and macOS over a [control channel] and a
+//!   command socket. Migration is unsupported.
 //!
 //! For other hosts, keep command and reply storage separate:
 //!
