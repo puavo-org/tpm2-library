@@ -23,7 +23,7 @@ pub struct TpmPublicTemplate {
     name_alg: TpmAlgId,
     auth_policy: Tpm2bDigest,
     object_attributes: TpmaObject,
-    symmetric: TpmtSymDefObject,
+    symmetric_override: Option<TpmtSymDefObject>,
     public_id: TpmuPublicId,
     public_parms: TpmuPublicParms,
 }
@@ -43,11 +43,7 @@ impl TpmPublicTemplate {
             name_alg: TpmAlgId::Null,
             auth_policy: Tpm2bDigest::new(),
             object_attributes: TpmaObject::empty(),
-            symmetric: TpmtSymDefObject {
-                algorithm: TpmAlgId::Null,
-                key_bits: TpmuSymKeyBits::Null,
-                mode: TpmuSymMode::Null,
-            },
+            symmetric_override: None,
             public_id: TpmuPublicId::KeyedHash(TpmBuffer::new()),
             public_parms: TpmuPublicParms::KeyedHash(TpmsKeyedhashParms {
                 scheme: TpmtKeyedhashScheme {
@@ -103,10 +99,10 @@ impl TpmPublicTemplate {
         self
     }
 
-    /// Sets the symmetric parameters used to protect child objects.
+    /// Overrides the symmetric parameters supplied to [`Self::with_public`].
     #[must_use]
     pub const fn with_symmetric(mut self, symmetric: TpmtSymDefObject) -> Self {
-        self.symmetric = symmetric;
+        self.symmetric_override = Some(symmetric);
         self
     }
 
@@ -137,7 +133,19 @@ impl TpmPublicTemplate {
     /// Returns the symmetric algorithm definition.
     #[must_use]
     pub const fn symmetric(&self) -> TpmtSymDefObject {
-        self.symmetric
+        if let Some(symmetric) = self.symmetric_override {
+            return symmetric;
+        }
+        match self.public_parms {
+            TpmuPublicParms::Rsa(parms) => parms.symmetric,
+            TpmuPublicParms::Ecc(parms) => parms.symmetric,
+            TpmuPublicParms::SymCipher(parms) => parms.sym,
+            TpmuPublicParms::KeyedHash(_) | TpmuPublicParms::Null => TpmtSymDefObject {
+                algorithm: TpmAlgId::Null,
+                key_bits: TpmuSymKeyBits::Null,
+                mode: TpmuSymMode::Null,
+            },
+        }
     }
 
     /// Returns the public ID.
@@ -235,13 +243,6 @@ impl TryFrom<&TpmtPublic> for TpmPublicTemplate {
 
     fn try_from(public: &TpmtPublic) -> Result<Self, TpmCryptoError> {
         let name_alg = TpmHash::try_from(public.name_alg)?;
-        let symmetric = match &public.parameters {
-            TpmuPublicParms::Rsa(parms) => parms.symmetric,
-            TpmuPublicParms::Ecc(parms) => parms.symmetric,
-            TpmuPublicParms::SymCipher(parms) => parms.sym,
-            _ => TpmtSymDefObject::default(),
-        };
-
         let template = Self::new().with_public(public.unique.clone(), public.parameters)?;
         if template.object_type() != public.object_type {
             return Err(TpmCryptoError::InvalidObjectType);
@@ -249,8 +250,7 @@ impl TryFrom<&TpmtPublic> for TpmPublicTemplate {
         Ok(template
             .with_name_alg(name_alg)
             .with_object_attributes(public.object_attributes)
-            .with_auth_policy(public.auth_policy)
-            .with_symmetric(symmetric))
+            .with_auth_policy(public.auth_policy))
     }
 }
 
@@ -259,12 +259,13 @@ impl TryFrom<&TpmPublicTemplate> for TpmtPublic {
 
     fn try_from(template: &TpmPublicTemplate) -> Result<Self, TpmCryptoError> {
         let mut parameters = template.public_parms;
+        let symmetric = template.symmetric();
 
         match &mut parameters {
-            TpmuPublicParms::Rsa(p) => p.symmetric = template.symmetric,
-            TpmuPublicParms::Ecc(p) => p.symmetric = template.symmetric,
-            TpmuPublicParms::SymCipher(p) => p.sym = template.symmetric,
-            _ => {}
+            TpmuPublicParms::Rsa(p) => p.symmetric = symmetric,
+            TpmuPublicParms::Ecc(p) => p.symmetric = symmetric,
+            TpmuPublicParms::SymCipher(p) => p.sym = symmetric,
+            TpmuPublicParms::KeyedHash(_) | TpmuPublicParms::Null => {}
         }
 
         Ok(TpmtPublic {
