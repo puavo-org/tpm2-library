@@ -16,7 +16,7 @@ require_command() {
 	command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
 }
 
-# Exercise the Linux device and keyring code on macOS hosts.
+# Run the Linux checks on macOS hosts.
 run_in_container() {
 	local CONTAINER=${CONTAINER:-container}
 	require_command "$CONTAINER"
@@ -29,6 +29,9 @@ run_in_container() {
 		-v "$repo_root/target/container/registry:/usr/local/cargo/registry" \
 		-w /src \
 		-e CARGO_TARGET_DIR=/src/target/container \
+		-e CARGO_BUILD_BUILD_DIR=/src/target/container \
+		-e CI_DOC_TARGET_DIR=/tmp/tpm2-ci-doc \
+		-e "CI_MSRV=${CI_MSRV:-}" \
 		"$IMAGE" ./scripts/ci.sh
 }
 
@@ -96,9 +99,10 @@ for backend in aws-lc aws-lc-fips openssl; do
 	"$CARGO" clippy "${flags[@]}" --all-targets
 
 	printf '==> %s: cargo doc\n' "$backend"
-	# Avoid overlapping rustdoc jobs in memory-constrained CI containers.
+	# Serialize rustdoc and keep its search index off the macOS bind mount.
 	RUSTDOCFLAGS="${RUSTDOCFLAGS:-} -D warnings" \
-		"$CARGO" doc "${flags[@]}" --no-deps --jobs 1
+		"$CARGO" doc "${flags[@]}" --no-deps --jobs 1 \
+		--target-dir "${CI_DOC_TARGET_DIR:-$ci_target_dir}"
 
 	printf '==> %s: cargo test --doc\n' "$backend"
 	"$CARGO" test "${flags[@]}" --doc
