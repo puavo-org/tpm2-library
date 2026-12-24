@@ -15,7 +15,7 @@ use card::Card;
 use key::{Key, Slot};
 use std::{
     io::{ErrorKind, Read, Write},
-    net::{Ipv4Addr, TcpStream},
+    net::{Ipv4Addr, SocketAddrV4, TcpStream},
     path::PathBuf,
     sync::atomic::Ordering,
     time::Duration,
@@ -90,9 +90,10 @@ fn main() -> Result<()> {
     #[cfg(windows)]
     let transport = tpm2_device::TpmTbsDevice::open()?;
     let mut card = Card::new(keys, TpmDevice::new(Box::new(transport)))?;
-    let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, opts.port))
-        .with_context(|| format!("connecting to vpcd on 127.0.0.1:{}", opts.port))?;
-    log::info!("connected to vpcd on 127.0.0.1:{}", opts.port);
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, opts.port);
+    let stream =
+        TcpStream::connect(address).with_context(|| format!("connecting to vpcd on {address}"))?;
+    log::info!("connected to vpcd on {address}");
     serve(stream, &mut card)
 }
 
