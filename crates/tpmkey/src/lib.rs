@@ -358,15 +358,7 @@ impl TpmKeyFile {
     ///
     /// # Errors
     ///
-    /// Returns [`TpmKeyError::InvalidKeyAlgorithm`] for a mismatched public
-    /// area. Returns [`Asn1Encode`](TpmKeyError::Asn1Encode) when ASN.1 DER
-    /// encoding fails.
-    /// Returns [`MissingSecret`](TpmKeyError::MissingSecret),
-    /// [`UnexpectedSecret`](TpmKeyError::UnexpectedSecret), or
-    /// [`InvalidSecret`](TpmKeyError::InvalidSecret) when `secret` does not
-    /// satisfy the constraints for this key type.
-    /// Returns [`InvalidCc`](TpmKeyError::InvalidCc) when a policy item uses a
-    /// non-policy TPM command code.
+    /// Propagates errors from [`Self::to_der`].
     pub fn to_pem(&self) -> Result<String, TpmKeyError> {
         let der = self.to_der()?;
         let pem = Pem::new("TSS2 PRIVATE KEY", der);
@@ -380,24 +372,10 @@ impl TpmKeyFile {
     ///
     /// # Errors
     ///
-    /// Returns [`Pem`](TpmKeyError::Pem) when PEM
-    /// parsing fails.
-    /// Returns [`InvalidPemTag`](TpmKeyError::InvalidPemTag) when the PEM tag is
-    /// not `TSS2 PRIVATE KEY`.
-    /// Returns [`Asn1Decode`](TpmKeyError::Asn1Decode) when ASN.1
-    /// BER decoding fails or the payload has bytes after the `TPMKey` value.
-    /// Returns [`Unmarshal`](TpmKeyError::Unmarshal) when the embedded
-    /// `TPM2B_PUBLIC` or `TPM2B_PRIVATE` is malformed.
-    /// Returns [`InvalidOid`](TpmKeyError::InvalidOid) when the ASN.1 OID is not a
-    /// recognized TPM key type.
-    /// Returns [`InvalidKeyAlgorithm`](TpmKeyError::InvalidKeyAlgorithm) when the
-    /// OID and inner public key algorithm mismatch.
-    /// Returns [`MissingSecret`](TpmKeyError::MissingSecret),
-    /// [`UnexpectedSecret`](TpmKeyError::UnexpectedSecret), or
-    /// [`InvalidSecret`](TpmKeyError::InvalidSecret) when `secret` does not
-    /// satisfy the constraints for the key type named by the OID.
-    /// Returns [`InvalidCc`](TpmKeyError::InvalidCc) when a policy item uses an
-    /// unknown or non-policy TPM command code.
+    /// Returns [`Pem`](TpmKeyError::Pem) when PEM parsing fails, or
+    /// [`InvalidPemTag`](TpmKeyError::InvalidPemTag) when the tag is not
+    /// `TSS2 PRIVATE KEY`. Propagates errors from [`Self::from_der`] for the
+    /// decoded payload.
     pub fn from_pem(pem_bytes: &[u8]) -> Result<Self, TpmKeyError> {
         let pem = pem::parse(pem_bytes).map_err(TpmKeyError::Pem)?;
         let result = if pem.tag() == "TSS2 PRIVATE KEY" {
