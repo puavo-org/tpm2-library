@@ -113,6 +113,212 @@ macro_rules! tpm_byte_view {
     };
 }
 
+/// Generates the [`TpmCast`](crate::TpmCast) and
+/// [`TpmCastMut`](crate::TpmCastMut) forwarding impls for a wire view.
+///
+/// `whole` forwards the infallible whole-buffer cast, `prefix` also forwards
+/// the prefix casts, and `noprefix` leaves the default prefix methods.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! tpm_cast_impls {
+    (whole { $($generics:tt)* } { $($ty:tt)* }) => {
+        impl $($generics)* $crate::TpmCast for $($ty)* {
+            fn cast(buf: &[u8]) -> $crate::TpmResult<&Self> {
+                Ok(Self::cast(buf))
+            }
+
+            unsafe fn cast_unchecked(buf: &[u8]) -> &Self {
+                // SAFETY: The caller upholds the unchecked cast contract.
+                unsafe { Self::cast_unchecked(buf) }
+            }
+        }
+
+        impl $($generics)* $crate::TpmCastMut for $($ty)* {
+            fn cast_mut(buf: &mut [u8]) -> $crate::TpmResult<&mut Self> {
+                Ok(Self::cast_mut(buf))
+            }
+
+            unsafe fn cast_mut_unchecked(buf: &mut [u8]) -> &mut Self {
+                // SAFETY: The caller upholds the unchecked cast contract.
+                unsafe { Self::cast_mut_unchecked(buf) }
+            }
+        }
+    };
+    (prefix { $($generics:tt)* } { $($ty:tt)* }) => {
+        $crate::tpm_cast_impls!(@casts prefix { $($generics)* } { $($ty)* });
+    };
+    (noprefix { $($generics:tt)* } { $($ty:tt)* }) => {
+        $crate::tpm_cast_impls!(@casts { $($generics)* } { $($ty)* });
+    };
+    (@casts prefix { $($generics:tt)* } { $($ty:tt)* }) => {
+        impl $($generics)* $crate::TpmCast for $($ty)* {
+            fn cast(buf: &[u8]) -> $crate::TpmResult<&Self> {
+                Self::cast(buf)
+            }
+
+            fn cast_prefix(buf: &[u8]) -> $crate::TpmResult<(&Self, &[u8])> {
+                Self::cast_prefix(buf)
+            }
+
+            unsafe fn cast_unchecked(buf: &[u8]) -> &Self {
+                // SAFETY: The caller upholds the unchecked cast contract.
+                unsafe { Self::cast_unchecked(buf) }
+            }
+        }
+
+        impl $($generics)* $crate::TpmCastMut for $($ty)* {
+            fn cast_mut(buf: &mut [u8]) -> $crate::TpmResult<&mut Self> {
+                Self::cast_mut(buf)
+            }
+
+            fn cast_prefix_mut(buf: &mut [u8]) -> $crate::TpmResult<(&mut Self, &mut [u8])> {
+                Self::cast_prefix_mut(buf)
+            }
+
+            unsafe fn cast_mut_unchecked(buf: &mut [u8]) -> &mut Self {
+                // SAFETY: The caller upholds the unchecked cast contract.
+                unsafe { Self::cast_mut_unchecked(buf) }
+            }
+        }
+    };
+    (@casts { $($generics:tt)* } { $($ty:tt)* }) => {
+        impl $($generics)* $crate::TpmCast for $($ty)* {
+            fn cast(buf: &[u8]) -> $crate::TpmResult<&Self> {
+                Self::cast(buf)
+            }
+
+            unsafe fn cast_unchecked(buf: &[u8]) -> &Self {
+                // SAFETY: The caller upholds the unchecked cast contract.
+                unsafe { Self::cast_unchecked(buf) }
+            }
+        }
+
+        impl $($generics)* $crate::TpmCastMut for $($ty)* {
+            fn cast_mut(buf: &mut [u8]) -> $crate::TpmResult<&mut Self> {
+                Self::cast_mut(buf)
+            }
+
+            unsafe fn cast_mut_unchecked(buf: &mut [u8]) -> &mut Self {
+                // SAFETY: The caller upholds the unchecked cast contract.
+                unsafe { Self::cast_mut_unchecked(buf) }
+            }
+        }
+    };
+}
+
+/// Generates the header accessors shared by command and response wire views.
+///
+/// The caller's module must provide `validate_envelope`, `frame_prefix_size`,
+/// `read_u16`, `read_u32`, `write_u16`, `TAG_OFFSET` and `SIZE_OFFSET`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! tpm_frame_view {
+    ($name:ident) => {
+        impl $name {
+            /// Casts a byte slice into a TPM frame wire view.
+            ///
+            /// # Errors
+            ///
+            /// Returns `Err(TpmError)` when the frame envelope is malformed.
+            pub fn cast(buf: &[u8]) -> $crate::TpmResult<&Self> {
+                Self::validate_envelope(buf)?;
+
+                // SAFETY: `validate_envelope` checked the frame bounds
+                // required for this transparent wire view.
+                Ok(unsafe { Self::cast_unchecked(buf) })
+            }
+
+            /// Casts the first TPM frame in a byte slice into a wire view.
+            ///
+            /// # Errors
+            ///
+            /// Returns `Err(TpmError)` when the frame envelope is malformed or
+            /// incomplete.
+            pub fn cast_prefix(buf: &[u8]) -> $crate::TpmResult<(&Self, &[u8])> {
+                let frame_len = frame_prefix_size(buf)?;
+                let (frame, tail) = buf.split_at(frame_len);
+                Ok((Self::cast(frame)?, tail))
+            }
+
+            /// Casts a mutable byte slice into a mutable TPM frame wire view.
+            ///
+            /// # Errors
+            ///
+            /// Returns `Err(TpmError)` when the frame envelope is malformed.
+            pub fn cast_mut(buf: &mut [u8]) -> $crate::TpmResult<&mut Self> {
+                Self::validate_envelope(buf)?;
+
+                // SAFETY: `validate_envelope` checked the frame bounds
+                // required for this transparent wire view. The `&mut` input
+                // provides exclusive access.
+                Ok(unsafe { Self::cast_mut_unchecked(buf) })
+            }
+
+            /// Casts the first mutable TPM frame in a byte slice into a wire view.
+            ///
+            /// # Errors
+            ///
+            /// Returns `Err(TpmError)` when the frame envelope is malformed or
+            /// incomplete.
+            pub fn cast_prefix_mut(buf: &mut [u8]) -> $crate::TpmResult<(&mut Self, &mut [u8])> {
+                let frame_len = frame_prefix_size(buf)?;
+                let (frame, tail) = buf.split_at_mut(frame_len);
+                Ok((Self::cast_mut(frame)?, tail))
+            }
+
+            /// Returns the complete frame bytes.
+            #[must_use]
+            pub const fn as_bytes(&self) -> &[u8] {
+                &self.0
+            }
+
+            /// Returns the mutable frame bytes.
+            #[must_use]
+            pub fn as_bytes_mut(&mut self) -> &mut [u8] {
+                &mut self.0
+            }
+
+            /// Returns the frame tag.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`InvalidTag`](crate::TpmError::InvalidTag)
+            /// when the tag value is not defined.
+            pub fn tag(&self) -> $crate::TpmResult<$crate::data::TpmSt> {
+                let raw = read_u16(&self.0, TAG_OFFSET);
+
+                $crate::data::TpmSt::try_from(raw).map_err(|_| $crate::TpmError::InvalidTag {
+                    offset: TAG_OFFSET,
+                    value: u64::from(raw),
+                })
+            }
+
+            /// Returns the frame size field.
+            #[must_use]
+            pub fn size(&self) -> u32 {
+                read_u32(&self.0, SIZE_OFFSET)
+            }
+
+            /// Sets the frame tag without changing the frame shape.
+            pub fn set_tag(&mut self, tag: $crate::data::TpmSt) {
+                write_u16(&mut self.0, TAG_OFFSET, tag.value());
+            }
+
+            /// Returns `true` when the frame contains no bytes.
+            #[must_use]
+            pub const fn is_empty(&self) -> bool {
+                self.0.is_empty()
+            }
+
+            /// Returns the frame length.
+            #[must_use]
+            pub const fn len(&self) -> usize {
+                self.0.len()
+            }
+        }
+    };
+}
+
 #[doc(hidden)]
 #[macro_export]
 macro_rules! tpm_bitflags {

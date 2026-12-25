@@ -4,7 +4,7 @@
 
 use super::TPM_HEADER_SIZE;
 use crate::{
-    TpmCast, TpmCastMut, TpmError, TpmResult, TpmUnmarshal,
+    TpmError, TpmResult, TpmUnmarshal,
     basic::TpmUint32,
     constant::MAX_SESSIONS,
     data::{TpmCc, TpmRc, TpmRcBase, TpmSt},
@@ -21,90 +21,6 @@ pub(super) const CODE_OFFSET: usize = 6;
 pub struct TpmCommand([u8]);
 
 impl TpmCommand {
-    /// Casts a byte slice into a TPM command wire view.
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(TpmError)` when the command envelope is malformed.
-    pub fn cast(buf: &[u8]) -> TpmResult<&Self> {
-        Self::validate_envelope(buf)?;
-
-        // SAFETY: `validate_envelope` checked the command frame bounds and
-        // dispatch invariants required for this transparent wire view.
-        Ok(unsafe { Self::cast_unchecked(buf) })
-    }
-
-    /// Casts the first TPM command frame in a byte slice into a wire view.
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(TpmError)` when the command envelope is malformed or
-    /// incomplete.
-    pub fn cast_prefix(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
-        let frame_len = frame_prefix_size(buf)?;
-        let (frame, tail) = buf.split_at(frame_len);
-        Ok((Self::cast(frame)?, tail))
-    }
-
-    /// Casts a mutable byte slice into a mutable TPM command wire view.
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(TpmError)` when the command envelope is malformed.
-    pub fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self> {
-        Self::validate_envelope(buf)?;
-
-        // SAFETY: `validate_envelope` checked the command frame bounds and
-        // dispatch invariants required for this transparent wire view. The
-        // `&mut` input provides exclusive access.
-        Ok(unsafe { Self::cast_mut_unchecked(buf) })
-    }
-
-    /// Casts the first mutable TPM command frame in a byte slice into a wire view.
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(TpmError)` when the command envelope is malformed or
-    /// incomplete.
-    pub fn cast_prefix_mut(buf: &mut [u8]) -> TpmResult<(&mut Self, &mut [u8])> {
-        let frame_len = frame_prefix_size(buf)?;
-        let (frame, tail) = buf.split_at_mut(frame_len);
-        Ok((Self::cast_mut(frame)?, tail))
-    }
-
-    /// Returns the complete command frame bytes.
-    #[must_use]
-    pub const fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
-
-    /// Returns the mutable command frame bytes.
-    #[must_use]
-    pub fn as_bytes_mut(&mut self) -> &mut [u8] {
-        &mut self.0
-    }
-
-    /// Returns the command tag.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InvalidTag`](crate::TpmError::InvalidTag)
-    /// when the tag value is not defined.
-    pub fn tag(&self) -> TpmResult<TpmSt> {
-        let raw = read_u16(&self.0, TAG_OFFSET);
-
-        TpmSt::try_from(raw).map_err(|_| TpmError::InvalidTag {
-            offset: TAG_OFFSET,
-            value: u64::from(raw),
-        })
-    }
-
-    /// Returns the command frame size field.
-    #[must_use]
-    pub fn size(&self) -> u32 {
-        read_u32(&self.0, SIZE_OFFSET)
-    }
-
     /// Returns the command code.
     ///
     /// # Errors
@@ -112,11 +28,6 @@ impl TpmCommand {
     /// Returns [`InvalidCc`](crate::TpmError::InvalidCc) for an unknown wire value.
     pub fn cc(&self) -> TpmResult<TpmCc> {
         command_code(&self.0)
-    }
-
-    /// Sets the command tag without changing the frame shape.
-    pub fn set_tag(&mut self, tag: TpmSt) {
-        write_u16(&mut self.0, TAG_OFFSET, tag.value());
     }
 
     /// Sets the command code without changing the frame shape.
@@ -222,18 +133,6 @@ impl TpmCommand {
         validate_auth_commands(&self.0, auth_area)
     }
 
-    /// Returns `true` when the command frame contains no bytes.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Returns the command frame length.
-    #[must_use]
-    pub const fn len(&self) -> usize {
-        self.0.len()
-    }
-
     fn handle_area_range(&self) -> TpmResult<Range<usize>> {
         let handle_area_size = handle_area_size(self.cc()?.command_handles(), HEADER_SIZE)?;
         let handle_area_end =
@@ -310,38 +209,11 @@ impl TpmCommand {
     }
 }
 
-impl TpmCast for TpmCommand {
-    fn cast(buf: &[u8]) -> TpmResult<&Self> {
-        Self::cast(buf)
-    }
-
-    fn cast_prefix(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
-        Self::cast_prefix(buf)
-    }
-
-    unsafe fn cast_unchecked(buf: &[u8]) -> &Self {
-        // SAFETY: The caller upholds the unchecked cast contract for `TpmCommand`.
-        unsafe { Self::cast_unchecked(buf) }
-    }
-}
-
-impl TpmCastMut for TpmCommand {
-    fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self> {
-        Self::cast_mut(buf)
-    }
-
-    fn cast_prefix_mut(buf: &mut [u8]) -> TpmResult<(&mut Self, &mut [u8])> {
-        Self::cast_prefix_mut(buf)
-    }
-
-    unsafe fn cast_mut_unchecked(buf: &mut [u8]) -> &mut Self {
-        // SAFETY: The caller upholds the unchecked mutable cast contract for
-        // `TpmCommand`.
-        unsafe { Self::cast_mut_unchecked(buf) }
-    }
-}
+crate::tpm_cast_impls!(prefix { } { TpmCommand });
 
 crate::tpm_byte_view!(TpmCommand);
+
+crate::tpm_frame_view!(TpmCommand);
 
 /// A zero-copy TPM response wire view over caller-owned bytes.
 #[repr(transparent)]
@@ -360,90 +232,6 @@ impl TpmResponse {
         frame
     }
 
-    /// Casts a byte slice into a TPM response wire view.
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(TpmError)` when the response envelope is malformed.
-    pub fn cast(buf: &[u8]) -> TpmResult<&Self> {
-        Self::validate_envelope(buf)?;
-
-        // SAFETY: `validate_envelope` checked the response frame bounds
-        // required for this transparent wire view.
-        Ok(unsafe { Self::cast_unchecked(buf) })
-    }
-
-    /// Casts the first TPM response frame in a byte slice into a wire view.
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(TpmError)` when the response envelope is malformed or
-    /// incomplete.
-    pub fn cast_prefix(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
-        let frame_len = frame_prefix_size(buf)?;
-        let (frame, tail) = buf.split_at(frame_len);
-        Ok((Self::cast(frame)?, tail))
-    }
-
-    /// Casts a mutable byte slice into a mutable TPM response wire view.
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(TpmError)` when the response envelope is malformed.
-    pub fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self> {
-        Self::validate_envelope(buf)?;
-
-        // SAFETY: `validate_envelope` checked the response frame bounds
-        // required for this transparent wire view. The `&mut` input provides
-        // exclusive access.
-        Ok(unsafe { Self::cast_mut_unchecked(buf) })
-    }
-
-    /// Casts the first mutable TPM response frame in a byte slice into a wire view.
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(TpmError)` when the response envelope is malformed or
-    /// incomplete.
-    pub fn cast_prefix_mut(buf: &mut [u8]) -> TpmResult<(&mut Self, &mut [u8])> {
-        let frame_len = frame_prefix_size(buf)?;
-        let (frame, tail) = buf.split_at_mut(frame_len);
-        Ok((Self::cast_mut(frame)?, tail))
-    }
-
-    /// Returns the complete response frame bytes.
-    #[must_use]
-    pub const fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
-
-    /// Returns the mutable response frame bytes.
-    #[must_use]
-    pub fn as_bytes_mut(&mut self) -> &mut [u8] {
-        &mut self.0
-    }
-
-    /// Returns the response tag.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InvalidTag`](crate::TpmError::InvalidTag)
-    /// when the tag value is not defined.
-    pub fn tag(&self) -> TpmResult<TpmSt> {
-        let raw = read_u16(&self.0, TAG_OFFSET);
-
-        TpmSt::try_from(raw).map_err(|_| TpmError::InvalidTag {
-            offset: TAG_OFFSET,
-            value: u64::from(raw),
-        })
-    }
-
-    /// Returns the response frame size field.
-    #[must_use]
-    pub fn size(&self) -> u32 {
-        read_u32(&self.0, SIZE_OFFSET)
-    }
-
     /// Returns the response code.
     ///
     /// # Errors
@@ -451,11 +239,6 @@ impl TpmResponse {
     /// Returns `Err(TpmError)` when the response code is malformed.
     pub fn rc(&self) -> TpmResult<TpmRc> {
         response_code(&self.0)
-    }
-
-    /// Sets the response tag without changing the frame shape.
-    pub fn set_tag(&mut self, tag: TpmSt) {
-        write_u16(&mut self.0, TAG_OFFSET, tag.value());
     }
 
     /// Sets the response code without changing the frame shape.
@@ -581,18 +364,6 @@ impl TpmResponse {
         Ok((handles, &after_size[..parameter_size]))
     }
 
-    /// Returns `true` when the response frame contains no bytes.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Returns the response frame length.
-    #[must_use]
-    pub const fn len(&self) -> usize {
-        self.0.len()
-    }
-
     fn validate_envelope(buf: &[u8]) -> TpmResult<(TpmSt, TpmRc)> {
         validate_frame_size(buf)?;
         let raw_tag = read_u16(buf, TAG_OFFSET);
@@ -626,38 +397,11 @@ impl TpmResponse {
     }
 }
 
-impl TpmCast for TpmResponse {
-    fn cast(buf: &[u8]) -> TpmResult<&Self> {
-        Self::cast(buf)
-    }
-
-    fn cast_prefix(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
-        Self::cast_prefix(buf)
-    }
-
-    unsafe fn cast_unchecked(buf: &[u8]) -> &Self {
-        // SAFETY: The caller upholds the unchecked cast contract for `TpmResponse`.
-        unsafe { Self::cast_unchecked(buf) }
-    }
-}
-
-impl TpmCastMut for TpmResponse {
-    fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self> {
-        Self::cast_mut(buf)
-    }
-
-    fn cast_prefix_mut(buf: &mut [u8]) -> TpmResult<(&mut Self, &mut [u8])> {
-        Self::cast_prefix_mut(buf)
-    }
-
-    unsafe fn cast_mut_unchecked(buf: &mut [u8]) -> &mut Self {
-        // SAFETY: The caller upholds the unchecked mutable cast contract for
-        // `TpmResponse`.
-        unsafe { Self::cast_mut_unchecked(buf) }
-    }
-}
+crate::tpm_cast_impls!(prefix { } { TpmResponse });
 
 crate::tpm_byte_view!(TpmResponse);
+
+crate::tpm_frame_view!(TpmResponse);
 
 fn command_code(buf: &[u8]) -> TpmResult<TpmCc> {
     let raw = read_u32(buf, CODE_OFFSET);

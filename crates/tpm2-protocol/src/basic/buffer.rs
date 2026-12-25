@@ -2,10 +2,7 @@
 // Copyright (c) 2025 Opinsys Oy
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
-use crate::{
-    TpmCast, TpmCastMut, TpmError, TpmMarshal, TpmResult, TpmSized, TpmUnmarshal, TpmWriter,
-    basic::TpmUint16,
-};
+use crate::{TpmError, TpmMarshal, TpmResult, TpmSized, TpmUnmarshal, TpmWriter, basic::TpmUint16};
 use core::{
     convert::TryFrom,
     fmt::Debug,
@@ -194,36 +191,7 @@ impl<const CAPACITY: usize> Tpm2b<CAPACITY> {
     }
 }
 
-impl<const CAPACITY: usize> TpmCast for Tpm2b<CAPACITY> {
-    fn cast(buf: &[u8]) -> TpmResult<&Self> {
-        Self::cast(buf)
-    }
-
-    fn cast_prefix(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
-        Self::cast_prefix(buf)
-    }
-
-    unsafe fn cast_unchecked(buf: &[u8]) -> &Self {
-        // SAFETY: The caller upholds the unchecked cast contract for `Tpm2b`.
-        unsafe { Self::cast_unchecked(buf) }
-    }
-}
-
-impl<const CAPACITY: usize> TpmCastMut for Tpm2b<CAPACITY> {
-    fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self> {
-        Self::cast_mut(buf)
-    }
-
-    fn cast_prefix_mut(buf: &mut [u8]) -> TpmResult<(&mut Self, &mut [u8])> {
-        Self::cast_prefix_mut(buf)
-    }
-
-    unsafe fn cast_mut_unchecked(buf: &mut [u8]) -> &mut Self {
-        // SAFETY: The caller upholds the unchecked mutable cast contract for
-        // `Tpm2b`.
-        unsafe { Self::cast_mut_unchecked(buf) }
-    }
-}
+crate::tpm_cast_impls!(prefix { <const CAPACITY: usize> } { Tpm2b<CAPACITY> });
 
 impl<'a, const CAPACITY: usize> crate::TpmField<'a> for TpmBuffer<CAPACITY> {
     type View = &'a Tpm2b<CAPACITY>;

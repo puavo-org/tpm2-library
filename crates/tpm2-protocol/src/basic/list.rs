@@ -2,9 +2,7 @@
 // Copyright (c) 2025 Opinsys Oy
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
-use crate::{
-    TpmCast, TpmCastMut, TpmError, TpmMarshal, TpmResult, TpmSized, TpmUnmarshal, basic::TpmUint32,
-};
+use crate::{TpmCast, TpmError, TpmMarshal, TpmResult, TpmSized, TpmUnmarshal, basic::TpmUint32};
 use core::{
     convert::TryFrom,
     fmt::Debug,
@@ -281,28 +279,7 @@ impl<'a, T: TpmCast + ?Sized> Iterator for TpmlIter<'a, T> {
     }
 }
 
-impl<const CAPACITY: usize> TpmCast for Tpml<CAPACITY> {
-    fn cast(buf: &[u8]) -> TpmResult<&Self> {
-        Self::cast(buf)
-    }
-
-    unsafe fn cast_unchecked(buf: &[u8]) -> &Self {
-        // SAFETY: The caller upholds the unchecked cast contract for `Tpml`.
-        unsafe { Self::cast_unchecked(buf) }
-    }
-}
-
-impl<const CAPACITY: usize> TpmCastMut for Tpml<CAPACITY> {
-    fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self> {
-        Self::cast_mut(buf)
-    }
-
-    unsafe fn cast_mut_unchecked(buf: &mut [u8]) -> &mut Self {
-        // SAFETY: The caller upholds the unchecked mutable cast contract for
-        // `Tpml`.
-        unsafe { Self::cast_mut_unchecked(buf) }
-    }
-}
+crate::tpm_cast_impls!(noprefix { <const CAPACITY: usize> } { Tpml<CAPACITY> });
 
 impl<'a, T: crate::TpmField<'a> + Copy, const CAPACITY: usize> crate::TpmField<'a>
     for TpmList<T, CAPACITY>

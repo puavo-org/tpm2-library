@@ -2,9 +2,7 @@
 // Copyright (c) 2025 Opinsys Oy
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
-use crate::{
-    TpmCast, TpmCastMut, TpmMarshal, TpmResult, TpmSized, TpmUnmarshal, TpmWireBytes, TpmWriter,
-};
+use crate::{TpmMarshal, TpmResult, TpmSized, TpmUnmarshal, TpmWireBytes, TpmWriter};
 use core::{
     cmp::Ordering,
     convert::TryFrom,
@@ -228,35 +226,7 @@ impl<T, const N: usize> TpmUnmarshal for TpmInt<T, N> {
     }
 }
 
-impl<T, const N: usize> TpmCast for TpmInt<T, N> {
-    fn cast(buf: &[u8]) -> TpmResult<&Self> {
-        Self::cast(buf)
-    }
-
-    fn cast_prefix(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
-        Self::cast_prefix(buf)
-    }
-
-    unsafe fn cast_unchecked(buf: &[u8]) -> &Self {
-        // SAFETY: The caller upholds the unchecked cast contract for `TpmInt`.
-        unsafe { Self::cast_unchecked(buf) }
-    }
-}
-
-impl<T, const N: usize> TpmCastMut for TpmInt<T, N> {
-    fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self> {
-        Self::cast_mut(buf)
-    }
-
-    fn cast_prefix_mut(buf: &mut [u8]) -> TpmResult<(&mut Self, &mut [u8])> {
-        Self::cast_prefix_mut(buf)
-    }
-
-    unsafe fn cast_mut_unchecked(buf: &mut [u8]) -> &mut Self {
-        // SAFETY: The caller upholds the unchecked mutable cast contract for `TpmInt`.
-        unsafe { Self::cast_mut_unchecked(buf) }
-    }
-}
+crate::tpm_cast_impls!(prefix { <T, const N: usize> } { TpmInt<T, N> });
 
 impl<T, const N: usize> TryFrom<usize> for TpmInt<T, N>
 where

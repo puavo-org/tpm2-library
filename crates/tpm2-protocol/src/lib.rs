@@ -381,60 +381,8 @@ impl<'a, T: TpmCast + ?Sized + 'a> TpmField<'a> for T {
     }
 }
 
-impl TpmCast for TpmWire {
-    fn cast(buf: &[u8]) -> TpmResult<&Self> {
-        Ok(Self::cast(buf))
-    }
-
-    unsafe fn cast_unchecked(buf: &[u8]) -> &Self {
-        // SAFETY: The caller upholds the unchecked cast contract for `TpmWire`.
-        unsafe { Self::cast_unchecked(buf) }
-    }
-}
-
-impl TpmCastMut for TpmWire {
-    fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self> {
-        Ok(Self::cast_mut(buf))
-    }
-
-    unsafe fn cast_mut_unchecked(buf: &mut [u8]) -> &mut Self {
-        // SAFETY: The caller upholds the unchecked mutable cast contract for
-        // `TpmWire`.
-        unsafe { Self::cast_mut_unchecked(buf) }
-    }
-}
-
-impl<const N: usize> TpmCast for TpmWireBytes<N> {
-    fn cast(buf: &[u8]) -> TpmResult<&Self> {
-        Self::cast(buf)
-    }
-
-    fn cast_prefix(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
-        Self::cast_prefix(buf)
-    }
-
-    unsafe fn cast_unchecked(buf: &[u8]) -> &Self {
-        // SAFETY: The caller upholds the unchecked cast contract for
-        // `TpmWireBytes<N>`.
-        unsafe { Self::cast_unchecked(buf) }
-    }
-}
-
-impl<const N: usize> TpmCastMut for TpmWireBytes<N> {
-    fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self> {
-        Self::cast_mut(buf)
-    }
-
-    fn cast_prefix_mut(buf: &mut [u8]) -> TpmResult<(&mut Self, &mut [u8])> {
-        Self::cast_prefix_mut(buf)
-    }
-
-    unsafe fn cast_mut_unchecked(buf: &mut [u8]) -> &mut Self {
-        // SAFETY: The caller upholds the unchecked mutable cast contract for
-        // `TpmWireBytes<N>`.
-        unsafe { Self::cast_mut_unchecked(buf) }
-    }
-}
+crate::tpm_cast_impls!(whole { } { TpmWire });
+crate::tpm_cast_impls!(prefix { <const N: usize> } { TpmWireBytes<N> });
 
 /// Builds TPM wire bytes into a caller-provided mutable byte slice.
 pub struct TpmWriter<'a> {
