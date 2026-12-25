@@ -128,7 +128,8 @@ impl TpmPolicyContext {
     /// Parses a PCR selection such as `sha256:0,7+sha384:2` in bank order.
     ///
     /// # Errors
-    /// Returns an error for invalid syntax, unavailable banks or out-of-range PCRs.
+    /// Returns an error for invalid syntax, unavailable banks, duplicate banks,
+    /// duplicate PCRs or out-of-range PCRs.
     pub fn parse_pcr_selection(&self, selection: &str) -> Result<TpmlPcrSelection, TpmPolicyError> {
         let mut list = TpmlPcrSelection::new();
         let pcr_select_size = self.pcr_count.div_ceil(8);
@@ -146,8 +147,12 @@ impl TpmPolicyContext {
                 .parse::<TpmHash>()
                 .map_err(|_| TpmPolicyError::InvalidPcrDigestAlgorithm)?;
 
-            if !self.pcrs.is_empty() && !self.pcrs.contains_key(&alg.into()) {
+            let hash: TpmAlgId = alg.into();
+            if !self.pcrs.is_empty() && !self.pcrs.contains_key(&hash) {
                 return Err(TpmPolicyError::MissingPcrBank(alg));
+            }
+            if list.iter().any(|entry| entry.hash == hash) {
+                return Err(TpmPolicyError::DuplicatePcrBank);
             }
 
             let mut pcr_select_bytes = [0; TPM_PCR_SELECT_MAX as usize];
@@ -159,11 +164,16 @@ impl TpmPolicyContext {
                 if pcr_index >= self.pcr_count {
                     return Err(TpmPolicyError::PcrIndexTooLarge);
                 }
-                pcr_select_bytes[pcr_index / 8] |= 1 << (pcr_index % 8);
+                let bit = 1 << (pcr_index % 8);
+                let byte = &mut pcr_select_bytes[pcr_index / 8];
+                if *byte & bit != 0 {
+                    return Err(TpmPolicyError::DuplicatePcrIndex);
+                }
+                *byte |= bit;
             }
 
             list.try_push(TpmsPcrSelection {
-                hash: alg.into(),
+                hash,
                 pcr_select: TpmsPcrSelect::try_from(&pcr_select_bytes[..pcr_select_size])
                     .map_err(|_| TpmPolicyError::PcrDigestTooLarge)?,
             })

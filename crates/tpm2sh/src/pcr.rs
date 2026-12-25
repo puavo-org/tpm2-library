@@ -64,16 +64,8 @@ impl FromStr for PcrSelection {
     fn from_str(value: &str) -> Result<Self> {
         let selection =
             TpmPolicyContext::offline(usize::from(PCR_COUNT)).parse_pcr_selection(value)?;
-        for (i, (bank, input)) in selection.iter().zip(value.split('+')).enumerate() {
+        for bank in selection.iter() {
             attestation_bank(bank.hash)?;
-            ensure!(
-                !selection.iter().take(i).any(|s| s.hash == bank.hash),
-                "duplicate PCR bank"
-            );
-            ensure!(
-                bank.pcr_select.indices().count() == input.split(',').count(),
-                "duplicate PCR index"
-            );
         }
         Ok(Self(selection))
     }

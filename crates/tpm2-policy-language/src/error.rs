@@ -36,6 +36,14 @@ pub enum TpmPolicyError {
     #[error("invalid PCR selection")]
     InvalidPcrSelection,
 
+    /// A duplicate PCR bank was encountered.
+    #[error("duplicate PCR bank")]
+    DuplicatePcrBank,
+
+    /// A duplicate PCR index was encountered.
+    #[error("duplicate PCR index")]
+    DuplicatePcrIndex,
+
     /// An invalid token was encountered.
     #[error("invalid token: {0}")]
     InvalidToken(String),
