@@ -377,45 +377,6 @@ impl CachedKey {
     }
 }
 
-#[derive(Debug)]
-struct HandleGroup {
-    lowest: TpmHandle,
-    others: BTreeSet<TpmHandle>,
-}
-
-impl HandleGroup {
-    fn new(handle: TpmHandle) -> Self {
-        Self {
-            lowest: handle,
-            others: BTreeSet::new(),
-        }
-    }
-
-    fn insert(entry: Entry<'_, Tpm2bName, Self>, handle: TpmHandle) {
-        let group = entry.or_insert_with(|| Self::new(handle));
-        if handle != group.lowest {
-            group.others.insert(group.lowest.max(handle));
-            group.lowest = group.lowest.min(handle);
-        }
-    }
-
-    fn contains(&self, handle: TpmHandle) -> bool {
-        self.lowest == handle || self.others.contains(&handle)
-    }
-
-    fn retain_without(&mut self, handle: TpmHandle) -> bool {
-        if handle != self.lowest {
-            self.others.remove(&handle);
-            return true;
-        }
-        let Some(next) = self.others.pop_first() else {
-            return false;
-        };
-        self.lowest = next;
-        true
-    }
-}
-
 /// A directory of [`VtpmKey`] records indexed by virtual handle and Name.
 #[derive(Debug)]
 pub struct VtpmCache {
@@ -424,10 +385,10 @@ pub struct VtpmCache {
     contexts: HashMap<TpmHandle, Box<CachedKey>>,
 
     /// Cached handles grouped by Name.
-    handles: HashMap<Tpm2bName, HandleGroup>,
+    handles: HashMap<Tpm2bName, BTreeSet<TpmHandle>>,
 
     /// Live persistent handles reported by the caller, independent of cached records.
-    persistent_handles: HashMap<Tpm2bName, HandleGroup>,
+    persistent_handles: HashMap<Tpm2bName, BTreeSet<TpmHandle>>,
 
     /// Set of virtual handles, which must be persisted.
     dirty: BTreeSet<TpmHandle>,
@@ -472,7 +433,7 @@ impl VtpmCache {
             handles: HashMap::new(),
             persistent_handles: handles
                 .into_iter()
-                .map(|(name, handle)| (name, HandleGroup::new(handle)))
+                .map(|(name, handle)| (name, BTreeSet::from([handle])))
                 .collect(),
             dirty: BTreeSet::new(),
             cache_dir,
@@ -566,7 +527,10 @@ impl VtpmCache {
         stale.sort_unstable();
         self.persistent_handles.clear();
         for (handle, name) in snapshot {
-            HandleGroup::insert(self.persistent_handles.entry(name), handle);
+            self.persistent_handles
+                .entry(name)
+                .or_default()
+                .insert(handle);
         }
         for handle in stale {
             log::debug!("dropping stale persistent entry {handle:08x}");
@@ -597,23 +561,28 @@ impl VtpmCache {
             }
             self.unpublish_name(handle, old.name);
         }
-        HandleGroup::insert(self.handles.entry(name), handle);
+        self.handles.entry(name).or_default().insert(handle);
     }
 
     fn unpublish_name(&mut self, handle: TpmHandle, name: Tpm2bName) {
-        if let Entry::Occupied(mut entry) = self.handles.entry(name)
-            && !entry.get_mut().retain_without(handle)
-        {
-            entry.remove();
+        if let Entry::Occupied(mut entry) = self.handles.entry(name) {
+            entry.get_mut().remove(&handle);
+            if entry.get().is_empty() {
+                entry.remove();
+            }
         }
     }
 
     fn cached_handle_by_name(&self, name: &Tpm2bName) -> Option<TpmHandle> {
-        self.handles.get(name).map(|group| group.lowest)
+        self.handles
+            .get(name)
+            .and_then(|group| group.first().copied())
     }
 
     fn persistent_handle_by_name(&self, name: &Tpm2bName) -> Option<TpmHandle> {
-        self.persistent_handles.get(name).map(|group| group.lowest)
+        self.persistent_handles
+            .get(name)
+            .and_then(|group| group.first().copied())
     }
 
     /// Resolves a TPM Name to the lowest cached handle with that Name, or to
@@ -634,7 +603,7 @@ impl VtpmCache {
             || self
                 .persistent_handles
                 .get(name)
-                .is_some_and(|group| group.contains(handle))
+                .is_some_and(|group| group.contains(&handle))
     }
 
     /// Returns the cached object with the lowest handle under this TPM Name.
@@ -670,7 +639,7 @@ impl VtpmCache {
                 || self
                     .persistent_handles
                     .values()
-                    .any(|group| group.contains(target_handle)))
+                    .any(|group| group.contains(&target_handle)))
         {
             return Ok(vec![target_handle]);
         }
@@ -843,7 +812,10 @@ impl VtpmCache {
             let virtual_handle = TpmHandle::new(value);
             if let Entry::Vacant(entry) = self.contexts.entry(virtual_handle) {
                 record.key.handle = virtual_handle;
-                HandleGroup::insert(self.handles.entry(record.name), virtual_handle);
+                self.handles
+                    .entry(record.name)
+                    .or_default()
+                    .insert(virtual_handle);
                 entry.insert(Box::new(record));
                 self.dirty.insert(virtual_handle);
                 self.next_virtual_handle = next_transient(virtual_handle);
@@ -913,8 +885,12 @@ impl VtpmCache {
         let record = CachedKey::new(key)?;
 
         // A replaced record must not fall back to the old Name of this handle.
-        self.persistent_handles
-            .retain(|known_name, group| *known_name == record.name || group.retain_without(handle));
+        self.persistent_handles.retain(|known_name, group| {
+            *known_name == record.name || {
+                group.remove(&handle);
+                !group.is_empty()
+            }
+        });
         self.cache_key(record);
         self.dirty.insert(handle);
 
