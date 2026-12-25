@@ -23,12 +23,12 @@ use tabled::Tabled;
 use tpm2_crypto::{
     TpmEccExternalKey, TpmHash, TpmPublicTemplate, TpmRsaExternalKey, tpm_make_name,
 };
-use tpm2_device::{TpmDevice, TpmDeviceError};
+use tpm2_device::TpmDevice;
 use tpm2_policy_language::TpmPolicyExpression;
 use tpm2_protocol::{
     basic::{Tpm2b, TpmHandle, TpmUint16},
     constant::MAX_NV_BUFFER_SIZE,
-    data::{TpmAlgId, TpmCc, TpmHt, TpmPt, TpmRcBase, TpmRh, TpmaNv, TpmtPublic},
+    data::{TpmAlgId, TpmCc, TpmHt, TpmPt, TpmRh, TpmaNv, TpmtPublic},
     frame::TpmNvReadCommand,
 };
 use tpm2_vtpm::{VtpmCache, VtpmKey, VtpmPolicyCommand};
@@ -204,9 +204,7 @@ impl Read {
                     device_public = public;
                     &device_public
                 }
-                Err(TpmDeviceError::TpmRc(rc))
-                    if rc.base() == TpmRcBase::Handle || rc.base() == TpmRcBase::ReferenceH0 =>
-                {
+                Err(err) if err.is_missing_handle() => {
                     return Err(anyhow!("unknown handle: {handle:08x}"));
                 }
                 Err(e) => return Err(device_err(e)),

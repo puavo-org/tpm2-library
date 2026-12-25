@@ -11,11 +11,8 @@ use crate::{
 use anyhow::{Result, anyhow, ensure};
 use argh::FromArgs;
 use std::collections::BTreeSet;
-use tpm2_device::{TpmDevice, TpmDeviceError};
-use tpm2_protocol::{
-    basic::TpmHandle,
-    data::{TpmHt, TpmRcBase},
-};
+use tpm2_device::TpmDevice;
+use tpm2_protocol::{basic::TpmHandle, data::TpmHt};
 
 /// Delete objects and sessions.
 #[derive(FromArgs, Debug)]
@@ -124,11 +121,7 @@ fn evict_persistent(
 ) -> Result<()> {
     task_state.evict_control(dev, handle, handle)?;
     match dev.read_public(handle) {
-        Err(TpmDeviceError::TpmRc(rc))
-            if matches!(rc.base(), TpmRcBase::Handle | TpmRcBase::ReferenceH0) =>
-        {
-            Ok(())
-        }
+        Err(e) if e.is_missing_handle() => Ok(()),
         Err(e) => Err(device_err(e)),
         Ok(_) => Err(anyhow!("handle still present after eviction")),
     }

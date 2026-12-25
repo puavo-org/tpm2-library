@@ -20,16 +20,15 @@ use std::{
     str::FromStr,
 };
 use tpm2_crypto::{TpmCryptoError, TpmHash, TpmPublicTemplate, tpm_make_name};
-use tpm2_device::{TpmDevice, TpmDeviceError};
+use tpm2_device::TpmDevice;
 use tpm2_policy_language::TpmPolicyContext;
 use tpm2_protocol::{
     basic::{TpmHandle, TpmUint32},
     constant::MAX_DIGEST_SIZE,
     data::{
         Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bPublic, Tpm2bSensitive,
-        Tpm2bSensitiveCreate, TpmCc, TpmHt, TpmRcBase, TpmRh, TpmaObject, TpmlDigest,
-        TpmlPcrSelection, TpmsSensitiveCreate, TpmtPublic, TpmtSymDefObject,
-        TpmuSensitiveComposite,
+        Tpm2bSensitiveCreate, TpmCc, TpmHt, TpmRh, TpmaObject, TpmlDigest, TpmlPcrSelection,
+        TpmsSensitiveCreate, TpmtPublic, TpmtSymDefObject, TpmuSensitiveComposite,
     },
     frame::{
         TpmCreateCommand, TpmCreatePrimaryCommand, TpmCreatePrimaryResponse, TpmCreateResponse,
@@ -437,11 +436,7 @@ pub fn fetch_device_names(
     for handle in handles {
         let (public, name) = match device.read_public(handle) {
             Ok(object) => object,
-            Err(TpmDeviceError::TpmRc(rc))
-                if matches!(rc.base(), TpmRcBase::Handle | TpmRcBase::ReferenceH0) =>
-            {
-                continue;
-            }
+            Err(err) if err.is_missing_handle() => continue,
             Err(err) => {
                 return Err(device_err(err))
                     .with_context(|| format!("reading public area of {handle:08x}"));
