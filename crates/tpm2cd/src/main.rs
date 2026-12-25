@@ -22,7 +22,7 @@ use std::{
 };
 use tpm2_cli::TEARDOWN;
 use tpm2_device::TpmDevice;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Present up to three loadable `TPMKey` files as a virtual smartcard.
 #[derive(FromArgs)]
@@ -94,6 +94,7 @@ fn serve(mut stream: TcpStream, card: &mut Card) -> Result<()> {
     stream.set_read_timeout(Some(Duration::from_millis(500)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     stream.set_nodelay(true)?;
+    let mut frame = Zeroizing::new(Vec::new());
     while !TEARDOWN.load(Ordering::Relaxed) {
         card.expire();
         let mut size = [0; 2];
@@ -111,20 +112,27 @@ fn serve(mut stream: TcpStream, card: &mut Card) -> Result<()> {
             Err(e) => return Err(e.into()),
         }
         stream.read_exact(&mut size[1..])?;
-        let mut frame = Zeroizing::new(vec![0; usize::from(u16::from_be_bytes(size))]);
+        frame.resize(usize::from(u16::from_be_bytes(size)), 0);
         stream.read_exact(&mut frame)?;
-        let reply = match frame.as_slice() {
-            [0..=2] => {
-                card.reset();
+        match frame.as_slice() {
+            [0..=2] => card.reset(),
+            // Direct convention, T=1, no historical bytes.
+            [4] => write_frame(&mut stream, &[0x3b, 0x80, 0x01, 0x81])?,
+            [..] if frame.len() >= 4 => {
+                let reply = card.exchange(&frame);
+                frame.zeroize();
+                write_frame(&mut stream, reply.as_bytes())?;
                 continue;
             }
-            // Direct convention, T=1, no historical bytes.
-            [4] => Zeroizing::new(vec![0x3b, 0x80, 0x01, 0x81]),
-            [..] if frame.len() >= 4 => card.exchange(&frame),
             _ => anyhow::bail!("invalid vpcd frame"),
-        };
-        stream.write_all(&u16::try_from(reply.len())?.to_be_bytes())?;
-        stream.write_all(&reply)?;
+        }
+        frame.zeroize();
     }
+    Ok(())
+}
+
+fn write_frame(stream: &mut TcpStream, reply: &[u8]) -> Result<()> {
+    stream.write_all(&u16::try_from(reply.len())?.to_be_bytes())?;
+    stream.write_all(reply)?;
     Ok(())
 }

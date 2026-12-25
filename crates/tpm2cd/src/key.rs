@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use crate::certificate::{self, Subkey};
+use crate::{
+    card::ApduResponse,
+    certificate::{self, Subkey},
+};
 use anyhow::{Context, Result, bail, ensure};
 use std::{fmt, fs::File, io::Read, path::Path};
 use tpm2_device::{TpmDevice, TpmPassword};
@@ -21,7 +24,7 @@ use tpm2_protocol::{
     },
 };
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
@@ -233,12 +236,7 @@ impl Key {
         result
     }
 
-    pub fn execute(
-        &self,
-        device: &mut TpmDevice,
-        pin: &[u8],
-        data: &[u8],
-    ) -> Result<Zeroizing<Vec<u8>>> {
+    pub fn execute(&self, device: &mut TpmDevice, pin: &[u8], data: &[u8]) -> Result<ApduResponse> {
         let rsa = self.load.in_public.object_type == TpmAlgId::Rsa;
         self.with_loaded(device, |device, handle| {
             let mut auth = TpmPassword(pin);
@@ -278,13 +276,16 @@ impl Key {
             let response = device
                 .transmit_authorized(&command, &mut auth)?
                 .unmarshal::<TpmSignResponse>()?;
-            Ok(Zeroizing::new(match response.signature.signature {
+            Ok(match response.signature.signature {
                 TpmuSignature::Ecdsa(s) if !rsa && s.hash == TpmAlgId::Sha256 => {
-                    [coordinate(&s.signature_r)?, coordinate(&s.signature_s)?].concat()
+                    let components = [coordinate(&s.signature_r)?, coordinate(&s.signature_s)?];
+                    ApduResponse::success(components.as_flattened())
                 }
-                TpmuSignature::Rsassa(s) if rsa && s.hash == TpmAlgId::Sha256 => s.sig.to_vec(),
+                TpmuSignature::Rsassa(s) if rsa && s.hash == TpmAlgId::Sha256 => {
+                    ApduResponse::success(&s.sig)
+                }
                 _ => bail!("unexpected TPM signature"),
-            }))
+            })
         })
     }
 }
@@ -294,7 +295,7 @@ fn rsa_decrypt(
     handle: TpmHandle,
     auth: &mut TpmPassword<'_>,
     data: &[u8],
-) -> Result<Zeroizing<Vec<u8>>> {
+) -> Result<ApduResponse> {
     let command = TpmRsaDecryptCommand {
         handles: [handle],
         cipher_text: data
@@ -310,7 +311,7 @@ fn rsa_decrypt(
     let mut response = device
         .transmit_authorized(&command, auth)?
         .unmarshal::<TpmRsaDecryptResponse>()?;
-    let result = Zeroizing::new(response.message.to_vec());
+    let result = ApduResponse::success(&response.message);
     response.message.as_mut().zeroize();
     Ok(result)
 }
@@ -320,7 +321,7 @@ fn ecdh(
     handle: TpmHandle,
     auth: &mut TpmPassword<'_>,
     data: &[u8],
-) -> Result<Zeroizing<Vec<u8>>> {
+) -> Result<ApduResponse> {
     let point = data
         .strip_prefix(&[0xa6, 70, 0x7f, 0x49, 67, 0x86, 65, 4])
         .context("expected P-256 point")?;
@@ -338,9 +339,9 @@ fn ecdh(
         .transmit_authorized(&command, auth)?
         .unmarshal::<TpmEcdhZGenResponse>()?;
     let result = coordinate(&response.out_point.x).map(|mut x| {
-        let bytes = Zeroizing::new(x.to_vec());
+        let reply = ApduResponse::success(&x);
         x.zeroize();
-        bytes
+        reply
     });
     response.out_point.inner.x.as_mut().zeroize();
     response.out_point.inner.y.as_mut().zeroize();

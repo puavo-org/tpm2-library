@@ -13,8 +13,46 @@ const NOT_FOUND: u16 = 0x6a88;
 const DENIED: u16 = 0x6982;
 const BLOCKED: u16 = 0x6983;
 const UNKNOWN: u16 = 0x6f00;
+const SUCCESS: u16 = 0x9000;
 
-type Reply = Result<Zeroizing<Vec<u8>>, u16>;
+type Reply = Result<ApduResponse, u16>;
+
+pub enum ApduResponse {
+    Status([u8; 2]),
+    Data(Zeroizing<Vec<u8>>),
+}
+
+impl ApduResponse {
+    fn status(status: u16) -> Self {
+        Self::Status(status.to_be_bytes())
+    }
+
+    pub fn success(data: &[u8]) -> Self {
+        if data.is_empty() {
+            return Self::status(SUCCESS);
+        }
+        let status = SUCCESS.to_be_bytes();
+        let mut encoded = Zeroizing::new(Vec::with_capacity(data.len() + status.len()));
+        encoded.extend_from_slice(data);
+        encoded.extend_from_slice(&status);
+        Self::Data(encoded)
+    }
+
+    fn public_success(mut data: Vec<u8>) -> Self {
+        if data.is_empty() {
+            return Self::status(SUCCESS);
+        }
+        data.extend_from_slice(&SUCCESS.to_be_bytes());
+        Self::Data(Zeroizing::new(data))
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Status(status) => status,
+            Self::Data(encoded) => encoded,
+        }
+    }
+}
 
 pub fn tlv(tag: u16, value: &[u8]) -> Vec<u8> {
     let [hi, lo] = tag.to_be_bytes();
@@ -114,19 +152,16 @@ impl Card {
         }
     }
 
-    pub fn exchange(&mut self, frame: &[u8]) -> Zeroizing<Vec<u8>> {
+    pub fn exchange(&mut self, frame: &[u8]) -> ApduResponse {
         self.expire();
-        let (mut reply, status) = match self.dispatch(frame) {
-            Ok(bytes) => (bytes, 0x9000),
-            Err(status) => (Zeroizing::default(), status),
-        };
-        log::debug!(
-            "INS {:02x} P1P2 {:02x}{:02x}: {status:04x}",
-            frame[1],
-            frame[2],
-            frame[3]
-        );
-        reply.extend(status.to_be_bytes());
+        let reply = self.dispatch(frame).unwrap_or_else(ApduResponse::status);
+        if let [_, ins, p1, p2, ..] = frame {
+            let status = match &reply {
+                ApduResponse::Status(bytes) => u16::from_be_bytes(*bytes),
+                ApduResponse::Data(_) => SUCCESS,
+            };
+            log::debug!("INS {ins:02x} P1P2 {p1:02x}{p2:02x}: {status:04x}");
+        }
         reply
     }
 
@@ -142,7 +177,7 @@ impl Card {
                 return Err(0x6a82);
             }
             self.selected = true;
-            return Ok(Zeroizing::default());
+            return Ok(ApduResponse::status(SUCCESS));
         }
         if !self.selected {
             return Err(0x6999);
@@ -186,7 +221,7 @@ impl Card {
             (0x88, 0) => return self.operate(Slot::Authenticate, data),
             _ => return Err(0x6d00),
         };
-        Ok(Zeroizing::new(bytes))
+        Ok(ApduResponse::public_success(bytes))
     }
 
     fn operate(&mut self, slot: Slot, data: &[u8]) -> Reply {
