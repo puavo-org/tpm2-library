@@ -153,13 +153,7 @@ impl TpmPolicyExpression {
         input: &str,
         context: &TpmPolicyContext,
     ) -> Result<TpmPolicyExpression, TpmPolicyError> {
-        let mut iter = crate::Tokens(input).peekable();
-        let expr = crate::parse_or(&mut iter, context, 0)?;
-
-        match iter.next() {
-            None => Ok(expr),
-            Some(token) => Err(TpmPolicyError::UnexpectedToken(token.to_string())),
-        }
+        crate::Parser::new(input, context).parse()
     }
 
     /// Reconstructs an expression from a sequence of TPM policy commands.
