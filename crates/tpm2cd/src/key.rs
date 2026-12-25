@@ -14,8 +14,8 @@ use tpm2_protocol::{
     data::{
         Tpm2bData, Tpm2bDigest, Tpm2bEccPoint, Tpm2bPrivate, Tpm2bPublic, Tpm2bSensitiveCreate,
         TpmAlgId, TpmEccCurve, TpmHt, TpmRh, TpmSt, TpmaObject, TpmlPcrSelection, TpmsEccPoint,
-        TpmsSchemeHash, TpmtRsaDecrypt, TpmtSigScheme, TpmtTkHashcheck, TpmuPublicId,
-        TpmuPublicParms, TpmuSigScheme, TpmuSignature,
+        TpmsSchemeHash, TpmtRsaDecrypt, TpmtSigScheme, TpmtTkHashcheck, TpmuAsymScheme,
+        TpmuPublicId, TpmuPublicParms, TpmuSigScheme, TpmuSignature,
     },
     frame::{
         TpmCreatePrimaryCommand, TpmCreatePrimaryResponse, TpmEcdhZGenCommand, TpmEcdhZGenResponse,
@@ -44,6 +44,7 @@ impl fmt::Display for Slot {
 }
 
 const P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7];
+const SIGNING_HASH: TpmAlgId = TpmAlgId::Sha256;
 const SHA256_INFO: &[u8] = &[
     0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 1, 0x65, 3, 4, 2, 1, 5, 0, 4, 0x20,
 ];
@@ -161,9 +162,10 @@ impl Key {
 
     fn card_attributes(public: &Tpm2bPublic, slot: Slot) -> Result<Vec<u8>> {
         let decrypt = slot == Slot::Decrypt;
-        let (actual, expected, attributes) = match &public.parameters {
+        let (actual, details, expected, attributes) = match &public.parameters {
             TpmuPublicParms::Ecc(p) => (
                 p.scheme.scheme,
+                p.scheme.details,
                 if decrypt {
                     TpmAlgId::Ecdh
                 } else {
@@ -175,6 +177,7 @@ impl Key {
                 let [hi, lo] = p.key_bits.value().to_be_bytes();
                 (
                     p.scheme.scheme,
+                    p.scheme.details,
                     if decrypt {
                         TpmAlgId::Rsaes
                     } else {
@@ -189,6 +192,15 @@ impl Key {
             actual == expected || actual == TpmAlgId::Null,
             "expected a {expected:?} key for {slot}"
         );
+        if !decrypt && actual != TpmAlgId::Null {
+            ensure!(
+                details
+                    == TpmuAsymScheme::Hash(TpmsSchemeHash {
+                        hash_alg: SIGNING_HASH
+                    }),
+                "expected SHA-256 for the fixed {expected:?} scheme of the {slot} key"
+            );
+        }
         Ok(attributes)
     }
 
@@ -264,7 +276,7 @@ impl Key {
                         TpmAlgId::Ecdsa
                     },
                     details: TpmuSigScheme::Hash(TpmsSchemeHash {
-                        hash_alg: TpmAlgId::Sha256,
+                        hash_alg: SIGNING_HASH,
                     }),
                 },
                 validation: TpmtTkHashcheck {
@@ -277,11 +289,11 @@ impl Key {
                 .transmit_authorized(&command, &mut auth)?
                 .unmarshal::<TpmSignResponse>()?;
             Ok(match response.signature.signature {
-                TpmuSignature::Ecdsa(s) if !rsa && s.hash == TpmAlgId::Sha256 => {
+                TpmuSignature::Ecdsa(s) if !rsa && s.hash == SIGNING_HASH => {
                     let components = [coordinate(&s.signature_r)?, coordinate(&s.signature_s)?];
                     ApduResponse::success(components.as_flattened())
                 }
-                TpmuSignature::Rsassa(s) if rsa && s.hash == TpmAlgId::Sha256 => {
+                TpmuSignature::Rsassa(s) if rsa && s.hash == SIGNING_HASH => {
                     ApduResponse::success(&s.sig)
                 }
                 _ => bail!("unexpected TPM signature"),
