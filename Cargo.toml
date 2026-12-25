@@ -18,7 +18,7 @@ authors = ["Jarkko Sakkinen <jarkko.sakkinen@opinsys.fi>"]
 edition = "2024"
 repository = "https://github.com/puavo-org/tpm2-library"
 rust-version = "1.95"
-version = "1.9.11"
+version = "1.9.12"
 
 [workspace.dependencies]
 anyhow = "1.0"
@@ -30,12 +30,12 @@ pem = "4.0"
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3.10"
 thiserror = "2"
-tpm2-cli = { package = "tpm2_cli", version = "1.9.11", path = "crates/tpm2-cli", default-features = false }
-tpm2-crypto = { version = "1.9.11", path = "crates/tpm2-crypto", default-features = false }
-tpm2-device = { version = "1.9.11", path = "crates/tpm2-device", default-features = false }
-tpm2-policy-language = { version = "1.9.11", path = "crates/tpm2-policy-language", default-features = false }
-tpm2-protocol = { version = "1.9.11", path = "crates/tpm2-protocol" }
-tpm2-service = { version = "1.9.11", path = "crates/tpm2-service", default-features = false }
-tpm2-tpmkey = { version = "1.9.11", path = "crates/tpm2-tpmkey" }
-tpm2-vtpm = { version = "1.9.11", path = "crates/tpm2-vtpm", default-features = false }
+tpm2-cli = { package = "tpm2_cli", version = "1.9.12", path = "crates/tpm2-cli", default-features = false }
+tpm2-crypto = { version = "1.9.12", path = "crates/tpm2-crypto", default-features = false }
+tpm2-device = { version = "1.9.12", path = "crates/tpm2-device", default-features = false }
+tpm2-policy-language = { version = "1.9.12", path = "crates/tpm2-policy-language", default-features = false }
+tpm2-protocol = { version = "1.9.12", path = "crates/tpm2-protocol" }
+tpm2-service = { version = "1.9.12", path = "crates/tpm2-service", default-features = false }
+tpm2-tpmkey = { version = "1.9.12", path = "crates/tpm2-tpmkey" }
+tpm2-vtpm = { version = "1.9.12", path = "crates/tpm2-vtpm", default-features = false }
 zeroize = "1"
