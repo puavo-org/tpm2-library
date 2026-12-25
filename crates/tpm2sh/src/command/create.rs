@@ -6,7 +6,9 @@
 
 use crate::{
     cli::Task,
-    command::common::{Password, create_child, parse_creation_attributes, resolve_public_template},
+    command::common::{
+        ChildParent, Password, create_child, parse_creation_attributes, resolve_public_template,
+    },
     command::credential::{AttestationKey, Enrollment},
     command::ek::EndorsementKey,
     command::policy::{self, ObjectPolicy, PolicyArg},
@@ -22,11 +24,7 @@ use tpm2_crypto::TpmPublicTemplate;
 use tpm2_device::TpmDevice;
 use tpm2_protocol::{
     basic::TpmHandle,
-    data::{
-        Tpm2bAuth, Tpm2bData, Tpm2bPublic, Tpm2bSensitiveCreate, Tpm2bSensitiveData, TpmCc,
-        TpmaObject, TpmlPcrSelection, TpmsSensitiveCreate,
-    },
-    frame::TpmCreateCommand,
+    data::{Tpm2bAuth, TpmCc, TpmaObject, TpmsSensitiveCreate, TpmtPublic},
 };
 use tpm2_tpmkey::TpmKeyType;
 
@@ -121,17 +119,11 @@ impl Create {
         Ok(certificate)
     }
 
-    /// Builds the TPM2_Create command by parsing arguments and resolving policies.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if parsing arguments, handling sensitive data, or resolving the policy fails.
-    fn build_create_command(
+    fn prepare_child(
         &self,
         task_state: &TaskState,
         device: &mut TpmDevice,
-        parent_handle: TpmHandle,
-    ) -> Result<(TpmCreateCommand, ObjectPolicy)> {
+    ) -> Result<(TpmsSensitiveCreate, TpmtPublic, ObjectPolicy)> {
         let mut object_attributes = parse_creation_attributes(
             self.password.is_some(),
             !self.policy.is_empty(),
@@ -147,20 +139,11 @@ impl Create {
         let public_area =
             resolve_public_template(&self.algorithm, object_attributes, policy.key_digest()?)?;
 
-        let create_cmd = TpmCreateCommand {
-            in_sensitive: Tpm2bSensitiveCreate {
-                inner: TpmsSensitiveCreate {
-                    user_auth: Tpm2bAuth::try_from(self.password.as_deref().unwrap_or_default())?,
-                    data: Tpm2bSensitiveData::default(),
-                },
-            },
-            in_public: Tpm2bPublic { inner: public_area },
-            outside_info: Tpm2bData::default(),
-            creation_pcr: TpmlPcrSelection::default(),
-            handles: [parent_handle],
+        let sensitive = TpmsSensitiveCreate {
+            user_auth: Tpm2bAuth::try_from(self.password.as_deref().unwrap_or_default())?,
+            ..Default::default()
         };
-
-        Ok((create_cmd, policy))
+        Ok((sensitive, public_area, policy))
     }
 
     fn create_object(
@@ -179,16 +162,19 @@ impl Create {
             None => None,
         };
 
-        let (mut create_cmd, policy) =
-            self.build_create_command(task_state, device, parent_phys_handle)?;
+        let (sensitive, public, policy) = self.prepare_child(task_state, device)?;
 
         let tpm_key = create_child(
             task_state,
             device,
-            &mut create_cmd,
-            &auth,
+            ChildParent {
+                logical_handle: self.parent.into(),
+                physical_handle: parent_phys_handle,
+                auth: &auth,
+            },
             TpmKeyType::Loadable,
-            self.parent.into(),
+            sensitive,
+            public,
         )?
         .with_description(self.description.clone())
         .with_policy(policy.common)

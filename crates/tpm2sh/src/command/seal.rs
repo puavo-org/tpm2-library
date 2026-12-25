@@ -6,7 +6,10 @@ use crate::{
     cli::Task,
     command::{
         Load,
-        common::{SealedPassword, create_child, create_storage_primary, parse_auth_attributes},
+        common::{
+            ChildParent, SealedPassword, create_child, create_storage_primary,
+            parse_auth_attributes,
+        },
         policy::{self, ObjectPolicy, PolicyArg},
     },
     handle::Parent,
@@ -19,13 +22,8 @@ use std::path::PathBuf;
 use tpm2_crypto::{TpmHash, TpmPublicTemplate};
 use tpm2_device::TpmDevice;
 use tpm2_protocol::{
-    basic::TpmHandle,
     constant::MAX_SENSITIVE_DATA,
-    data::{
-        Tpm2bAuth, Tpm2bData, Tpm2bPublic, Tpm2bSensitiveCreate, Tpm2bSensitiveData, TpmCc,
-        TpmaObject, TpmlPcrSelection, TpmsSensitiveCreate,
-    },
-    frame::TpmCreateCommand,
+    data::{Tpm2bAuth, Tpm2bSensitiveData, TpmCc, TpmaObject, TpmsSensitiveCreate, TpmtPublic},
 };
 use tpm2_tpmkey::TpmKeyType;
 
@@ -147,12 +145,11 @@ impl Seal {
         Ok(Tpm2bSensitiveData::try_from(bytes)?)
     }
 
-    fn build_create_command(
+    fn prepare_child(
         &self,
         task_state: &TaskState,
         device: &mut TpmDevice,
-        parent_handle: TpmHandle,
-    ) -> Result<(TpmCreateCommand, ObjectPolicy)> {
+    ) -> Result<(TpmsSensitiveCreate, TpmtPublic, ObjectPolicy)> {
         let policy =
             ObjectPolicy::compile(&self.policy, task_state, device, self.hash_algorithm.into())?;
         let auth_value = policy.auth_value();
@@ -193,22 +190,11 @@ impl Seal {
             .with_object_attributes(object_attributes)
             .with_auth_policy(policy.digest);
 
-        let create_cmd = TpmCreateCommand {
-            in_sensitive: Tpm2bSensitiveCreate {
-                inner: TpmsSensitiveCreate {
-                    user_auth,
-                    data: sensitive_data,
-                },
-            },
-            in_public: Tpm2bPublic {
-                inner: (&template).try_into()?,
-            },
-            outside_info: Tpm2bData::default(),
-            creation_pcr: TpmlPcrSelection::default(),
-            handles: [parent_handle],
+        let sensitive = TpmsSensitiveCreate {
+            user_auth,
+            data: sensitive_data,
         };
-
-        Ok((create_cmd, policy))
+        Ok((sensitive, (&template).try_into()?, policy))
     }
 
     fn create_sealed_object(
@@ -229,16 +215,19 @@ impl Seal {
             }
         };
 
-        let (mut create_cmd, policy) =
-            self.build_create_command(task_state, device, parent_phys_handle)?;
+        let (sensitive, public, policy) = self.prepare_child(task_state, device)?;
 
         let tpm_key = create_child(
             task_state,
             device,
-            &mut create_cmd,
-            &auth,
+            ChildParent {
+                logical_handle: self.parent.handle(),
+                physical_handle: parent_phys_handle,
+                auth: &auth,
+            },
             TpmKeyType::SealedData,
-            self.parent.handle(),
+            sensitive,
+            public,
         )?
         .with_policy(policy.common)
         .with_auth_policy(policy.paths)

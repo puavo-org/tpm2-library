@@ -28,7 +28,8 @@ use tpm2_protocol::{
     data::{
         Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bPublic, Tpm2bSensitive,
         Tpm2bSensitiveCreate, TpmCc, TpmHt, TpmRcBase, TpmRh, TpmaObject, TpmlDigest,
-        TpmlPcrSelection, TpmtPublic, TpmtSymDefObject, TpmuSensitiveComposite,
+        TpmlPcrSelection, TpmsSensitiveCreate, TpmtPublic, TpmtSymDefObject,
+        TpmuSensitiveComposite,
     },
     frame::{
         TpmCreateCommand, TpmCreatePrimaryCommand, TpmCreatePrimaryResponse, TpmCreateResponse,
@@ -358,22 +359,36 @@ impl Drop for SensitiveArea {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ChildParent<'a> {
+    pub(super) logical_handle: TpmHandle,
+    pub(super) physical_handle: TpmHandle,
+    pub(super) auth: &'a Auth,
+}
+
 /// Record the requested parent, not the physical handle used by the command.
 pub(super) fn create_child(
     state: &mut TaskState,
     device: &mut TpmDevice,
-    command: &mut TpmCreateCommand,
-    auth: &Auth,
+    parent: ChildParent<'_>,
     kind: TpmKeyType,
-    parent: TpmHandle,
+    sensitive: TpmsSensitiveCreate,
+    public: TpmtPublic,
 ) -> Result<TpmKeyFile> {
+    let mut command = TpmCreateCommand {
+        in_sensitive: Tpm2bSensitiveCreate { inner: sensitive },
+        in_public: Tpm2bPublic { inner: public },
+        outside_info: Tpm2bData::default(),
+        creation_pcr: TpmlPcrSelection::default(),
+        handles: [parent.physical_handle],
+    };
     let empty_auth = command.in_sensitive.user_auth.is_empty();
-    let result = state.execute(device, command, Some(auth));
+    let result = state.execute(device, &command, Some(parent.auth));
     clear_sensitive(&mut command.in_sensitive);
     let response = result?.unmarshal::<TpmCreateResponse>()?;
     Ok(TpmKeyFile::from_parts(
         kind,
-        parent,
+        parent.logical_handle,
         &response.out_public,
         &response.out_private,
         None,
