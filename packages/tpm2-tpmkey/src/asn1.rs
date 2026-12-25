@@ -21,7 +21,12 @@ impl Decode for EncodedField {
         tag: Tag,
         constraints: &Constraints,
     ) -> Result<Self, D::Error> {
-        decoder.decode_octet_string(tag, constraints)
+        let Octets(bytes) = Octets::<Zeroizing<Vec<u8>>>::decode_with_tag_and_constraints(
+            decoder,
+            tag,
+            constraints,
+        )?;
+        Ok(Self(bytes))
     }
 }
 
@@ -57,13 +62,14 @@ impl<Bytes> AsnType for Octets<Bytes> {
     const IDENTIFIER: Identifier = OctetString::IDENTIFIER;
 }
 
-impl Decode for Octets<Vec<u8>> {
+impl<Bytes: From<Vec<u8>>> Decode for Octets<Bytes> {
     fn decode_with_tag_and_constraints<D: Decoder>(
         decoder: &mut D,
         tag: Tag,
         constraints: &Constraints,
     ) -> Result<Self, D::Error> {
-        decoder.decode_octet_string(tag, constraints).map(Self)
+        let bytes: Vec<u8> = decoder.decode_octet_string(tag, constraints)?;
+        Ok(Self(Bytes::from(bytes)))
     }
 }
 

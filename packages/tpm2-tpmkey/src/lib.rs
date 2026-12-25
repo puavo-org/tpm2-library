@@ -106,6 +106,9 @@ pub const OID_IMPORTABLE_KEY: ObjectIdentifier =
 pub const OID_SEALED_DATA: ObjectIdentifier =
     ObjectIdentifier::new_unchecked(Cow::Borrowed(&[2, 23, 133, 10, 1, 5]));
 
+/// Maximum encoded `TPMKey` file size accepted by the command-line tools.
+pub const MAX_KEY_FILE_SIZE: usize = 64 * 1024;
+
 /// The type of the TPM key as defined by the OID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -387,23 +390,26 @@ impl TpmKeyFile {
         result
     }
 
+    /// Decodes a PEM or DER encoded `TPMKey` file.
+    ///
+    /// # Errors
+    ///
+    /// Returns a decoding or validation error from [`Self::from_pem`] or
+    /// [`Self::from_der`].
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, TpmKeyError> {
+        match Self::from_pem(bytes) {
+            Err(TpmKeyError::Pem(_)) => Self::from_der(bytes),
+            result => result,
+        }
+    }
+
     /// Encodes the key as DER bytes.
     ///
     /// # Errors
     ///
-    /// Returns [`TpmKeyError::InvalidKeyAlgorithm`] for a mismatched public
-    /// area. Returns [`Asn1Encode`](TpmKeyError::Asn1Encode) when ASN.1 DER
-    /// encoding fails.
-    /// Returns [`MissingSecret`](TpmKeyError::MissingSecret),
-    /// [`UnexpectedSecret`](TpmKeyError::UnexpectedSecret), or
-    /// [`InvalidSecret`](TpmKeyError::InvalidSecret) when `secret` does not
-    /// satisfy the constraints for this key type.
-    /// Returns [`InvalidCc`](TpmKeyError::InvalidCc) when a policy item uses a
-    /// non-policy TPM command code.
-    /// Returns [`UnexpectedPolicyBody`](TpmKeyError::UnexpectedPolicyBody)
-    /// for a parameterless policy command with a nonempty body.
-    /// Returns [`InvalidParent`](TpmKeyError::InvalidParent) when `rsaParent`
-    /// is set for a non-permanent parent handle.
+    /// Returns [`Asn1Encode`](TpmKeyError::Asn1Encode) if DER encoding fails,
+    /// or a validation error for a mismatched algorithm, parent, secret,
+    /// command code or policy body.
     pub fn to_der(&self) -> Result<Vec<u8>, TpmKeyError> {
         self.validate_fields()?;
 
@@ -413,7 +419,7 @@ impl TpmKeyFile {
             .iter()
             .chain(branches.flat_map(TpmKeyAuthPolicy::policy))
         {
-            validate_policy_command(command.cc(), command.body())?;
+            command.validate()?;
         }
 
         let asn1 = self.to_asn1();
@@ -424,24 +430,11 @@ impl TpmKeyFile {
     ///
     /// # Errors
     ///
-    /// Returns [`Asn1Decode`](TpmKeyError::Asn1Decode) when ASN.1
-    /// BER decoding fails or there are bytes after the `TPMKey` value.
-    /// Returns [`Unmarshal`](TpmKeyError::Unmarshal) when the embedded
-    /// `TPM2B_PUBLIC` or `TPM2B_PRIVATE` is malformed.
-    /// Returns [`InvalidOid`](TpmKeyError::InvalidOid) when the ASN.1 OID is not a
-    /// recognized TPM key type.
-    /// Returns [`InvalidKeyAlgorithm`](TpmKeyError::InvalidKeyAlgorithm) when the
-    /// OID and inner public key algorithm mismatch.
-    /// Returns [`MissingSecret`](TpmKeyError::MissingSecret),
-    /// [`UnexpectedSecret`](TpmKeyError::UnexpectedSecret), or
-    /// [`InvalidSecret`](TpmKeyError::InvalidSecret) when `secret` does not
-    /// satisfy the constraints for the key type named by the OID.
-    /// Returns [`InvalidCc`](TpmKeyError::InvalidCc) when a policy item uses an
-    /// unknown or non-policy TPM command code.
-    /// Returns [`UnexpectedPolicyBody`](TpmKeyError::UnexpectedPolicyBody)
-    /// for a parameterless policy command with a nonempty body.
-    /// Returns [`InvalidParent`](TpmKeyError::InvalidParent) when `rsaParent`
-    /// is set for a non-permanent parent handle.
+    /// Returns [`Asn1Decode`](TpmKeyError::Asn1Decode) when decoding fails or
+    /// bytes remain after the `TPMKey` value,
+    /// [`Unmarshal`](TpmKeyError::Unmarshal) for malformed TPM blobs, or a
+    /// validation error for an invalid OID,
+    /// algorithm, parent, secret, command code or policy body.
     pub fn from_der(der_bytes: &[u8]) -> Result<Self, TpmKeyError> {
         let (asn1, remainder) = rasn::ber::decode_with_remainder(der_bytes)?;
         if !remainder.is_empty() {

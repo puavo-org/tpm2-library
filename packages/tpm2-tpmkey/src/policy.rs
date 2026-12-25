@@ -33,6 +33,49 @@ impl TpmKeyPolicyCommand {
     pub const fn body(&self) -> &[u8] {
         self.body.as_slice()
     }
+
+    pub(crate) fn validate(&self) -> Result<(), TpmKeyError> {
+        if matches!(
+            self.cc,
+            TpmCc::PolicyAuthValue
+                | TpmCc::PolicyGetDigest
+                | TpmCc::PolicyPassword
+                | TpmCc::PolicyPhysicalPresence
+        ) {
+            return if self.body.is_empty() {
+                Ok(())
+            } else {
+                Err(TpmKeyError::UnexpectedPolicyBody(self.cc))
+            };
+        }
+        if matches!(
+            self.cc,
+            TpmCc::PolicyNv
+                | TpmCc::PolicySecret
+                | TpmCc::PolicySigned
+                | TpmCc::PolicyAuthorize
+                | TpmCc::PolicyCommandCode
+                | TpmCc::PolicyCounterTimer
+                | TpmCc::PolicyCpHash
+                | TpmCc::PolicyLocality
+                | TpmCc::PolicyNameHash
+                | TpmCc::PolicyOr
+                | TpmCc::PolicyTicket
+                | TpmCc::PolicyPcr
+                | TpmCc::PolicyDuplicationSelect
+                | TpmCc::PolicyNvWritten
+                | TpmCc::PolicyTemplate
+                | TpmCc::PolicyAuthorizeNv
+                | TpmCc::PolicyAcSendSelect
+                | TpmCc::PolicyCapability
+                | TpmCc::PolicyParameters
+                | TpmCc::PolicyTransportSpdm
+        ) {
+            Ok(())
+        } else {
+            Err(TpmKeyError::InvalidCc(self.cc.value()))
+        }
+    }
 }
 
 /// An optional name and a sequence of `TPMKey` authorization policy commands.
@@ -80,55 +123,12 @@ impl TryFrom<TpmKeyCommandAsn1<Octets<Vec<u8>>>> for TpmKeyPolicyCommand {
     fn try_from(val: TpmKeyCommandAsn1<Octets<Vec<u8>>>) -> Result<Self, Self::Error> {
         let cc = TpmCc::try_from(val.command_code)
             .map_err(|_| TpmKeyError::InvalidCc(val.command_code))?;
-        validate_policy_command(cc, &val.command_policy.0)?;
-
-        Ok(Self {
+        let command = Self {
             cc,
             body: val.command_policy.0,
-        })
-    }
-}
-
-pub(crate) fn validate_policy_command(cc: TpmCc, body: &[u8]) -> Result<(), TpmKeyError> {
-    if matches!(
-        cc,
-        TpmCc::PolicyAuthValue
-            | TpmCc::PolicyGetDigest
-            | TpmCc::PolicyPassword
-            | TpmCc::PolicyPhysicalPresence
-    ) {
-        return if body.is_empty() {
-            Ok(())
-        } else {
-            Err(TpmKeyError::UnexpectedPolicyBody(cc))
         };
-    }
-    if matches!(
-        cc,
-        TpmCc::PolicyNv
-            | TpmCc::PolicySecret
-            | TpmCc::PolicySigned
-            | TpmCc::PolicyAuthorize
-            | TpmCc::PolicyCommandCode
-            | TpmCc::PolicyCounterTimer
-            | TpmCc::PolicyCpHash
-            | TpmCc::PolicyLocality
-            | TpmCc::PolicyNameHash
-            | TpmCc::PolicyOr
-            | TpmCc::PolicyTicket
-            | TpmCc::PolicyPcr
-            | TpmCc::PolicyDuplicationSelect
-            | TpmCc::PolicyNvWritten
-            | TpmCc::PolicyTemplate
-            | TpmCc::PolicyAuthorizeNv
-            | TpmCc::PolicyAcSendSelect
-            | TpmCc::PolicyCapability
-            | TpmCc::PolicyParameters
-            | TpmCc::PolicyTransportSpdm
-    ) {
-        Ok(())
-    } else {
-        Err(TpmKeyError::InvalidCc(cc.value()))
+        command.validate()?;
+        Ok(command)
     }
 }
 
