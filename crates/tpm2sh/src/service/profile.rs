@@ -236,36 +236,49 @@ impl Parser<'_> {
         })
     }
 
-    fn baseline<K: Copy + Ord, V>(
-        ids: &[K],
-        attributes: impl Fn(K) -> Result<V>,
+    fn declarations<K: Copy + Display + Ord, V>(
+        &self,
+        node: &KdlNode,
+        baseline: &[K],
+        identifier: impl Fn(&KdlNode) -> Result<K>,
+        baseline_attributes: impl Fn(K) -> Result<V>,
+        declaration_value: impl Fn(&KdlNode, K) -> Result<V>,
     ) -> Result<BTreeMap<K, V>> {
-        ids.iter().map(|&id| Ok((id, attributes(id)?))).collect()
+        let children = self.within(node, || Self::section(node))?;
+        let mut enabled = baseline
+            .iter()
+            .map(|&id| Ok((id, baseline_attributes(id)?)))
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        for child in children {
+            self.within(child, || {
+                let id = identifier(child)?;
+                ensure!(!baseline.contains(&id), "{id} is implied");
+                let value = declaration_value(child, id)?;
+                ensure!(enabled.insert(id, value).is_none(), "duplicate {id}");
+                Ok(())
+            })?;
+        }
+        Ok(enabled)
+    }
+
+    fn no_arguments(node: &KdlNode, id: impl Display) -> Result<()> {
+        ensure!(Self::arguments(node)?.is_empty(), "{id} takes no arguments");
+        Ok(())
     }
 
     fn algorithms(&self, node: &KdlNode) -> Result<BTreeMap<TpmAlgId, TpmaAlgorithm>> {
         use TpmAlgId as A;
-        let children = self.within(node, || Self::section(node))?;
-        let mut algorithms = Self::baseline(Profile::BASELINE_ALGORITHMS, Profile::attributes)?;
-        for child in children {
-            self.within(child, || {
-                let id = Self::identifier(child, "TPM_ALG_", A::ALL, A::as_str)?;
-                ensure!(
-                    !Profile::BASELINE_ALGORITHMS.contains(&id),
-                    "{id} is implied"
-                );
+        let algorithms = self.declarations(
+            node,
+            Profile::BASELINE_ALGORITHMS,
+            |child| Self::identifier(child, "TPM_ALG_", A::ALL, A::as_str),
+            Profile::attributes,
+            |child, id| {
                 let attributes = Profile::attributes(id)?;
-                ensure!(
-                    Self::arguments(child)?.is_empty(),
-                    "{id} takes no arguments"
-                );
-                ensure!(
-                    algorithms.insert(id, attributes).is_none(),
-                    "duplicate {id}"
-                );
-                Ok(())
-            })?;
-        }
+                Self::no_arguments(child, id)?;
+                Ok(attributes)
+            },
+        )?;
         self.within(node, || {
             Self::check_dependencies(&algorithms, Profile::ALGORITHMS)?;
             ensure!(
@@ -301,23 +314,16 @@ impl Parser<'_> {
                 .map(|&(_, attributes, _)| attributes)
                 .with_context(|| format!("unsupported command: {id}"))
         };
-        let children = self.within(node, || Self::section(node))?;
-        let mut commands = Self::baseline(Profile::BASELINE_COMMANDS, attributes)?;
-        for child in children {
-            self.within(child, || {
-                let id = Self::identifier(child, "TPM_CC_", C::ALL, C::as_str)?;
-                ensure!(!Profile::BASELINE_COMMANDS.contains(&id), "{id} is implied");
-                ensure!(
-                    Self::arguments(child)?.is_empty(),
-                    "{id} takes no arguments"
-                );
-                ensure!(
-                    commands.insert(id, attributes(id)?).is_none(),
-                    "duplicate {id}"
-                );
-                Ok(())
-            })?;
-        }
+        let commands = self.declarations(
+            node,
+            Profile::BASELINE_COMMANDS,
+            |child| Self::identifier(child, "TPM_CC_", C::ALL, C::as_str),
+            attributes,
+            |child, id| {
+                Self::no_arguments(child, id)?;
+                attributes(id)
+            },
+        )?;
         self.within(node, || {
             let enabled = |cc| commands.contains_key(&cc);
             let objects = enabled(C::CreatePrimary) || enabled(C::LoadExternal);
