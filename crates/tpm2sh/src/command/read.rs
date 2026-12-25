@@ -14,16 +14,14 @@ use crate::{
 use anyhow::{Result, anyhow};
 use argh::FromArgs;
 use openssl::{
-    nid::Nid,
-    pkey::{Id as PKeyId, PKey, Public},
+    pkey::{PKey, Public},
     x509::X509,
 };
 use std::{borrow::Cow, path::PathBuf};
 use strum::Display;
 use tabled::Tabled;
 use tpm2_crypto::{
-    TpmEccExternalKey, TpmEllipticCurve, TpmHash, TpmPublicTemplate, TpmRsaExternalKey,
-    tpm_make_name,
+    TpmEccExternalKey, TpmHash, TpmPublicTemplate, TpmRsaExternalKey, tpm_make_name,
 };
 use tpm2_device::{TpmDevice, TpmDeviceError};
 use tpm2_policy_language::TpmPolicyExpression;
@@ -363,11 +361,16 @@ impl Read {
         rows: &mut Vec<HandleRow>,
     ) -> Result<()> {
         for handle in device.fetch_handles(TpmHt::NvIndex).map_err(device_err)? {
+            let public = session.read_nv_public(device, handle)?;
             rows.push(HandleRow {
                 handle,
                 class: HandleClass::NvIndex,
-                details: Self::fetch_nv_details(session, device, handle)
-                    .map_or(Cow::Borrowed(""), Cow::Owned),
+                details: format!(
+                    "{} bytes, name hash {}",
+                    public.data_size.value(),
+                    public.name_alg
+                )
+                .into(),
             });
         }
         Ok(())
@@ -448,63 +451,6 @@ impl Read {
             Ok(())
         } else {
             write_hex_line(writer, &cert_bytes)
-        }
-    }
-
-    fn fetch_nv_details(
-        session: &mut TaskState,
-        device: &mut TpmDevice,
-        handle: TpmHandle,
-    ) -> Option<String> {
-        let bytes = Self::read_nv_index(session, device, handle).ok()?;
-        if bytes.first() != Some(&0x30) {
-            return None;
-        }
-        Self::fetch_alg_name(&bytes).ok()
-    }
-
-    fn fetch_hash_alg(oid_nid: Nid) -> Result<TpmHash> {
-        match oid_nid {
-            Nid::SHA1WITHRSAENCRYPTION => Ok(TpmHash::Sha1),
-            Nid::ECDSA_WITH_SHA256 | Nid::SHA256WITHRSAENCRYPTION => Ok(TpmHash::Sha256),
-            Nid::ECDSA_WITH_SHA384 | Nid::SHA384WITHRSAENCRYPTION => Ok(TpmHash::Sha384),
-            Nid::ECDSA_WITH_SHA512 | Nid::SHA512WITHRSAENCRYPTION => Ok(TpmHash::Sha512),
-            _ => Err(anyhow!("unsupported hash algorithm")),
-        }
-    }
-
-    fn fetch_alg_name(cert_der: &[u8]) -> Result<String> {
-        let cert = X509::from_der(cert_der)
-            .map_err(|e| anyhow!("invalid input: DER certificate decode failed: {e}"))?;
-
-        let sig_nid = cert.signature_algorithm().object().nid();
-        let sig_alg = Self::fetch_hash_alg(sig_nid)?;
-
-        let pkey = cert
-            .public_key()
-            .map_err(|_| anyhow!("invalid certificate"))?;
-        match pkey.id() {
-            PKeyId::RSA => {
-                let rsa = pkey.rsa().map_err(|_| anyhow!("invalid RSA parameters"))?;
-                let key_bits = u16::try_from(rsa.size() * 8)?;
-                Ok(format!("rsa-{key_bits}:{sig_alg}"))
-            }
-            PKeyId::EC => {
-                let ec_key = pkey
-                    .ec_key()
-                    .map_err(|_| anyhow!("invalid ECC parameters"))?;
-                let curve_nid = ec_key.group().curve_name();
-                let curve = match curve_nid {
-                    Some(Nid::X9_62_PRIME256V1) => TpmEllipticCurve::NistP256,
-                    Some(Nid::SECP384R1) => TpmEllipticCurve::NistP384,
-                    Some(Nid::SECP521R1) => TpmEllipticCurve::NistP521,
-                    _ => {
-                        return Err(anyhow!("unsupported key algorithm"));
-                    }
-                };
-                Ok(format!("ecc-{curve}:{sig_alg}"))
-            }
-            _ => Err(anyhow!("unsupported key algorithm")),
         }
     }
 

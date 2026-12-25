@@ -107,6 +107,7 @@ List the algorithms supported by the TPM.
 .B read \fR[\fB\-\-no\-cache\fR | \fIhandle\fR]
 Read memory and non-volatile storage.
 Without a handle, list objects, sessions, and NV indices.
+Listing NV indices reads only their public metadata, not their contents.
 With an object handle, show its properties.
 With an NV index, print its contents in hexadecimal or, for an X.509
 certificate, in PEM format.
