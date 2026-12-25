@@ -17,7 +17,6 @@ impl Default for AuthValue {
         Self(Zeroizing::new([0; MAX_DIGEST_SIZE]))
     }
 }
-
 impl From<&Tpm2bAuth> for AuthValue {
     fn from(value: &Tpm2bAuth) -> Self {
         let mut padded = Self::default();

@@ -46,21 +46,37 @@ struct PolicySession {
     command: Option<TpmCc>,
 }
 
+fn extend_policy_digest(
+    hash: TpmHash,
+    digest: &[u8],
+    cc: TpmCc,
+    parts: &[&[u8]],
+) -> Result<Tpm2bDigest, TpmRc> {
+    let mut hasher = hash.hasher().map_err(|_| Service::FAILURE)?;
+    hasher.update(digest).map_err(|_| Service::FAILURE)?;
+    hasher
+        .update(&cc.value().to_be_bytes())
+        .map_err(|_| Service::FAILURE)?;
+    for part in parts {
+        hasher.update(part).map_err(|_| Service::FAILURE)?;
+    }
+    hasher.finish().map_err(|_| Service::FAILURE)
+}
+
 impl Service {
     pub(super) fn endorsement_policy(
         hash: TpmHash,
         previous: &[u8],
         policy_ref: &[u8],
     ) -> Result<Tpm2bDigest, TpmRc> {
-        let policy = hash
-            .digest_tpm2b(&[
-                previous,
-                &TpmCc::PolicySecret.value().to_be_bytes(),
-                &TpmRh::Endorsement.value().to_be_bytes(),
-            ])
-            .map_err(|_| Self::FAILURE)?;
+        let policy = extend_policy_digest(
+            hash,
+            previous,
+            TpmCc::PolicySecret,
+            &[&TpmRh::Endorsement.value().to_be_bytes()],
+        )?;
         hash.digest_tpm2b(&[&policy, policy_ref])
-            .map_err(|_| Self::FAILURE)
+            .map_err(|_| Service::FAILURE)
     }
 }
 
@@ -83,11 +99,13 @@ impl PolicySession {
         Ok(())
     }
 
+    fn extend(&mut self, cc: TpmCc, parts: &[&[u8]]) -> Result<(), TpmRc> {
+        self.digest = extend_policy_digest(self.hash, &self.digest, cc, parts)?;
+        Ok(())
+    }
+
     fn set_auth(&mut self, auth: PolicyAuth) -> Result<(), TpmRc> {
-        self.digest = self
-            .hash
-            .digest_tpm2b(&[&self.digest, &TpmCc::PolicyAuthValue.value().to_be_bytes()])
-            .map_err(|_| Service::FAILURE)?;
+        self.extend(TpmCc::PolicyAuthValue, &[])?;
         self.auth = auth;
         Ok(())
     }
@@ -290,15 +308,7 @@ impl SessionStore {
             .pcrs
             .marshal(&mut selection)
             .map_err(|_| Service::FAILURE)?;
-        session.digest = session
-            .hash
-            .digest_tpm2b(&[
-                &session.digest,
-                &TpmCc::PolicyPcr.value().to_be_bytes(),
-                selection.as_bytes(),
-                &expected,
-            ])
-            .map_err(|_| Service::FAILURE)?;
+        session.extend(TpmCc::PolicyPcr, &[selection.as_bytes(), &expected])?;
         if !session.trial {
             session.pcr_counter = Some(pcrs.counter());
         }
@@ -342,14 +352,10 @@ impl SessionStore {
         if session.command.is_some_and(|code| code != request.code) {
             return Err(Service::VALUE);
         }
-        session.digest = session
-            .hash
-            .digest_tpm2b(&[
-                &session.digest,
-                &TpmCc::PolicyCommandCode.value().to_be_bytes(),
-                &request.code.value().to_be_bytes(),
-            ])
-            .map_err(|_| Service::FAILURE)?;
+        session.extend(
+            TpmCc::PolicyCommandCode,
+            &[&request.code.value().to_be_bytes()],
+        )?;
         session.command = Some(request.code);
         Ok(TpmPolicyCommandCodeResponse::default())
     }
@@ -411,14 +417,13 @@ impl SessionStore {
                 .map_err(|_| Service::FAILURE)?;
             objects.check_ticket(&request.check_ticket, &digest, &request.key_sign)?;
         }
-        let policy = session
-            .hash
-            .digest_tpm2b(&[
-                &[0; Service::MAX_DIGEST_SIZE][..session.hash.size()],
-                &TpmCc::PolicyAuthorize.value().to_be_bytes(),
-                &request.key_sign,
-            ])
-            .map_err(|_| Service::FAILURE)?;
+        let zero = [0; Service::MAX_DIGEST_SIZE];
+        let policy = extend_policy_digest(
+            session.hash,
+            &zero[..session.hash.size()],
+            TpmCc::PolicyAuthorize,
+            &[&request.key_sign],
+        )?;
         session.digest = session
             .hash
             .digest_tpm2b(&[&policy, &request.policy_ref])
