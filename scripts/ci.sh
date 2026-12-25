@@ -51,6 +51,7 @@ esac
 require_command "$CARGO"
 require_command readelf
 require_command mandoc
+require_command npm
 
 printf '==> README line length\n'
 awk 'length > 80 { print FILENAME ":" FNR ": line exceeds 80 columns"; bad = 1 }
@@ -73,11 +74,12 @@ ci_target_dir=${CARGO_TARGET_DIR:-target}
 mkdir -p "$ci_target_dir"
 printf '==> project site\n'
 site_dir=packages/tcg-tpm.github.io
+npm ci --prefix "$site_dir"
 site_out=$(mktemp -d "$ci_target_dir/site.XXXXXXXX")
 trap 'rm -rf "$site_out"' EXIT
 "$site_dir/build.sh" "$site_out"
 test -f "$site_out/.nojekyll" || die "site: missing .nojekyll"
-for file in architecture.svg index.html site.css tpm2cd.1.html tpm2sh.1.html; do
+for file in index.html styles.css tpm2cd.1.html tpm2sh.1.html; do
 	test -s "$site_out/$file" || die "site: missing or empty output: $file"
 done
 grep -Fq 'tree/main/packages/tpm2sh' "$site_out/index.html" \

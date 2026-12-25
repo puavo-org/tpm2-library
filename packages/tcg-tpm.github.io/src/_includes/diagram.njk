@@ -1,0 +1,68 @@
+<svg viewBox="0 0 520 560" role="img" aria-labelledby="diagram-title diagram-desc">
+  <title id="diagram-title">TCG TPM 2.0 architecture</title>
+  <desc id="diagram-desc">tpm2sh and tpm2cd sit above application support, core libraries, the wire protocol and the TPM.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#65717d"/>
+    </marker>
+  </defs>
+  <g class="diagram-labels">
+    <text x="14" y="18">APPLICATIONS</text>
+    <text x="14" y="134">APPLICATION SUPPORT</text>
+    <text x="14" y="250">CORE</text>
+    <text x="14" y="366">WIRE LAYER</text>
+    <text x="14" y="468">HARDWARE</text>
+  </g>
+  <g class="diagram-nodes">
+    <rect x="14" y="30" width="233" height="68" rx="8"/>
+    <text x="130" y="58" text-anchor="middle" class="node-title">tpm2sh</text>
+    <text x="130" y="78" text-anchor="middle" class="node-sub">Command-line tools</text>
+    <rect x="273" y="30" width="233" height="68" rx="8"/>
+    <text x="389" y="58" text-anchor="middle" class="node-title">tpm2cd</text>
+    <text x="389" y="78" text-anchor="middle" class="node-sub">OpenPGP card</text>
+
+    <rect x="14" y="146" width="115" height="68" rx="8"/>
+    <text x="71" y="174" text-anchor="middle" class="node-title">tpm2_cli</text>
+    <text x="71" y="194" text-anchor="middle" class="node-sub">CLI support</text>
+    <rect x="143" y="146" width="115" height="68" rx="8"/>
+    <text x="200" y="164" text-anchor="middle" class="node-title small">tpm2-policy-</text>
+    <text x="200" y="180" text-anchor="middle" class="node-title small">language</text>
+    <text x="200" y="200" text-anchor="middle" class="node-sub">Policies</text>
+    <rect x="272" y="146" width="115" height="68" rx="8"/>
+    <text x="329" y="174" text-anchor="middle" class="node-title">tpm2-vtpm</text>
+    <text x="329" y="194" text-anchor="middle" class="node-sub">Handles</text>
+    <rect x="401" y="146" width="105" height="68" rx="8"/>
+    <text x="453" y="174" text-anchor="middle" class="node-title">tpm2-tpmkey</text>
+    <text x="453" y="194" text-anchor="middle" class="node-sub">Key files</text>
+
+    <rect x="14" y="262" width="160" height="68" rx="8"/>
+    <text x="94" y="290" text-anchor="middle" class="node-title">tpm2-device</text>
+    <text x="94" y="310" text-anchor="middle" class="node-sub">Commands and sessions</text>
+    <rect x="189" y="262" width="150" height="68" rx="8"/>
+    <text x="264" y="290" text-anchor="middle" class="node-title">tpm2-service</text>
+    <text x="264" y="310" text-anchor="middle" class="node-sub">Command dispatch</text>
+    <rect x="354" y="262" width="152" height="68" rx="8"/>
+    <text x="430" y="290" text-anchor="middle" class="node-title">tpm2-crypto</text>
+    <text x="430" y="310" text-anchor="middle" class="node-sub">TPM operations</text>
+
+    <rect x="14" y="378" width="492" height="58" rx="8"/>
+    <text x="260" y="404" text-anchor="middle" class="node-title">tpm2-protocol</text>
+    <text x="260" y="424" text-anchor="middle" class="node-sub">Wire types and framing</text>
+
+    <rect x="14" y="478" width="492" height="58" rx="8" class="hardware"/>
+    <text x="260" y="504" text-anchor="middle" class="node-title">TPM 2.0</text>
+    <text x="260" y="524" text-anchor="middle" class="node-sub">Hardware or software implementation</text>
+  </g>
+  <g class="diagram-edges" marker-end="url(#arrow)">
+    <path d="M130 98V114H71V146"/>
+    <path d="M389 98V114H130"/>
+    <path d="M71 214V228H94V262"/>
+    <path d="M200 214V228H430V262"/>
+    <path d="M329 214V236H430"/>
+    <path d="M453 214V236H430"/>
+    <path d="M94 330V378"/>
+    <path d="M264 330V378"/>
+    <path d="M430 330V378"/>
+    <path d="M260 436V478"/>
+  </g>
+</svg>

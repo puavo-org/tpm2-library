@@ -1,0 +1,15 @@
+---
+layout: page.njk
+pagination:
+  data: manuals
+  size: 1
+  alias: doc
+permalink: "/{{ doc.name }}.1.html"
+eleventyExcludeFromCollections: true
+---
+<h1>{{ doc.title }}</h1>
+{% manpage doc.name %}
+<footer class="site-footer">
+  <a href="{{ repo }}/blob/main/packages/{{ doc.name }}/man/man1/{{ doc.name }}.1">Manual source</a>
+  · <a href="{{ repo }}/blob/main/packages/{{ doc.name }}/LICENSE">License</a>
+</footer>

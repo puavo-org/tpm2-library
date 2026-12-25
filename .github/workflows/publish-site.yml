@@ -42,6 +42,7 @@ jobs:
           test "$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' Cargo.toml | head -1)" = "$VERSION"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mandoc
+          npm ci --prefix "$SITE"
           "$SITE/build.sh" "$SITE/dist"
       - uses: actions/upload-artifact@v4
         with:
