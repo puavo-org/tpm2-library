@@ -3,12 +3,13 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
 use tpm2_protocol::{
-    basic::TpmUint16,
+    basic::{TpmHandle, TpmUint16},
     data::{
-        Tpm2bDigest, TpmAlgId, TpmEccCurve, TpmaObject, TpmsEccParms, TpmsEccPoint, TpmtEccScheme,
-        TpmtKdfScheme, TpmtPublic, TpmtSymDefObject, TpmuPublicId, TpmuPublicParms, TpmuSymKeyBits,
-        TpmuSymMode,
+        Tpm2bDigest, Tpm2bPublic, TpmAlgId, TpmEccCurve, TpmRh, TpmaObject, TpmsEccParms,
+        TpmsEccPoint, TpmtEccScheme, TpmtKdfScheme, TpmtPublic, TpmtSymDefObject, TpmuPublicId,
+        TpmuPublicParms, TpmuSymKeyBits, TpmuSymMode,
     },
+    frame::TpmCreatePrimaryCommand,
 };
 
 /// Returns the default symmetric parameters (AES-128-CFB) used to wrap the
@@ -46,5 +47,17 @@ pub fn storage_primary_template() -> TpmtPublic {
             kdf: TpmtKdfScheme::default(),
         }),
         unique: TpmuPublicId::Ecc(TpmsEccPoint::default()),
+    }
+}
+
+/// Builds a `TPM2_CreatePrimary` command for the storage primary of a hierarchy.
+#[must_use]
+pub fn storage_primary_command(hierarchy: TpmRh) -> TpmCreatePrimaryCommand {
+    TpmCreatePrimaryCommand {
+        handles: [TpmHandle::new(hierarchy.value())],
+        in_public: Tpm2bPublic {
+            inner: storage_primary_template(),
+        },
+        ..Default::default()
     }
 }

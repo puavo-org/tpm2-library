@@ -18,7 +18,6 @@ use std::{
     net::{Ipv4Addr, SocketAddrV4, TcpStream},
     path::PathBuf,
     process::ExitCode,
-    sync::atomic::Ordering,
     time::Duration,
 };
 use tpm2_cli::TEARDOWN;
@@ -76,7 +75,7 @@ fn run() -> Result<()> {
     }
     tpm2_cli::check_backend()?;
     tpm2_cli::log_builder().try_init()?;
-    tpm2_cli::handle_signals()?;
+    TEARDOWN.install()?;
     let [certificate, paths @ ..] = opts.files.as_slice() else {
         return Err(tpm2_cli::UsageError("specify the certificate and the TPMKeys").into());
     };
@@ -121,7 +120,7 @@ fn serve(mut stream: TcpStream, card: &mut Card) -> Result<()> {
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     stream.set_nodelay(true)?;
     let mut frame = Zeroizing::new(Vec::new());
-    while !TEARDOWN.load(Ordering::Relaxed) {
+    while !TEARDOWN.requested() {
         card.expire();
         let mut size = [0; 2];
         match stream.read(&mut size[..1]) {

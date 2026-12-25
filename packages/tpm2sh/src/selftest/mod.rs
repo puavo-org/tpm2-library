@@ -33,7 +33,6 @@ use std::{
     num::NonZeroU32,
     panic::AssertUnwindSafe,
     path::{Path, PathBuf},
-    sync::atomic::Ordering,
     time::Instant,
 };
 use tpm2_device::TpmDevice;
@@ -238,7 +237,7 @@ impl Selftest {
         let steps = self.steps.map_or(16, NonZeroU32::get);
 
         for index in 0..cases {
-            if TEARDOWN.load(Ordering::Relaxed) {
+            if TEARDOWN.requested() {
                 summary.interrupted = true;
                 break;
             }

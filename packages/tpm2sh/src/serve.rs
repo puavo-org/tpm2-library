@@ -120,7 +120,7 @@ impl Serve {
         {
             daemon::init_logger()?;
             if !self.daemon {
-                crate::handle_signals()?;
+                crate::TEARDOWN.install()?;
             }
         }
         #[cfg(not(target_os = "linux"))]
@@ -128,7 +128,7 @@ impl Serve {
             crate::log_builder()
                 .try_init()
                 .context("cannot install the logger")?;
-            crate::handle_signals()?;
+            crate::TEARDOWN.install()?;
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let startup_clear = self.startup_clear;

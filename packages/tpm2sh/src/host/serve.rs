@@ -57,10 +57,12 @@ impl Endpoint {
     pub(crate) fn run(self, service: &mut PersistentService) -> Result<()> {
         match self {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            Self::Qemu(listener) => listener.serve(service, &TEARDOWN).context("serving QEMU"),
+            Self::Qemu(listener) => listener
+                .serve(service, TEARDOWN.as_atomic())
+                .context("serving QEMU"),
             #[cfg(target_os = "linux")]
             Self::VtpmProxy(proxy, _) => proxy
-                .run(service, &TEARDOWN)
+                .run(service, TEARDOWN.as_atomic())
                 .context("serving Linux vTPM proxy"),
             #[cfg(windows)]
             Self::Pipe(pipe) => pipe.serve(service).context("serving Windows named pipe"),

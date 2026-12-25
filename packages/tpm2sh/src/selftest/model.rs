@@ -7,7 +7,7 @@ use super::{Outcome, PARENT, PCR, Shell, catch_panic, rollback::Journal};
 use crate::{TEARDOWN, command::HandleClass, handle::TransientHandle};
 use anyhow::{Context, Result, anyhow, ensure};
 use rand::{RngExt, SeedableRng, rngs::Xoshiro256PlusPlus, seq::IndexedRandom};
-use std::{path::Path, rc::Rc, sync::atomic::Ordering};
+use std::{path::Path, rc::Rc};
 use tpm2_protocol::data::TpmPt;
 
 /// The policy of sealed objects bound to the PCR.
@@ -168,7 +168,7 @@ impl<'a> Case<'a> {
         self.check()?;
 
         for _ in 0..steps {
-            if TEARDOWN.load(Ordering::Relaxed) {
+            if TEARDOWN.requested() {
                 return Ok(Outcome::Interrupted);
             }
             self.step()?;

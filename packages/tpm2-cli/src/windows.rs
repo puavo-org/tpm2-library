@@ -11,7 +11,6 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     ptr::{null, null_mut},
     slice,
-    sync::atomic::Ordering,
 };
 use windows_sys::Win32::{
     Foundation::{
@@ -304,7 +303,7 @@ impl PipeStream {
     /// Returns whether `err` indicates that teardown interrupted the I/O.
     #[must_use]
     pub fn is_cancelled(err: &io::Error) -> bool {
-        crate::TEARDOWN.load(Ordering::Relaxed) && err.kind() == io::ErrorKind::ConnectionAborted
+        crate::TEARDOWN.requested() && err.kind() == io::ErrorKind::ConnectionAborted
     }
 
     /// Returns whether `err` indicates a disconnected pipe.
@@ -317,7 +316,7 @@ impl PipeStream {
     }
 
     fn run_io(&mut self, start: impl FnOnce(*mut OVERLAPPED) -> i32) -> io::Result<usize> {
-        if crate::TEARDOWN.load(Ordering::Relaxed) {
+        if crate::TEARDOWN.requested() {
             return Err(io::ErrorKind::ConnectionAborted.into());
         }
         let file = self.file.as_raw_handle();
@@ -343,7 +342,7 @@ impl PipeStream {
             if err.raw_os_error() != Some(WAIT_TIMEOUT.cast_signed()) {
                 return Err(err);
             }
-            if crate::TEARDOWN.load(Ordering::Relaxed) {
+            if crate::TEARDOWN.requested() {
                 // SAFETY: Cancel just this operation, keeping all of its storage live.
                 let cancel_error = (unsafe { CancelIoEx(file, &raw const overlapped) } == 0)
                     .then(io::Error::last_os_error)

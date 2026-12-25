@@ -70,7 +70,7 @@ impl Daemon {
             writeln!(file, "{}", process::id())
                 .with_context(|| format!("cannot write {}", path.display()))?;
         }
-        crate::handle_signals()?;
+        crate::TEARDOWN.install()?;
         dup2_stdin(&null)?;
         prepare()?;
         dup2_stdout(&null)?;

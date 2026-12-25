@@ -34,14 +34,11 @@ use crate::{
 
 use anyhow::{Context, Result, ensure};
 
-use std::{
-    collections::HashMap, io::IsTerminal, path::Path, process, sync::atomic::Ordering,
-    time::Duration,
-};
+use std::{collections::HashMap, io::IsTerminal, path::Path, process, time::Duration};
 
 use indicatif::ProgressBar;
 pub use tpm2_cli::TEARDOWN;
-use tpm2_cli::{env_path, handle_signals, log_builder, parse_cli};
+use tpm2_cli::{env_path, log_builder, parse_cli};
 use tpm2_device::TpmDevice;
 
 struct CliProgress(ProgressBar);
@@ -71,7 +68,7 @@ fn main() -> process::ExitCode {
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let serve = false;
     let result = execute_cli(cli);
-    if TEARDOWN.load(Ordering::Relaxed) && !serve {
+    if TEARDOWN.requested() && !serve {
         return 130.into();
     }
     if let Err(err) = result {
@@ -99,7 +96,7 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     log_builder()
         .try_init()
         .context("cannot install the logger")?;
-    handle_signals()?;
+    TEARDOWN.install()?;
 
     #[cfg(all(target_os = "linux", feature = "selftest"))]
     if let cli::Command::Selftest(selftest) = command {

@@ -5,7 +5,7 @@ use std::str::FromStr;
 use tpm2_device::TpmDevice;
 
 #[cfg(unix)]
-use std::{path::PathBuf, sync::atomic::Ordering};
+use std::path::PathBuf;
 
 /// A TPM target selected on the command line.
 ///
@@ -115,7 +115,7 @@ impl Device {
             .ok_or(DeviceError::Missing)?;
         let transport = match tpm2_device::TpmPosixDevice::builder()
             .with_path(&path)
-            .with_interrupted(|| crate::TEARDOWN.load(Ordering::Relaxed))
+            .with_interrupted(|| crate::TEARDOWN.requested())
             .build()
         {
             Ok(transport) => transport,

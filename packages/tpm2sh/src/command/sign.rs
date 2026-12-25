@@ -17,7 +17,6 @@ use std::{
     io::{self, Read, Write},
     path::PathBuf,
     str::FromStr,
-    sync::atomic::Ordering,
 };
 use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
@@ -130,7 +129,7 @@ impl Sign {
         };
         let mut hasher = hash.hasher()?;
         let mut buffer = Zeroizing::new([0; 8192]);
-        while !crate::TEARDOWN.load(Ordering::Relaxed) {
+        while !crate::TEARDOWN.requested() {
             match reader.read(&mut *buffer) {
                 Ok(0) => return Ok(hasher.finish()?),
                 Ok(n) => hasher.update(&buffer[..n])?,

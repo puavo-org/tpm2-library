@@ -13,22 +13,55 @@ mod windows;
 use anyhow::{Context, Result};
 use argh::{EarlyExit, FromArgs};
 pub use device::{Device, DeviceError};
-pub use primary::{default_symmetric, storage_primary_template};
+pub use primary::{default_symmetric, storage_primary_command, storage_primary_template};
 use std::{
     path::{Path, PathBuf},
     process,
-    sync::atomic::Ordering,
+    sync::atomic::{AtomicBool, Ordering},
 };
 #[cfg(windows)]
 pub use windows::{PipeStream, PrivateDescriptor, pipe_path};
 use zeroize::Zeroizing;
 
-/// A global flag to signal graceful teardown of the application.
-///
-/// Set by the Ctrl-C handler to allow the main loop to finish its current
-/// operation and perform necessary teardown (e.g., flushing TPM contexts)
-/// before exiting.
-pub static TEARDOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Graceful shutdown state shared by the CLI commands.
+pub struct Teardown(AtomicBool);
+
+impl Teardown {
+    const fn new() -> Self {
+        Self(AtomicBool::new(false))
+    }
+
+    /// Requests shutdown so loops can flush state and exit.
+    pub fn request(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    /// Returns `true` after shutdown has been requested.
+    #[must_use]
+    pub fn requested(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Borrows the flag for host adapters that take an atomic shutdown flag.
+    #[must_use]
+    pub fn as_atomic(&self) -> &AtomicBool {
+        &self.0
+    }
+
+    /// Sets this flag on SIGINT, SIGTERM or SIGHUP.
+    ///
+    /// The handler runs on its own thread, so `serve` installs it only after
+    /// forking, before the child reports readiness.
+    ///
+    /// # Errors
+    /// Returns an error if the process cannot install the handler.
+    pub fn install(&'static self) -> Result<()> {
+        ctrlc::set_handler(|| self.request()).context("cannot install the signal handler")
+    }
+}
+
+/// Process shutdown flag used by `tpm2sh` and `tpm2cd`.
+pub static TEARDOWN: Teardown = Teardown::new();
 
 /// An invalid command-line invocation.
 #[derive(Debug, Clone, Copy)]
@@ -159,16 +192,4 @@ pub fn env_path(name: &str) -> Option<PathBuf> {
 #[must_use]
 pub fn log_builder() -> env_logger::Builder {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
-}
-
-/// Set [`TEARDOWN`] on SIGINT, SIGTERM or SIGHUP.
-///
-/// The handler runs on its own thread, so `serve` installs it only after
-/// forking, before the child reports readiness.
-///
-/// # Errors
-/// Returns an error if the process cannot install the handler.
-pub fn handle_signals() -> Result<()> {
-    ctrlc::set_handler(|| TEARDOWN.store(true, Ordering::Relaxed))
-        .context("cannot install the signal handler")
 }

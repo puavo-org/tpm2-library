@@ -3,7 +3,7 @@
 
 use crate::{TEARDOWN, service::PersistentService};
 use anyhow::{Context, Result, anyhow};
-use std::{fs::File, io, os::windows::io::FromRawHandle, sync::atomic::Ordering};
+use std::{fs::File, io, os::windows::io::FromRawHandle};
 use tpm2_cli::{PipeStream, PrivateDescriptor, pipe_path};
 use tpm2_device::{TpmDeviceError, read_frame_or_eof, write_frame};
 use tpm2_protocol::constant::TPM_MAX_COMMAND_SIZE;
@@ -128,5 +128,5 @@ impl NamedPipe {
 }
 
 fn stopping() -> bool {
-    TEARDOWN.load(Ordering::Relaxed)
+    TEARDOWN.requested()
 }
