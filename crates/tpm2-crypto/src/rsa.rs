@@ -32,6 +32,23 @@ pub struct TpmRsaExternalKey {
     key_bits: TpmUint16,
 }
 
+const DEFAULT_EXPONENT: u32 = 65537;
+
+fn normalize_exponent(exponent: u32) -> TpmUint32 {
+    if exponent == DEFAULT_EXPONENT {
+        TpmUint32::new(0)
+    } else {
+        TpmUint32::new(exponent)
+    }
+}
+
+fn effective_exponent(exponent: TpmUint32) -> u32 {
+    match exponent.value() {
+        0 => DEFAULT_EXPONENT,
+        value => value,
+    }
+}
+
 impl TpmRsaExternalKey {
     /// Creates RSA public key parameters after validating the modulus shape.
     ///
@@ -106,10 +123,7 @@ impl TryFrom<&TpmtPublic> for TpmRsaExternalKey {
         let TpmuPublicId::Rsa(modulus) = &public.unique else {
             return Err(invalid(TpmPublicAreaField::Unique));
         };
-        let exponent = match params.exponent.value() {
-            65537 => TpmUint32::new(0),
-            _ => params.exponent,
-        };
+        let exponent = normalize_exponent(params.exponent.value());
         Self::try_new(*modulus, exponent, params.key_bits)
     }
 }
@@ -138,10 +152,7 @@ impl TryFrom<&TpmRsaExternalKey> for PKey<Public> {
         if !n.is_odd() || n.num_bits() != i32::from(key.key_bits.value()) {
             return Err(TpmCryptoError::InvalidRsaModulus { len: modulus.len() });
         }
-        let exponent = match key.exponent.value() {
-            0 => 65537,
-            value => value,
-        };
+        let exponent = effective_exponent(key.exponent);
         let rsa = Rsa::from_public_components(n, BigNum::from_u32(exponent)?)?;
         Ok(PKey::from_rsa(rsa)?)
     }
@@ -176,11 +187,10 @@ impl TpmRsaExternalKey {
         let mut e_buf = [0u8; 4];
         e_buf[4 - e_bytes.len()..].copy_from_slice(&e_bytes);
         let e = u32::from_be_bytes(e_buf);
-        let e = if e == 65537 { 0 } else { e };
 
         let key_bits = u16::try_from(rsa.size() * 8).map_err(|_| TpmCryptoError::InvalidRsaKey)?;
 
-        Self::try_new(n, TpmUint32::new(e), TpmUint16::new(key_bits))
+        Self::try_new(n, normalize_exponent(e), TpmUint16::new(key_bits))
     }
 }
 
