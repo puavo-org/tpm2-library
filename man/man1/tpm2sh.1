@@ -937,7 +937,10 @@ The first matching branch authorizes execution of the common suffix.
 checks the embedded policy and its digest before passing the sealed object
 to the kernel.
 The kernel must support the policy commands in the file.
-The limits of 2048 bytes and 24 commands include all authPolicy entries.
+The command limit in
+.B POLICIES
+counts the main policy and all authPolicy entries for kernel keys.
+The DER-encoded TPMKey, including those entries, must fit in 2048 bytes.
 The policy digest uses the object's Name algorithm (SHA-1, SHA-256,
 SHA-384, or SHA-512).
 .P
