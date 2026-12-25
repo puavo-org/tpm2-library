@@ -386,10 +386,6 @@ impl TpmCast for TpmWire {
         Ok(Self::cast(buf))
     }
 
-    fn cast_prefix(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
-        Ok(Self::cast_prefix(buf))
-    }
-
     unsafe fn cast_unchecked(buf: &[u8]) -> &Self {
         // SAFETY: The caller upholds the unchecked cast contract for `TpmWire`.
         unsafe { Self::cast_unchecked(buf) }
@@ -399,10 +395,6 @@ impl TpmCast for TpmWire {
 impl TpmCastMut for TpmWire {
     fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self> {
         Ok(Self::cast_mut(buf))
-    }
-
-    fn cast_prefix_mut(buf: &mut [u8]) -> TpmResult<(&mut Self, &mut [u8])> {
-        Ok(Self::cast_prefix_mut(buf))
     }
 
     unsafe fn cast_mut_unchecked(buf: &mut [u8]) -> &mut Self {

@@ -43,11 +43,7 @@ impl TpmCommand {
     pub fn cast_prefix(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
         let frame_len = frame_prefix_size(buf)?;
         let (frame, tail) = buf.split_at(frame_len);
-
-        Self::validate_envelope(frame)?;
-
-        // SAFETY: `validate_envelope` checked the complete command frame.
-        Ok((unsafe { Self::cast_unchecked(frame) }, tail))
+        Ok((Self::cast(frame)?, tail))
     }
 
     /// Casts a mutable byte slice into a mutable TPM command wire view.
@@ -73,11 +69,7 @@ impl TpmCommand {
     pub fn cast_prefix_mut(buf: &mut [u8]) -> TpmResult<(&mut Self, &mut [u8])> {
         let frame_len = frame_prefix_size(buf)?;
         let (frame, tail) = buf.split_at_mut(frame_len);
-
-        Self::validate_envelope(frame)?;
-
-        // SAFETY: `validate_envelope` checked the complete command frame.
-        Ok((unsafe { Self::cast_mut_unchecked(frame) }, tail))
+        Ok((Self::cast_mut(frame)?, tail))
     }
 
     /// Returns the complete command frame bytes.
@@ -390,11 +382,7 @@ impl TpmResponse {
     pub fn cast_prefix(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
         let frame_len = frame_prefix_size(buf)?;
         let (frame, tail) = buf.split_at(frame_len);
-
-        Self::validate_envelope(frame)?;
-
-        // SAFETY: `validate_envelope` checked the complete response frame.
-        Ok((unsafe { Self::cast_unchecked(frame) }, tail))
+        Ok((Self::cast(frame)?, tail))
     }
 
     /// Casts a mutable byte slice into a mutable TPM response wire view.
@@ -420,11 +408,7 @@ impl TpmResponse {
     pub fn cast_prefix_mut(buf: &mut [u8]) -> TpmResult<(&mut Self, &mut [u8])> {
         let frame_len = frame_prefix_size(buf)?;
         let (frame, tail) = buf.split_at_mut(frame_len);
-
-        Self::validate_envelope(frame)?;
-
-        // SAFETY: `validate_envelope` checked the complete response frame.
-        Ok((unsafe { Self::cast_mut_unchecked(frame) }, tail))
+        Ok((Self::cast_mut(frame)?, tail))
     }
 
     /// Returns the complete response frame bytes.
