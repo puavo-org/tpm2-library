@@ -77,12 +77,7 @@ fn main() -> process::ExitCode {
         return 130.into();
     }
     if let Err(err) = result {
-        eprintln!("{err:#}");
-        return if err.is::<UsageError>() {
-            2.into()
-        } else {
-            process::ExitCode::FAILURE
-        };
+        return tpm2_cli::report_error(&err);
     }
     process::ExitCode::SUCCESS
 }
@@ -92,7 +87,7 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     let command = cli
         .command
         .as_ref()
-        .context(UsageError("missing command; try 'tpm2sh --help'"))?;
+        .context(UsageError("missing command"))?;
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     if let cli::Command::Serve(serve) = command {

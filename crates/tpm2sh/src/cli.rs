@@ -14,14 +14,7 @@ use std::{io::Write, path::PathBuf};
 use strum::{Display, EnumString};
 use tpm2_protocol::{basic::TpmHandle, data::TpmRh};
 
-#[derive(Debug)]
-pub(crate) struct UsageError(pub &'static str);
-
-impl std::fmt::Display for UsageError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
-    }
-}
+pub(crate) use tpm2_cli::UsageError;
 
 /// A subcommand of the main CLI application.
 pub trait Task {

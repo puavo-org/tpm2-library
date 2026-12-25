@@ -9,7 +9,7 @@ mod card;
 mod certificate;
 mod key;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use argh::FromArgs;
 use card::Card;
 use key::Key;
@@ -17,6 +17,7 @@ use std::{
     io::{ErrorKind, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpStream},
     path::PathBuf,
+    process::ExitCode,
     sync::atomic::Ordering,
     time::Duration,
 };
@@ -47,7 +48,14 @@ struct Options {
     version: bool,
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => tpm2_cli::report_error(&err),
+    }
+}
+
+fn run() -> Result<()> {
     let opts: Options = tpm2_cli::parse_cli();
     if opts.version {
         println!("tpm2cd {}", env!("CARGO_PKG_VERSION"));
@@ -57,11 +65,11 @@ fn main() -> Result<()> {
     tpm2_cli::log_builder().try_init()?;
     tpm2_cli::handle_signals()?;
     let [certificate, paths @ ..] = opts.files.as_slice() else {
-        bail!("specify the certificate and the TPMKeys");
+        return Err(tpm2_cli::UsageError("specify the certificate and the TPMKeys").into());
     };
     ensure!(
         (1..=3).contains(&paths.len()),
-        "specify one to three TPMKeys"
+        tpm2_cli::UsageError("specify one to three TPMKeys")
     );
     let certificate = certificate::read(certificate)?;
     let mut keys: [Option<Key>; 3] = Default::default();

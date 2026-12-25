@@ -24,6 +24,44 @@ use zeroize::Zeroizing;
 /// before exiting.
 pub static TEARDOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// An invalid command-line invocation.
+#[derive(Debug, Clone, Copy)]
+pub struct UsageError(pub &'static str);
+
+impl std::fmt::Display for UsageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for UsageError {}
+
+fn program_name(program: &std::ffi::OsStr) -> String {
+    Path::new(program)
+        .file_name()
+        .unwrap_or(program)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Report a command failure and map it to an exit status.
+///
+/// Usage errors print the message and a `--help` hint and select status 2;
+/// other errors print the error chain and select status 1.
+pub fn report_error(err: &anyhow::Error) -> process::ExitCode {
+    if err.is::<UsageError>() {
+        eprintln!("{err:#}");
+        let name = std::env::args_os()
+            .next()
+            .map_or_else(|| "tpm2".to_owned(), |program| program_name(&program));
+        eprintln!("Try '{name} --help'.");
+        process::ExitCode::from(2)
+    } else {
+        eprintln!("Error: {err:#}");
+        process::ExitCode::FAILURE
+    }
+}
+
 /// Parse process arguments, reporting usage errors without exposing secrets.
 #[must_use]
 pub fn parse_cli<T: FromArgs>() -> T {
@@ -32,16 +70,14 @@ pub fn parse_cli<T: FromArgs>() -> T {
         eprintln!("No program name, argv is empty");
         process::exit(1);
     };
-    let command_name = Path::new(&program)
-        .file_name()
-        .unwrap_or(&program)
-        .to_string_lossy();
+    let command_name = program_name(&program);
     let parsed = {
         let strings = args
             .map(|arg| arg.into_string().map(Zeroizing::new))
             .collect::<Result<Vec<_>, _>>()
             .unwrap_or_else(|_| {
                 eprintln!("Invalid UTF-8 in command arguments");
+                eprintln!("Try '{command_name} --help'.");
                 process::exit(2);
             });
         let args: Vec<&str> = strings.iter().map(|arg| arg.as_str()).collect();
