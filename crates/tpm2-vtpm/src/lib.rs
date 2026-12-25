@@ -264,21 +264,11 @@ impl VtpmKey {
 
     fn save(&self, cache_dir: &Path, buffer: &mut [u8]) -> Result<(), VtpmError> {
         let mut writer = TpmWriter::new(buffer);
-        TpmUint32::new(VERSION)
-            .marshal(&mut writer)
-            .map_err(VtpmError::Marshal)?;
-        self.handle
-            .marshal(&mut writer)
-            .map_err(VtpmError::Marshal)?;
-        self.public
-            .marshal(&mut writer)
-            .map_err(VtpmError::Marshal)?;
-        self.parent
-            .marshal(&mut writer)
-            .map_err(VtpmError::Marshal)?;
-        self.context
-            .marshal(&mut writer)
-            .map_err(VtpmError::Marshal)?;
+        marshal(&TpmUint32::new(VERSION), &mut writer)?;
+        marshal(&self.handle, &mut writer)?;
+        marshal(&self.public, &mut writer)?;
+        marshal(&self.parent, &mut writer)?;
+        marshal(&self.context, &mut writer)?;
         vtpm_marshal_policy_list(&self.policy, &mut writer)?;
 
         let mut file = NamedTempFile::new_in(cache_dir)?;
@@ -1045,4 +1035,8 @@ impl Drop for VtpmCache {
     fn drop(&mut self) {
         self.teardown();
     }
+}
+
+fn marshal<T: TpmMarshal>(value: &T, writer: &mut TpmWriter) -> Result<(), VtpmError> {
+    value.marshal(writer).map_err(VtpmError::Marshal)
 }
