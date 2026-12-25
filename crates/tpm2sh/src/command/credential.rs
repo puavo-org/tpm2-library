@@ -350,21 +350,21 @@ impl Task for Challenge {
             &self.state,
             &[PENDING_HEADER, &plaintext[2..], &enrollment.public],
         )?;
-        let output = if let Some(path) = output {
-            Some((path, stage_binary(path, &[&bytes])?))
+        let published = if let Some(path) = output {
+            stage_binary(path, &[&bytes])?
+                .persist_noclobber(path)
+                .map_err(|err| err.error)
+                .with_context(|| format!("creating {}", path.display()))?;
+            Some(path)
         } else {
             write_binary(writer, None, &bytes)?;
             None
         };
-        state
-            .persist_noclobber(&self.state)
-            .map_err(|err| err.error)
-            .with_context(|| format!("creating {}", self.state.display()))?;
-        if let Some((path, staged)) = output {
-            staged
-                .persist_noclobber(path)
-                .map_err(|err| err.error)
-                .with_context(|| format!("creating {}", path.display()))?;
+        if let Err(err) = state.persist_noclobber(&self.state) {
+            if let Some(path) = published {
+                let _ = fs::remove_file(path);
+            }
+            return Err(err.error).with_context(|| format!("creating {}", self.state.display()));
         }
         Ok(())
     }
