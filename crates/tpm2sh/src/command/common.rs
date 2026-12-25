@@ -19,16 +19,15 @@ use std::{
     path::{Path, PathBuf},
     str::FromStr,
 };
-use tpm2_crypto::{TpmCryptoError, TpmHash, TpmPublicTemplate, tpm_make_name};
+use tpm2_crypto::{TpmHash, TpmPublicTemplate, tpm_make_name};
 use tpm2_device::TpmDevice;
 use tpm2_policy_language::TpmPolicyContext;
 use tpm2_protocol::{
     basic::{TpmHandle, TpmUint32},
     constant::MAX_DIGEST_SIZE,
     data::{
-        Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bPublic, Tpm2bSensitive,
-        Tpm2bSensitiveCreate, TpmCc, TpmHt, TpmRh, TpmaObject, TpmlDigest, TpmlPcrSelection,
-        TpmsSensitiveCreate, TpmtPublic, TpmtSymDefObject, TpmuSensitiveComposite,
+        Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bPublic, Tpm2bSensitiveCreate, TpmHt,
+        TpmRh, TpmaObject, TpmlPcrSelection, TpmsSensitiveCreate, TpmtPublic, TpmtSymDefObject,
     },
     frame::{
         TpmCreateCommand, TpmCreatePrimaryCommand, TpmCreatePrimaryResponse, TpmCreateResponse,
@@ -275,20 +274,6 @@ pub(super) fn parse_import_attributes(
     parse_auth_attributes(has_password, has_policy, lock) | alg.usage_attributes()
 }
 
-pub(crate) fn policy_or_digest(
-    hash: TpmHash,
-    list: &TpmlDigest,
-) -> Result<Tpm2bDigest, TpmCryptoError> {
-    // PolicyOR resets the digest and omits the TPM2B length prefixes.
-    let mut hasher = hash.hasher()?;
-    hasher.update(&[0; MAX_DIGEST_SIZE][..hash.size()])?;
-    hasher.update(&TpmCc::PolicyOr.value().to_be_bytes())?;
-    for digest in list.iter() {
-        hasher.update(digest)?;
-    }
-    hasher.finish()
-}
-
 pub(super) fn policy_context(
     state: &TaskState,
     device: &mut TpmDevice,
@@ -328,25 +313,8 @@ pub fn create_storage_primary(
 }
 
 pub(crate) fn clear_sensitive(input: &mut Tpm2bSensitiveCreate) {
-    input.inner.user_auth.as_mut().zeroize();
-    input.inner.data.as_mut().zeroize();
-}
-
-/// Wipes decoded private material on every exit, including validation errors.
-pub(crate) struct SensitiveArea(pub(crate) Tpm2bSensitive);
-
-impl Drop for SensitiveArea {
-    fn drop(&mut self) {
-        self.0.auth_value.as_mut().zeroize();
-        self.0.seed_value.as_mut().zeroize();
-        match &mut self.0.sensitive {
-            TpmuSensitiveComposite::Rsa(key) | TpmuSensitiveComposite::Bits(key) => {
-                key.as_mut().zeroize();
-            }
-            TpmuSensitiveComposite::Ecc(key) => key.as_mut().zeroize(),
-            TpmuSensitiveComposite::Sym(key) => key.as_mut().zeroize(),
-        }
-    }
+    input.inner.user_auth.zeroize();
+    input.inner.data.zeroize();
 }
 
 #[derive(Clone, Copy)]
@@ -386,10 +354,30 @@ pub(super) fn create_child(
     .with_empty_auth(empty_auth))
 }
 
-/// Constructs a `TpmtPublic` structure from a template, attributes, and policy.
+/// Applies attributes, policy and wrapping defaults to a public template.
 ///
 /// Restricted storage parents get AES-128-CFB wrapping. Other objects keep a
 /// NULL symmetric definition.
+#[must_use]
+pub fn configure_public_template(
+    template: &TpmPublicTemplate,
+    attributes: TpmaObject,
+    auth_policy: Tpm2bDigest,
+) -> TpmPublicTemplate {
+    let symmetric = if template.is_storage_parent() {
+        default_symmetric()
+    } else {
+        TpmtSymDefObject::default()
+    };
+
+    template
+        .clone()
+        .with_object_attributes(attributes)
+        .with_auth_policy(auth_policy)
+        .with_symmetric(symmetric)
+}
+
+/// Constructs a `TpmtPublic` structure from a template, attributes, and policy.
 ///
 /// # Errors
 ///
@@ -399,19 +387,8 @@ pub fn resolve_public_template(
     attributes: TpmaObject,
     auth_policy: Tpm2bDigest,
 ) -> Result<TpmtPublic> {
-    let symmetric = if template.is_storage_parent() {
-        default_symmetric()
-    } else {
-        TpmtSymDefObject::default()
-    };
-
-    let template_with_attrs = template
-        .clone()
-        .with_object_attributes(attributes)
-        .with_auth_policy(auth_policy)
-        .with_symmetric(symmetric);
-
-    Ok((&template_with_attrs).try_into()?)
+    let template = configure_public_template(template, attributes, auth_policy);
+    Ok((&template).try_into()?)
 }
 
 /// Fetches the mapping of handles in the given class to their names from the

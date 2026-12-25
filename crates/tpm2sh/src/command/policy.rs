@@ -434,7 +434,7 @@ impl Authority {
     fn command(auth: &VtpmPolicyAuthorizeCommand) -> Result<TpmKeyPolicyCommand> {
         Ok(TpmKeyPolicyCommand::new(
             TpmCc::PolicyAuthorize,
-            write_object(auth)?,
+            write_object(auth)?.to_vec(),
         ))
     }
 

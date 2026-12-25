@@ -61,7 +61,7 @@ impl ObjectStore {
             ..Default::default()
         };
         let mut nv_name = Tpm2bName::try_from(inner.name_alg.value().to_be_bytes().as_slice())?;
-        nv_name.try_extend_from_slice(&sha256(&write_object(&inner)?))?;
+        nv_name.try_extend_from_slice(&sha256(write_object(&inner)?.as_slice()))?;
         let public = TpmNvReadPublicResponse {
             handles: [],
             nv_public: Tpm2bNvPublic { inner },

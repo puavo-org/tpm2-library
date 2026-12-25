@@ -12,6 +12,7 @@ use tpm2_protocol::{
         TpmContextSaveResponse,
     },
 };
+use zeroize::Zeroizing;
 
 impl PrimaryId {
     pub(super) fn read(hierarchy: TpmRh, bytes: &[u8]) -> Result<(Self, &[u8]), TpmRc> {
@@ -95,8 +96,8 @@ impl ObjectStore {
             hierarchy: object.hierarchy(),
             context_blob: Tpm2b::default(),
         };
-        let mut buffer = [0; Self::MAX_CONTEXT];
-        let payload = object.payload(&mut buffer)?;
+        let mut buffer = Zeroizing::new([0; Self::MAX_CONTEXT]);
+        let payload = object.payload(&mut buffer[..])?;
         let binding = Self::context_binding(&context);
         context.context_blob =
             WrappingKey::derive(TpmHash::Sha256, self.context_seed.as_ref(), &binding)?

@@ -99,10 +99,10 @@ impl ObjectStore {
                 Self::write_record(&mut writer, der)?;
             }
         }
-        let mut buffer = [0; Self::MAX_CONTEXT];
+        let mut buffer = Zeroizing::new([0; Self::MAX_CONTEXT]);
         for (handle, object) in &self.persistent {
             let payload = object
-                .payload(&mut buffer)
+                .payload(&mut buffer[..])
                 .map_err(|rc| anyhow!("cannot save object: {rc}"))?;
             writer.write_bytes(&handle.to_be_bytes())?;
             object.hierarchy().marshal(&mut writer)?;

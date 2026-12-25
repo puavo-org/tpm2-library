@@ -7,7 +7,7 @@ mod openpgp;
 
 use crate::{
     cli::Task,
-    command::common::{Password, SensitiveArea, default_symmetric, parse_import_attributes},
+    command::common::{Password, configure_public_template, parse_import_attributes},
     command::policy::{ObjectPolicy, PlainPolicy},
     command::wrap::OuterWrap,
     error::device_err,
@@ -27,8 +27,8 @@ use tpm2_crypto::{
 use tpm2_protocol::data::{
     Tpm2bAuth, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bPrivate, Tpm2bPublic, Tpm2bPublicKeyRsa,
     Tpm2bSensitive, TpmAlgId, TpmCc, TpmEccCurve, TpmaObject, TpmsEccParms, TpmsEccPoint,
-    TpmsRsaParms, TpmtPublic, TpmtSensitive, TpmtSymDefObject, TpmuPublicId, TpmuPublicParms,
-    TpmuSensitiveComposite, TpmuSymKeyBits,
+    TpmsRsaParms, TpmtPublic, TpmtSensitive, TpmuPublicId, TpmuPublicParms, TpmuSensitiveComposite,
+    TpmuSymKeyBits,
 };
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
 use zeroize::{Zeroize, Zeroizing};
@@ -126,7 +126,7 @@ impl ImportFormat {
 pub(crate) struct PreparedImport<'a> {
     options: &'a Import,
     public: TpmtPublic,
-    sensitive: SensitiveArea,
+    sensitive: Tpm2bSensitive,
     format: ImportFormat,
 }
 
@@ -181,7 +181,7 @@ impl Task for PreparedImport<'_> {
         let object_name = tpm_make_name(&public)?;
         let (parent_public, _) = device.read_public(parent_handle).map_err(device_err)?;
         let (duplicate, in_sym_seed) =
-            Import::build_import_blob(&parent_public, &self.sensitive.0, &object_name)?;
+            Import::build_import_blob(&parent_public, &self.sensitive, &object_name)?;
         let public = Tpm2bPublic { inner: public };
         let file = if options.loadable {
             let private = task_state.import_key(
@@ -202,7 +202,7 @@ impl Task for PreparedImport<'_> {
                 Some(&in_sym_seed),
             )?
         }
-        .with_empty_auth(self.sensitive.0.auth_value.is_empty())
+        .with_empty_auth(self.sensitive.auth_value.is_empty())
         .with_policy(policy.common)
         .with_auth_policy(policy.paths)
         .with_description(options.description.clone());
@@ -232,14 +232,14 @@ impl Import {
     ) -> Result<(Tpm2bPrivate, Tpm2bEncryptedSecret)> {
         let cipher = Self::parent_cipher(parent)?;
         let hash = TpmHash::try_from(parent.name_alg)?;
-        let plaintext = Zeroizing::new(write_object(sensitive)?);
+        let plaintext = write_object(sensitive)?;
         let (mut seed, in_sym_seed) = match parent.object_type {
             TpmAlgId::Rsa => TpmRsaExternalKey::try_from(parent)?.to_seed(hash)?,
             TpmAlgId::Ecc => TpmEccExternalKey::try_from(parent)?.to_seed(hash)?,
             _ => return Err(anyhow!("invalid parent key type")),
         };
 
-        let duplicate = OuterWrap { hash, cipher }.protect(&seed, object_name, &plaintext);
+        let duplicate = OuterWrap { hash, cipher }.protect_private(&seed, object_name, &plaintext);
         seed.as_mut().zeroize();
         Ok((duplicate?, in_sym_seed))
     }
@@ -306,7 +306,7 @@ impl Import {
             .or(self.password.as_deref());
         #[cfg(not(feature = "openpgp"))]
         let password = self.password.as_deref();
-        sensitive.0.auth_value = Tpm2bAuth::try_from(password.unwrap_or_default())?;
+        sensitive.auth_value = Tpm2bAuth::try_from(password.unwrap_or_default())?;
         Ok(PreparedImport {
             options: self,
             public,
@@ -337,7 +337,7 @@ impl Import {
         &self,
         key: &PKey<Private>,
         template: Option<TpmPublicTemplate>,
-    ) -> Result<(TpmtPublic, SensitiveArea)> {
+    ) -> Result<(TpmtPublic, Tpm2bSensitive)> {
         #[cfg(feature = "openpgp")]
         let has_password = self.password.is_some() || self.prompt_password;
         #[cfg(not(feature = "openpgp"))]
@@ -353,14 +353,11 @@ impl Import {
                 self.lock,
                 &template,
             );
-            let symmetric = if template.is_storage_parent() {
-                default_symmetric()
-            } else {
-                TpmtSymDefObject::default()
-            };
-            Ok(template
-                .with_object_attributes(attributes)
-                .with_symmetric(symmetric))
+            Ok(configure_public_template(
+                &template,
+                attributes,
+                template.auth_policy(),
+            ))
         };
         let ec_ids = [
             Id::EC,
@@ -390,11 +387,11 @@ impl Import {
         };
         Ok((
             public,
-            SensitiveArea(Tpm2bSensitive::from(TpmtSensitive {
+            Tpm2bSensitive::from(TpmtSensitive {
                 sensitive_type,
                 sensitive,
                 ..Default::default()
-            })),
+            }),
         ))
     }
 

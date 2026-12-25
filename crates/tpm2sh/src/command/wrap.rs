@@ -7,8 +7,8 @@ use tpm2_crypto::{KDF_LABEL_INTEGRITY, KDF_LABEL_STORAGE, TpmHash};
 use tpm2_protocol::{
     TpmMarshal, TpmSized, TpmWriter,
     basic::TpmBuffer,
-    constant::{MAX_DIGEST_SIZE, MAX_SYM_KEY_BYTES},
-    data::{Tpm2bDigest, Tpm2bName},
+    constant::{MAX_DIGEST_SIZE, MAX_PRIVATE_SIZE, MAX_SYM_KEY_BYTES},
+    data::{Tpm2bDigest, Tpm2bName, Tpm2bPrivate},
 };
 use zeroize::Zeroizing;
 
@@ -53,5 +53,15 @@ impl OuterWrap {
         let mut blob = TpmBuffer::try_from(writer.as_bytes())?;
         blob.try_extend_from_slice(&encrypted)?;
         Ok(blob)
+    }
+
+    pub fn protect_private(
+        &self,
+        seed: &[u8],
+        name: &Tpm2bName,
+        plaintext: &[u8],
+    ) -> Result<Tpm2bPrivate> {
+        let buffer = Zeroizing::new(self.protect::<MAX_PRIVATE_SIZE>(seed, name, plaintext)?);
+        Ok(Tpm2bPrivate::try_from(buffer.as_ref())?)
     }
 }

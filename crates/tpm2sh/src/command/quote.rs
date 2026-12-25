@@ -141,10 +141,10 @@ impl Task for Quote {
             .unmarshal::<TpmQuoteResponse>()?;
         let quote = write_object(&response)?;
         let values = self.pcrs.values(device)?;
-        key.verify_quote(&quote, &self.nonce, &values)?;
+        key.verify_quote(quote.as_slice(), &self.nonce, &values)?;
         if let Some(path) = &self.pcr_values {
             write_binary(writer, Some(path), &values.encode()?)?;
         }
-        write_binary(writer, self.output.as_deref(), &quote)
+        write_binary(writer, self.output.as_deref(), quote.as_slice())
     }
 }

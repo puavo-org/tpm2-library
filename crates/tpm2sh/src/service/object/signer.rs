@@ -145,9 +145,9 @@ impl Signer {
 impl ObjectStore {
     pub(in crate::service) fn load_external(
         &mut self,
-        request: TpmLoadExternalCommand,
+        mut request: TpmLoadExternalCommand,
     ) -> Result<TpmLoadExternalResponse, TpmRc> {
-        if request.in_private.is_some() {
+        if request.in_private.take().is_some() {
             return Err(Service::VALUE);
         }
         if request.hierarchy != TpmRh::Owner {

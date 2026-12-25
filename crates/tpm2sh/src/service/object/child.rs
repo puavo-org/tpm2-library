@@ -5,7 +5,7 @@ use super::{
     KeyKind, Object, ObjectStore, Pcrs, Primary, PrimaryId, Service, wrapping::WrappingKey,
 };
 use crate::{
-    command::{AttestationKey, Scheme, SensitiveArea},
+    command::{AttestationKey, Scheme},
     io::write_object,
     service::session::AuthValue,
 };
@@ -30,7 +30,7 @@ use zeroize::{Zeroize, Zeroizing};
 pub(super) struct Child {
     pub(super) parent: PrimaryId,
     pub(super) public: TpmReadPublicResponse,
-    pub(super) private: Box<[u8]>,
+    pub(super) private: Zeroizing<Box<[u8]>>,
     pub(super) auth: AuthValue,
     pub(super) material: Material,
 }
@@ -131,17 +131,15 @@ impl Template {
                     .digest_tpm2b(&[seed, &input.data])
                     .map_err(|_| Service::FAILURE)?;
                 public.unique = TpmuPublicId::KeyedHash(unique);
-                let sensitive = SensitiveArea(Tpm2bSensitive {
+                let sensitive = Tpm2bSensitive {
                     inner: TpmtSensitive {
                         sensitive_type: TpmAlgId::KeyedHash,
                         auth_value: input.user_auth,
                         seed_value: Tpm2bDigest::try_from(&*seed).map_err(|_| Service::FAILURE)?,
                         sensitive: TpmuSensitiveComposite::Bits(input.data),
                     },
-                });
-                write_object(&sensitive.0)
-                    .map(Zeroizing::new)
-                    .map_err(|_| Service::FAILURE)
+                };
+                write_object(&sensitive).map_err(|_| Service::FAILURE)
             }
         }
     }
@@ -162,8 +160,7 @@ impl Template {
             Self::Sealed(hash) => {
                 let (sensitive, rest) =
                     Tpm2bSensitive::unmarshal(plaintext).map_err(|_| WrappingKey::INTEGRITY)?;
-                let area = SensitiveArea(sensitive);
-                let sensitive = &area.0.inner;
+                let sensitive = &sensitive.inner;
                 let TpmuSensitiveComposite::Bits(data) = &sensitive.sensitive else {
                     return Err(WrappingKey::INTEGRITY);
                 };
@@ -224,8 +221,8 @@ impl Primary {
         let creation_hash = ObjectStore::creation_hash(&creation, hash)?;
         let plaintext = template.create(&mut request.in_public, &request.in_sensitive.inner)?;
         let name = tpm_make_name(&request.in_public).map_err(|_| Service::FAILURE)?;
-        let out_private =
-            WrappingKey::derive(self.id.hash, self.seed.as_ref(), &name)?.wrap(&plaintext)?;
+        let out_private = WrappingKey::derive(self.id.hash, self.seed.as_ref(), &name)?
+            .wrap_private(&plaintext)?;
         Ok(TpmCreateResponse {
             handles: [],
             out_private,
@@ -245,7 +242,7 @@ impl Primary {
         Ok(Child {
             parent: self.id,
             public,
-            private: private.into(),
+            private: Zeroizing::new(private.into()),
             auth,
             material,
         })

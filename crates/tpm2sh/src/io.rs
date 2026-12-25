@@ -75,7 +75,8 @@ pub(crate) fn read_bounded(reader: impl Read, limit: usize) -> Result<Zeroizing<
 pub(crate) fn read_public_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
     let file = fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let size = usize::try_from(file.metadata()?.len().min(limit as u64))?;
-    let mut bytes = Vec::with_capacity(size + 2);
+    let capacity = size.checked_add(2).context("input limit too large")?;
+    let mut bytes = Vec::with_capacity(capacity);
     file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
     ensure!(!bytes.is_empty(), "{} is empty", path.display());
     ensure!(
@@ -96,11 +97,10 @@ fn stage_private(
     } else {
         dir
     };
-    let (file, staged) = tempfile::Builder::new()
+    let (mut file, staged) = tempfile::Builder::new()
         .make_in(dir, create_private)?
         .into_parts();
     // On Windows, close the exclusive handle before TempPath tries to unlink it.
-    let mut file = file;
     #[cfg(windows)]
     crate::host::io::check_private_volume(&file)?;
     write(&mut file)?;
@@ -231,20 +231,23 @@ impl KeyOutput {
     }
 }
 
-/// Marshals a TPM value into a new byte vector.
+/// Marshals a TPM value into a new zeroizing byte vector.
 ///
 /// # Errors
 ///
 /// Returns a `TpmError` if the object cannot be serialized into the buffer.
-pub fn write_object<T: TpmMarshal + TpmSized>(obj: &T) -> Result<Vec<u8>, TpmError> {
+pub fn write_object<T: TpmMarshal + TpmSized>(obj: &T) -> Result<Zeroizing<Vec<u8>>, TpmError> {
     let mut buf = Zeroizing::new(vec![0; obj.len().min(TPM_MAX_COMMAND_SIZE)]);
     let len = {
         let mut writer = TpmWriter::new(&mut buf);
         obj.marshal(&mut writer)?;
         writer.len()
     };
-    buf.truncate(len);
-    Ok(std::mem::take(&mut *buf))
+    if len < buf.len() {
+        buf[len..].zeroize();
+        buf.truncate(len);
+    }
+    Ok(buf)
 }
 
 /// Parses a decimal or `0x`-prefixed hexadecimal `u32`.

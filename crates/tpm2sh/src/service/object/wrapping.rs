@@ -10,7 +10,8 @@ use tpm2_crypto::{KDF_LABEL_INTEGRITY, KDF_LABEL_STORAGE, TpmCryptoError, TpmHas
 use tpm2_protocol::{
     TpmMarshal, TpmSized, TpmWriter,
     basic::{Tpm2b, TpmBuffer},
-    data::{Tpm2bDigest, Tpm2bIv, TpmRc, TpmRcBase, TpmRcIndex},
+    constant::MAX_PRIVATE_SIZE,
+    data::{Tpm2bDigest, Tpm2bIv, Tpm2bPrivate, TpmRc, TpmRcBase, TpmRcIndex},
 };
 use zeroize::Zeroizing;
 
@@ -81,6 +82,11 @@ impl<'a> WrappingKey<'a> {
             .try_extend_from_slice(&ciphertext)
             .map_err(|_| Service::FAILURE)?;
         Ok(wrapped)
+    }
+
+    pub(super) fn wrap_private(&self, plaintext: &[u8]) -> Result<Tpm2bPrivate, TpmRc> {
+        let buffer = Zeroizing::new(self.wrap::<MAX_PRIVATE_SIZE>(plaintext)?);
+        Tpm2bPrivate::try_from(buffer.as_ref()).map_err(|_| Service::FAILURE)
     }
 
     fn authenticated_body<'b>(&self, wrapped: &'b [u8]) -> Result<&'b [u8], TpmRc> {

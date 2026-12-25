@@ -80,7 +80,7 @@ impl AttestationKey {
     fn decode(public: &[u8]) -> Result<Self> {
         let (decoded, rest) = Tpm2bPublic::unmarshal(public)?;
         ensure!(
-            rest.is_empty() && write_object(&decoded)? == public,
+            rest.is_empty() && write_object(&decoded)?.as_slice() == public,
             "invalid AK encoding"
         );
         Self::try_from(&decoded.inner)

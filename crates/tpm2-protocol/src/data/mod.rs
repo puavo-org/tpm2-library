@@ -13,7 +13,7 @@ pub use self::{r#enum::*, tpma::*, tpmi::*, tpms::*, tpmt::*, tpmu::*};
 
 use crate::{
     TpmMarshal, TpmResult, TpmSized, TpmUnmarshal, TpmWriter,
-    basic::{TpmBuffer, TpmUint16},
+    basic::{TpmSensitiveBuffer, TpmUint16},
     constant::{
         MAX_BUFFER_SIZE, MAX_DATA_SIZE, MAX_DIGEST_SIZE, MAX_ECC_KEY_BYTES, MAX_EVENT_SIZE,
         MAX_KEM_CIPHERTEXT_SIZE, MAX_NV_BUFFER_SIZE, MAX_PRIVATE_SIZE, MAX_RSA_KEY_BYTES,
@@ -29,11 +29,8 @@ tpm2b!(
     Tpm2b,
     { TPM_MAX_COMMAND_SIZE }
 );
-tpm2b!(
-    /// An authorization value (`TPM2B_AUTH`).
-    Tpm2bAuth,
-    MAX_DIGEST_SIZE
-);
+/// An authorization value (`TPM2B_AUTH`).
+pub type Tpm2bAuth = TpmSensitiveBuffer<MAX_DIGEST_SIZE>;
 tpm2b!(
     /// A digest (`TPM2B_DIGEST`).
     Tpm2bDigest,
@@ -86,26 +83,17 @@ tpm2b!(
     Tpm2bOperand,
     MAX_DIGEST_SIZE
 );
-tpm2b!(
-    /// An encrypted and integrity-protected sensitive area (`TPM2B_PRIVATE`).
-    Tpm2bPrivate,
-    MAX_PRIVATE_SIZE
-);
-tpm2b!(
-    /// An RSA prime factor (`TPM2B_PRIVATE_KEY_RSA`).
-    Tpm2bPrivateKeyRsa,
-    { MAX_RSA_KEY_BYTES / 2 }
-);
+/// An encrypted and integrity-protected sensitive area (`TPM2B_PRIVATE`).
+pub type Tpm2bPrivate = TpmSensitiveBuffer<MAX_PRIVATE_SIZE>;
+/// An RSA prime factor (`TPM2B_PRIVATE_KEY_RSA`).
+pub type Tpm2bPrivateKeyRsa = TpmSensitiveBuffer<{ MAX_RSA_KEY_BYTES / 2 }>;
 tpm2b!(
     /// An RSA modulus, ciphertext or signature (`TPM2B_PUBLIC_KEY_RSA`).
     Tpm2bPublicKeyRsa,
     MAX_RSA_KEY_BYTES
 );
-tpm2b!(
-    /// Sealed data or a keyed-hash key (`TPM2B_SENSITIVE_DATA`).
-    Tpm2bSensitiveData,
-    MAX_SENSITIVE_DATA
-);
+/// Sealed data or a keyed-hash key (`TPM2B_SENSITIVE_DATA`).
+pub type Tpm2bSensitiveData = TpmSensitiveBuffer<MAX_SENSITIVE_DATA>;
 tpm2b!(
     /// Scheme-specific signing or verification context (`TPM2B_SIGNATURE_CTX`).
     Tpm2bSignatureCtx,
@@ -116,11 +104,8 @@ tpm2b!(
     Tpm2bSignatureHint,
     MAX_SIGNATURE_HINT_SIZE
 );
-tpm2b!(
-    /// A symmetric key (`TPM2B_SYM_KEY`).
-    Tpm2bSymKey,
-    MAX_SYM_KEY_BYTES
-);
+/// A symmetric key (`TPM2B_SYM_KEY`).
+pub type Tpm2bSymKey = TpmSensitiveBuffer<MAX_SYM_KEY_BYTES>;
 tpm2b!(
     /// Caller-supplied qualifying data, at most a `TPMT_HA` (`TPM2B_DATA`).
     Tpm2bData,
@@ -142,58 +127,8 @@ tpm2b!(
     { 2 * (MAX_DIGEST_SIZE + 2) }
 );
 
-/// A KEM shared secret (`TPM2B_SHARED_SECRET`). Debug output omits its bytes.
-#[derive(Clone, PartialEq, Eq, Default)]
-pub struct Tpm2bSharedSecret(TpmBuffer<MAX_SHARED_SECRET_SIZE>);
-
-impl Debug for Tpm2bSharedSecret {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("Tpm2bSharedSecret([redacted])")
-    }
-}
-
-impl AsRef<[u8]> for Tpm2bSharedSecret {
-    fn as_ref(&self) -> &[u8] {
-        &self.0
-    }
-}
-
-impl TryFrom<&[u8]> for Tpm2bSharedSecret {
-    type Error = crate::TpmError;
-
-    fn try_from(bytes: &[u8]) -> TpmResult<Self> {
-        TpmBuffer::try_from(bytes).map(Self)
-    }
-}
-
-impl TpmSized for Tpm2bSharedSecret {
-    const SIZE: usize = TpmBuffer::<MAX_SHARED_SECRET_SIZE>::SIZE;
-
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-}
-
-impl TpmMarshal for Tpm2bSharedSecret {
-    fn marshal(&self, writer: &mut TpmWriter) -> TpmResult<()> {
-        self.0.marshal(writer)
-    }
-}
-
-impl<'a> crate::TpmField<'a> for Tpm2bSharedSecret {
-    type View = &'a crate::basic::Tpm2b<MAX_SHARED_SECRET_SIZE>;
-
-    fn cast_prefix_field(buf: &'a [u8]) -> TpmResult<(Self::View, &'a [u8])> {
-        crate::basic::Tpm2b::cast_prefix(buf)
-    }
-}
-
-impl TpmUnmarshal for Tpm2bSharedSecret {
-    fn unmarshal(buffer: &[u8]) -> TpmResult<(Self, &[u8])> {
-        let (secret, rest) = TpmBuffer::unmarshal(buffer)?;
-        Ok((Self(secret), rest))
-    }
-}
+/// A KEM shared secret (`TPM2B_SHARED_SECRET`).
+pub type Tpm2bSharedSecret = TpmSensitiveBuffer<MAX_SHARED_SECRET_SIZE>;
 
 tpm2b_struct! {
     /// A size-prefixed public area (`TPM2B_PUBLIC`).
