@@ -188,7 +188,7 @@ tpm_struct! {
 
 tpm_struct! {
     /// A command authorization area (`TPMS_AUTH_COMMAND`).
-    #[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
+    #[derive(Debug, PartialEq, Eq, Clone, Default)]
     wire: TpmsAuthCommandWire,
     pub struct TpmsAuthCommand {
         /// The session handle or `TPM_RS_PW`.
@@ -204,7 +204,7 @@ tpm_struct! {
 
 tpm_struct! {
     /// A response authorization area (`TPMS_AUTH_RESPONSE`).
-    #[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
+    #[derive(Debug, PartialEq, Eq, Clone, Default)]
     wire: TpmsAuthResponseWire,
     pub struct TpmsAuthResponse {
         /// The TPM nonce.
@@ -419,13 +419,6 @@ tpm_struct! {
         pub user_auth: Tpm2bAuth,
         /// The data to seal, or the key of a symmetric or keyed-hash object.
         pub data: Tpm2bSensitiveData,
-    }
-}
-
-impl Drop for TpmsSensitiveCreate {
-    fn drop(&mut self) {
-        zeroize::Zeroize::zeroize(&mut self.user_auth);
-        zeroize::Zeroize::zeroize(&mut self.data);
     }
 }
 

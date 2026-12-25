@@ -281,7 +281,7 @@ impl<'a, T: TpmCast + ?Sized> Iterator for TpmlIter<'a, T> {
 
 crate::tpm_cast_impls!(noprefix { <const CAPACITY: usize> } { Tpml<CAPACITY> });
 
-impl<'a, T: crate::TpmField<'a> + Copy, const CAPACITY: usize> crate::TpmField<'a>
+impl<'a, T: crate::TpmField<'a>, const CAPACITY: usize> crate::TpmField<'a>
     for TpmList<T, CAPACITY>
 {
     type View = &'a Tpml<CAPACITY>;
@@ -298,13 +298,32 @@ impl<'a, T: crate::TpmField<'a> + Copy, const CAPACITY: usize> crate::TpmField<'
 crate::tpm_byte_view!(Tpml<const CAPACITY: usize>);
 
 /// A fixed-capacity list for TPM structures, implemented over a fixed-size array.
-#[derive(Clone, Copy)]
-pub struct TpmList<T: Copy, const CAPACITY: usize> {
+pub struct TpmList<T, const CAPACITY: usize> {
     items: [MaybeUninit<T>; CAPACITY],
     len: usize,
 }
 
-impl<T: Copy, const CAPACITY: usize> TpmList<T, CAPACITY> {
+impl<T, const CAPACITY: usize> Drop for TpmList<T, CAPACITY> {
+    fn drop(&mut self) {
+        for item in &mut self.items[..self.len] {
+            // SAFETY: `len` tracks the initialized prefix.
+            unsafe { item.assume_init_drop() };
+        }
+    }
+}
+
+impl<T: Clone, const CAPACITY: usize> Clone for TpmList<T, CAPACITY> {
+    fn clone(&self) -> Self {
+        let mut list = Self::new();
+        for item in self.iter() {
+            list.items[list.len].write(item.clone());
+            list.len += 1;
+        }
+        list
+    }
+}
+
+impl<T, const CAPACITY: usize> TpmList<T, CAPACITY> {
     /// The maximum number of items the list can hold.
     pub const CAPACITY: usize = CAPACITY;
 
@@ -330,16 +349,34 @@ impl<T: Copy, const CAPACITY: usize> TpmList<T, CAPACITY> {
     /// Returns [`TooManyItems`](crate::TpmError::TooManyItems) if the list is at
     /// full capacity.
     pub fn try_push(&mut self, item: T) -> Result<(), TpmError> {
-        self.try_extend_from_slice(core::slice::from_ref(&item))
+        let new_len = self.len.checked_add(1).ok_or(TpmError::TooManyItems {
+            offset: 0,
+            limit: CAPACITY,
+            actual: usize::MAX,
+        })?;
+        if new_len > CAPACITY {
+            return Err(TpmError::TooManyItems {
+                offset: 0,
+                limit: CAPACITY,
+                actual: new_len,
+            });
+        }
+
+        self.items[self.len].write(item);
+        self.len = new_len;
+        Ok(())
     }
 
-    /// Appends a slice of elements to the back of the list.
+    /// Appends cloned elements to the back of the list.
     ///
     /// # Errors
     ///
     /// Returns [`TooManyItems`](crate::TpmError::TooManyItems) if the list cannot
     /// fit all elements from the slice.
-    pub fn try_extend_from_slice(&mut self, slice: &[T]) -> Result<(), TpmError> {
+    pub fn try_extend_from_slice(&mut self, slice: &[T]) -> Result<(), TpmError>
+    where
+        T: Clone,
+    {
         let new_len = self
             .len
             .checked_add(slice.len())
@@ -357,13 +394,14 @@ impl<T: Copy, const CAPACITY: usize> TpmList<T, CAPACITY> {
             });
         }
 
-        self.items[self.len..new_len].write_copy_of_slice(slice);
-        self.len = new_len;
+        for item in slice {
+            self.try_push(item.clone())?;
+        }
         Ok(())
     }
 }
 
-impl<T: Copy, const CAPACITY: usize> Deref for TpmList<T, CAPACITY> {
+impl<T, const CAPACITY: usize> Deref for TpmList<T, CAPACITY> {
     type Target = [T];
 
     fn deref(&self) -> &Self::Target {
@@ -372,34 +410,34 @@ impl<T: Copy, const CAPACITY: usize> Deref for TpmList<T, CAPACITY> {
     }
 }
 
-impl<T: Copy, const CAPACITY: usize> Default for TpmList<T, CAPACITY> {
+impl<T, const CAPACITY: usize> Default for TpmList<T, CAPACITY> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<T: Copy + Debug, const CAPACITY: usize> Debug for TpmList<T, CAPACITY> {
+impl<T: Debug, const CAPACITY: usize> Debug for TpmList<T, CAPACITY> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_list().entries(self.iter()).finish()
     }
 }
 
-impl<T: Copy + PartialEq, const CAPACITY: usize> PartialEq for TpmList<T, CAPACITY> {
+impl<T: PartialEq, const CAPACITY: usize> PartialEq for TpmList<T, CAPACITY> {
     fn eq(&self, other: &Self) -> bool {
         **self == **other
     }
 }
 
-impl<T: Copy + Eq, const CAPACITY: usize> Eq for TpmList<T, CAPACITY> {}
+impl<T: Eq, const CAPACITY: usize> Eq for TpmList<T, CAPACITY> {}
 
-impl<T: TpmSized + Copy, const CAPACITY: usize> TpmSized for TpmList<T, CAPACITY> {
+impl<T: TpmSized, const CAPACITY: usize> TpmSized for TpmList<T, CAPACITY> {
     const SIZE: usize = size_of::<TpmUint32>() + (T::SIZE * CAPACITY);
     fn len(&self) -> usize {
         size_of::<TpmUint32>() + self.iter().map(TpmSized::len).sum::<usize>()
     }
 }
 
-impl<T: TpmMarshal + Copy, const CAPACITY: usize> TpmMarshal for TpmList<T, CAPACITY> {
+impl<T: TpmMarshal, const CAPACITY: usize> TpmMarshal for TpmList<T, CAPACITY> {
     fn marshal(&self, writer: &mut crate::TpmWriter) -> TpmResult<()> {
         let len = TpmUint32::try_from(self.len).map_err(|_| TpmError::IntegerTooLarge {
             offset: 0,
@@ -413,7 +451,7 @@ impl<T: TpmMarshal + Copy, const CAPACITY: usize> TpmMarshal for TpmList<T, CAPA
     }
 }
 
-impl<T: TpmUnmarshal + Copy, const CAPACITY: usize> TpmUnmarshal for TpmList<T, CAPACITY> {
+impl<T: TpmUnmarshal, const CAPACITY: usize> TpmUnmarshal for TpmList<T, CAPACITY> {
     fn unmarshal(buffer: &[u8]) -> TpmResult<(Self, &[u8])> {
         let (count, mut cursor) = TpmUint32::unmarshal(buffer)?;
         let count = usize::try_from(count.value()).map_err(|_| TpmError::IntegerTooLarge {
@@ -430,13 +468,13 @@ impl<T: TpmUnmarshal + Copy, const CAPACITY: usize> TpmUnmarshal for TpmList<T, 
 
         let mut list = Self::new();
 
-        for slot in &mut list.items[..count] {
+        for index in 0..count {
             let (item, tail) = T::unmarshal(cursor)
                 .map_err(|e| e.rebase(buffer.len().saturating_sub(cursor.len())))?;
-            slot.write(item);
+            list.items[index].write(item);
+            list.len = index + 1;
             cursor = tail;
         }
-        list.len = count;
 
         Ok((list, cursor))
     }

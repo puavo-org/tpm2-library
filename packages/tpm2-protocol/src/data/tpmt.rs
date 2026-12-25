@@ -266,7 +266,6 @@ impl core::fmt::Debug for TpmtSensitive {
 
 impl Drop for TpmtSensitive {
     fn drop(&mut self) {
-        zeroize::Zeroize::zeroize(&mut self.auth_value);
         zeroize::Zeroize::zeroize(&mut self.seed_value);
     }
 }

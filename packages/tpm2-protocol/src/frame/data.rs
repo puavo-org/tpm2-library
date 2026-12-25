@@ -307,7 +307,7 @@ tpm_struct! {
 }
 
 tpm_struct! {
-    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+    #[derive(Debug, PartialEq, Eq, Clone)]
     kind: Command,
     name: TpmCommitCommand,
     cc: TpmCc::Commit,
@@ -2059,7 +2059,7 @@ tpm_struct! {
 }
 
 tpm_struct! {
-    #[derive(Debug, Default, PartialEq, Eq, Copy, Clone)]
+    #[derive(Debug, Default, PartialEq, Eq, Clone)]
     kind: Command,
     name: TpmPolicyOrCommand,
     cc: TpmCc::PolicyOr,
@@ -2135,7 +2135,7 @@ tpm_struct! {
 }
 
 tpm_struct! (
-    #[derive(Debug, Default, PartialEq, Eq, Copy, Clone)]
+    #[derive(Debug, Default, PartialEq, Eq, Clone)]
     kind: Command,
     name: TpmPolicyPcrCommand,
     cc: TpmCc::PolicyPcr,

@@ -348,9 +348,15 @@ impl<const CAPACITY: usize> Zeroize for TpmBuffer<CAPACITY> {
     }
 }
 
-/// A TPM2B buffer whose contents are omitted from `Debug` and support zeroizing.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+/// A TPM2B buffer whose contents are omitted from `Debug` and zeroized on drop.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub struct TpmSensitiveBuffer<const CAPACITY: usize>(TpmBuffer<CAPACITY>);
+
+impl<const CAPACITY: usize> Drop for TpmSensitiveBuffer<CAPACITY> {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
 
 impl<const CAPACITY: usize> TpmSensitiveBuffer<CAPACITY> {
     /// Creates a new, empty sensitive buffer.

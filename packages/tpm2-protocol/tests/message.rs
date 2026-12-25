@@ -852,7 +852,7 @@ where
 
     let count = rng.range(0, 3);
     let sessions: Vec<_> = (0..count).map(|_| gen_auth_command(rng)).collect();
-    let auths: Vec<TpmsAuthCommand> = sessions.iter().map(|s| s.0).collect();
+    let auths: Vec<TpmsAuthCommand> = sessions.iter().map(|s| s.0.clone()).collect();
     let tag = if auths.is_empty() {
         TpmSt::NoSessions
     } else {
@@ -978,7 +978,7 @@ where
 
     let count = rng.range(0, 3);
     let sessions: Vec<_> = (0..count).map(|_| gen_auth_response(rng)).collect();
-    let auths: Vec<TpmsAuthResponse> = sessions.iter().map(|s| s.0).collect();
+    let auths: Vec<TpmsAuthResponse> = sessions.iter().map(|s| s.0.clone()).collect();
     let tag = if auths.is_empty() {
         NO_SESSIONS
     } else {
