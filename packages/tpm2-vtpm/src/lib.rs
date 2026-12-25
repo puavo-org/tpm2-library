@@ -28,47 +28,34 @@
 //!
 //! # Save and reload a transient object
 //!
-//! 1. Run `TPM2_ContextSave` on the loaded object and pass the context, the
-//!    public areas of the object and its parent and the replay policy to
-//!    [`VtpmCache::save_transient`].
-//! 2. Call [`VtpmCache::flush`] to check for write errors, then drop the cache
-//!    before handing the returned virtual handle to another process. Dropping
-//!    the cache only logs write failures. A failed flush keeps the previous
-//!    record and can be retried.
-//! 3. Reopen the directory and call [`VtpmCache::find_by_handle`] or
+//! 1. Run `TPM2_ContextSave` and pass the context, object and parent public
+//!    areas and replay policy to [`VtpmCache::save_transient`].
+//! 2. Call [`VtpmCache::flush`] to check write errors and drop the cache before
+//!    handing the virtual handle to another process. Dropping only logs write
+//!    failures; a failed flush keeps the previous record for retry.
+//! 3. Reopen the cache and call [`VtpmCache::find_by_handle`] or
 //!    [`VtpmCache::find_by_name`]. [`VtpmCache::fetch_ancestors`] lists the
-//!    handles from the root to the requested object.
-//! 4. Pass the saved context to `TPM2_ContextLoad` on the same TPM and use the
-//!    handle it returns in later commands.
-//!
-//! A context may fail to load after a TPM reset, so keep the key file and
-//! what is needed to recreate its parent.
+//!    parent chain from root to object.
+//! 4. Pass the saved context to `TPM2_ContextLoad` on the same TPM. A context
+//!    may fail after a TPM reset, so keep the key file and its parent inputs.
 //!
 //! # Reconcile persistent objects
 //!
 //! [`VtpmCache::reconcile_persistent`] takes a map from every persistent handle
-//! on the TPM to its Name. It removes missing or replaced records, keeping
-//! their transient descendants if another live persistent handle has the
-//! same Name. Open the cache before collecting the snapshot to serialize
-//! discovery with other users of the same cache.
-//! [`VtpmCache::from_snapshot`] is for callers that already have a snapshot and
-//! can ensure it is still current. Do not reconcile if discovery fails: a
-//! partial snapshot removes valid records.
-//! [`VtpmCache::remove`] deletes a record and its transient descendants from
-//! the cache and returns their handles, leaving the objects on the TPM.
+//! to its Name and removes missing or replaced records, retaining transient
+//! descendants while another live persistent handle has the same Name. Open
+//! the cache before collecting the snapshot. [`VtpmCache::from_snapshot`] is for
+//! an already-current snapshot; do not reconcile a partial one.
+//! [`VtpmCache::remove`] deletes a record and its transient descendants from the
+//! cache and returns their handles without changing the TPM.
 //!
 //! # Files and limits
 //!
-//! Opening the cache takes an exclusive advisory lock on `.lock` until the
-//! cache is dropped, including its final flush. A second open fails immediately
-//! instead of waiting. Use a private, writable directory on a filesystem that
-//! supports file locking. Do not remove or replace `.lock` while the cache may
-//! be in use.
-//!
-//! Each file is named after the eight-digit handle, for example
-//! `80000000.bin`. A record holds at most 16 KiB, including the context, the
-//! public areas and the replay policy, and up to 24 replay commands, where each
-//! copy of `TPM2_PolicyOR` counts.
+//! Opening takes an exclusive advisory lock on `.lock` until the cache is
+//! dropped, including its final flush; a second open fails immediately. Use a
+//! private, writable directory with file locking and do not replace `.lock`
+//! while open. Files are named after eight-digit handles. A record holds at
+//! most 16 KiB and 24 replay commands, counting each `TPM2_PolicyOR` copy.
 
 #![deny(clippy::all)]
 #![deny(clippy::pedantic)]
