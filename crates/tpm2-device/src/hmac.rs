@@ -12,7 +12,7 @@ use tpm2_protocol::{
     data::{Tpm2bAuth, Tpm2bDigest, Tpm2bName, TpmAlgId, TpmHt, TpmsAuthCommand},
     frame::TpmFrame,
 };
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Inputs to [`crate::TpmDevice::transmit_authorized_with`] for one HMAC command.
 /// Neither the authorization value nor the Names are retained by the session.
@@ -91,10 +91,10 @@ impl TpmHmacSession {
         names: &[Tpm2bName],
     ) -> Result<TpmsAuthCommand, TpmDeviceError> {
         let hash = TpmHash::try_from(self.hash_alg())?;
-        let cp_hash = Self::command_hash(names, command, hash)?;
+        let cp_hash = Zeroizing::new(Self::command_hash(names, command, hash)?);
         let nonce = TpmSessionState::generate_nonce(self.hash_alg())?;
         let attributes = self.attributes();
-        let mut mac = [0; MAX_DIGEST_SIZE];
+        let mut mac = Zeroizing::new([0; MAX_DIGEST_SIZE]);
         let len = hash.hmac_into(
             key,
             &[
@@ -103,7 +103,7 @@ impl TpmHmacSession {
                 self.nonce_tpm().as_ref(),
                 &[attributes.bits()],
             ],
-            &mut mac,
+            &mut mac[..],
         )?;
         Ok(TpmsAuthCommand {
             session_handle: self.handle(),
@@ -121,12 +121,12 @@ impl TpmHmacSession {
         response.check_session(self)?;
         let auth = &response.auth;
         let hash = TpmHash::try_from(self.hash_alg())?;
-        let rp_hash = hash.digest_tpm2b(&[
+        let mut rp_hash = hash.digest_tpm2b(&[
             &0_u32.to_be_bytes(),
             &response.cc.value().to_be_bytes(),
             response.parameters,
         ])?;
-        hash.hmac_verify(
+        let verified = hash.hmac_verify(
             key,
             &[
                 rp_hash.as_ref(),
@@ -135,7 +135,9 @@ impl TpmHmacSession {
                 &[auth.session_attributes.bits()],
             ],
             auth.hmac.as_ref(),
-        )?;
+        );
+        rp_hash.as_mut().zeroize();
+        verified?;
         self.0.nonce_tpm = auth.nonce;
         Ok(())
     }
