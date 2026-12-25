@@ -25,11 +25,11 @@ version_parts() {
 	VERSION_C="${BASH_REMATCH[3]}"
 }
 
-release_files=(
-	Cargo.toml
-	Cargo.lock
-	man/man1/tpm2sh.1
+man_pages=(
+	crates/tpm2sh/man/man1/tpm2sh.1
+	crates/tpm2cd/man/man1/tpm2cd.1
 )
+release_files=(Cargo.toml Cargo.lock "${man_pages[@]}")
 
 committed=0
 signing_check_tag=""
@@ -88,7 +88,7 @@ if [[ -z "$log" ]]; then
 fi
 [[ -n "$log" ]] || log='- No source changes.'
 
-python3 - "$cur_ver" "$next_ver" <<'PY'
+python3 - "$cur_ver" "$next_ver" "${man_pages[@]}" <<'PY'
 import pathlib, re, sys
 from datetime import date
 
@@ -111,22 +111,26 @@ new, n = re.subn(
 if n < 1:
     raise SystemExit("failed to update workspace.dependencies versions")
 
-man_page = pathlib.Path("man/man1/tpm2sh.1")
-if not man_page.is_file():
-    raise SystemExit(f"missing man page: {man_page}")
-header = r'^\.TH[ \t]+TPM2SH[ \t]+1[ \t]+"[^"]*"[ \t]+"tpm2sh [^"]*"'
-updated_man, n = re.subn(
-    header,
-    f'.TH TPM2SH 1 "{date.today()}" "tpm2sh {next_ver}"',
-    man_page.read_text(),
-    count=1,
-    flags=re.MULTILINE,
-)
-if n != 1:
-    raise SystemExit(f"failed to update {man_page}")
+updates = {path: new}
+release_date = date.today()
+for man_page in map(pathlib.Path, sys.argv[3:]):
+    if not man_page.is_file():
+        raise SystemExit(f"missing man page: {man_page}")
+    name = man_page.stem
+    header = rf'^\.TH[ \t]+{name.upper()}[ \t]+1[ \t]+"[^"]*"[ \t]+"{name} [^"]*"'
+    updated_man, n = re.subn(
+        header,
+        f'.TH {name.upper()} 1 "{release_date}" "{name} {next_ver}"',
+        man_page.read_text(),
+        count=1,
+        flags=re.MULTILINE,
+    )
+    if n != 1:
+        raise SystemExit(f"failed to update {man_page}")
+    updates[man_page] = updated_man
 
-path.write_text(new)
-man_page.write_text(updated_man)
+for path, text in updates.items():
+    path.write_text(text)
 PY
 
 cargo metadata --format-version 1 >/dev/null

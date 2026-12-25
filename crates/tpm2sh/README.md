@@ -81,4 +81,4 @@ card's storage parent.
 [GPL-2.0-or-later](LICENSE)
 
 [GitHub Releases]: https://github.com/puavo-org/tpm2-library/releases
-[tpm2sh(1)]: ../../man/man1/tpm2sh.1
+[tpm2sh(1)]: man/man1/tpm2sh.1

@@ -42,16 +42,17 @@ publish: ## Build missing packages and publish verified artifacts to GitHub
 update: ## Update Cargo.lock
 	$(CARGO) update
 
-install: ## Install tpm2sh, tpm2cd and the tpm2sh manual page
+install: ## Install tpm2sh, tpm2cd and their manual pages
 	$(CARGO) build --release -p tpm2sh -p tpm2cd --target-dir "$(CARGO_TARGET_DIR)"
 	$(INSTALL) -d "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(MANDIR)/man1"
 	$(INSTALL) -m 755 "$(CARGO_TARGET_DIR)/release/tpm2sh" "$(DESTDIR)$(BINDIR)/tpm2sh"
 	$(INSTALL) -m 755 "$(CARGO_TARGET_DIR)/release/tpm2cd" "$(DESTDIR)$(BINDIR)/tpm2cd"
-	$(INSTALL) -m 644 man/man1/tpm2sh.1 "$(DESTDIR)$(MANDIR)/man1/tpm2sh.1"
+	$(INSTALL) -m 644 crates/tpm2sh/man/man1/tpm2sh.1 \
+		crates/tpm2cd/man/man1/tpm2cd.1 "$(DESTDIR)$(MANDIR)/man1/"
 
-uninstall: ## Remove tpm2sh, tpm2cd and the tpm2sh manual page
+uninstall: ## Remove tpm2sh, tpm2cd and their manual pages
 	$(RM) "$(DESTDIR)$(BINDIR)/tpm2sh" "$(DESTDIR)$(BINDIR)/tpm2cd"
-	$(RM) "$(DESTDIR)$(MANDIR)/man1/tpm2sh.1"
+	$(RM) "$(DESTDIR)$(MANDIR)/man1/tpm2sh.1" "$(DESTDIR)$(MANDIR)/man1/tpm2cd.1"
 
 clean: ## Remove build artifacts
 	$(CARGO) clean

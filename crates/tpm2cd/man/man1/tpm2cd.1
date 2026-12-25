@@ -1,0 +1,102 @@
+.TH TPM2CD 1 "2026-12-25" "tpm2cd 1.9.11" "User Commands"
+.SH NAME
+tpm2cd \- present TPM-backed OpenPGP subkeys as a virtual smartcard
+.SH SYNOPSIS
+.SY tpm2cd
+.RI [ options ]
+.I certificate key
+.RI [ key " ...]"
+.YS
+.SY tpm2cd
+.B \-\-help
+.YS
+.SY tpm2cd
+.B \-\-version
+.YS
+.SH DESCRIPTION
+.B tpm2cd
+runs in the foreground and presents a read-only OpenPGP card to GnuPG
+through a virtual PC/SC reader (vpcd).
+Start the reader separately. The daemon connects to it over IPv4 loopback
+and must be restarted after a disconnect.
+.P
+Supply one exported public OpenPGP certificate in binary or ASCII armor
+and one to three loadable TPMKey files in PEM or DER format.
+The daemon runs
+.B gpg \-\-show\-keys
+from
+.B PATH
+without importing the certificate. Each TPMKey must match a version 4
+public subkey with exactly one of the signing, encryption or authentication
+usages. Supply at most one key per slot, in any order.
+.P
+The keys must be unrestricted, use password authorization with dictionary
+attack protection, and have an ECC storage parent with empty authorization.
+Use
+.B tpm2sh import \-\-loadable \-\-lock
+on the target TPM; importable transfer files do not work.
+RSA (2048, 3072 or 4096 bits with exponent 65537) and NIST P-256 are
+supported, subject to TPM support. Signing and authentication use SHA-256
+with RSASSA or ECDSA; decryption uses RSAES or ECDH.
+.SH OPTIONS
+.TP
+.BI "\-\-port " port
+Connect to the experimental vpcd interface at 127.0.0.1 on this TCP port.
+The default is 35963.
+.TP
+.BI "\-d, \-\-device " device
+On Unix, open this TPM character device instead of the path in
+.BR TPM2CD_DEVICE .
+Linux defaults to
+.IR /dev/tpmrm0 .
+On macOS and other Unix systems without a default, specify a compatible
+character device through the option or environment variable.
+.TP
+.BI "\-\-pipe " name
+On Windows, connect to a local software TPM named pipe instead of opening a
+TPM Base Services (TBS) context. Give the pipe name without a path prefix.
+.TP
+.BR \-h , " \-\-help", " help"
+Print usage information and exit.
+.TP
+.BR \-V , " \-\-version"
+Print the version and exit.
+.SH ENVIRONMENT
+.TP
+.B TPM2CD_DEVICE
+TPM character device path on Unix. Ignored if empty or if
+.B \-\-device
+is set.
+.TP
+.B RUST_LOG
+Log filter. The default level is
+.BR info .
+.SH EXAMPLES
+With the virtual reader running and GnuPG configured to use it, present the
+prepared keys:
+.EX
+tpm2cd card.pgp sign.tpm decrypt.tpm auth.tpm
+.EE
+.P
+In another terminal, import only the public certificate into the GnuPG home
+that uses the virtual reader, then check the card:
+.EX
+gpg \-\-import card.pgp
+gpg \-\-card\-status
+.EE
+.SH SECURITY NOTES
+The vpcd protocol carries PINs and decrypted data in cleartext.
+Although the daemon connects over loopback, stock vpcd listens on all IPv4
+interfaces. Isolate the reader and its clients on shared hosts; the source
+tree includes a Linux systemd deployment in
+.IR crates/tpm2cd/systemd/ .
+.P
+Use the same 6 to 32 byte PIN for all slots.
+The TPM checks it during the private operation. Each signature requires a
+PIN; decryption and authentication share a PIN for up to 30 seconds. A card
+reset clears cached PINs. The TPM dictionary attack counter is shared with
+other lockout-protected keys on the same TPM.
+.SH SEE ALSO
+.BR gpg (1),
+.BR scdaemon (1),
+.BR tpm2sh (1)

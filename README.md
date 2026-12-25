@@ -27,8 +27,8 @@ flowchart TB
 
 Arrows show selected crate dependencies.
 
-See [tpm2sh] for installation and examples; [tpm2sh(1)] is the command
-reference.
+See [tpm2sh] and [tpm2cd] for setup and examples, and [tpm2sh(1)] and
+[tpm2cd(1)] for command references.
 
 ## Libraries
 
@@ -78,8 +78,8 @@ mold and bundles shared OpenSSL and libgcc. Only `tpm2sh` needs libcurl.
 AppImages require glibc 2.36 or later. To run without FUSE, set
 `APPIMAGE_EXTRACT_AND_RUN=1`.
 
-Linux ships separate AppImages for `tpm2sh` and `tpm2cd`. The macOS and
-Windows archives each contain both programs.
+Linux ships separate AppImages for `tpm2sh` and `tpm2cd`, each with its own
+manual. The macOS and Windows archives contain both programs and manuals.
 
 By default, `make publish` requires all seven packages. To publish from
 Linux, copy the macOS archive and its `.sha256` and `.commit` files from the
@@ -114,7 +114,8 @@ use `MIT OR Apache-2.0`.
 [tpm2_cli]: crates/tpm2-cli
 [tpm2cd]: crates/tpm2cd
 [tpm2sh]: crates/tpm2sh
-[tpm2sh(1)]: man/man1/tpm2sh.1
+[tpm2cd(1)]: crates/tpm2cd/man/man1/tpm2cd.1
+[tpm2sh(1)]: crates/tpm2sh/man/man1/tpm2sh.1
 [prs]: https://github.com/puavo-org/tpm2-library/pulls
 [list]: mailto:tpm-protocol@lists.linux.dev
 [subscribe]: mailto:tpm-protocol+subscribe@lists.linux.dev

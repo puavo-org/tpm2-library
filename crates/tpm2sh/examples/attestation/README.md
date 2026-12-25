@@ -53,4 +53,4 @@ sequenceDiagram
 If `challenge`, `enroll`, or `verify` fails, the verifier sends `REJECT` and
 ends the exchange.
 
-[tpm2sh(1)]: ../../../../man/man1/tpm2sh.1
+[tpm2sh(1)]: ../../man/man1/tpm2sh.1

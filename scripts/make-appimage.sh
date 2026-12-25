@@ -100,12 +100,14 @@ build_image() {
 		exit 1
 	fi
 	needed=$(readelf -d "$bin" | awk '/\(NEEDED\)/ {print $NF}')
+	install -Dm 644 "crates/$name/man/man1/$name.1" "$app/usr/share/man/man1/$name.1"
 	if [[ $name == tpm2sh ]]; then
 		libraries=(libcurl.so.4 "${libraries[@]}")
 		install -m 644 "$curl_src/COPYING" "$licenses/LICENSE-libcurl.txt"
-		install -Dm 644 man/man1/tpm2sh.1 "$app/usr/share/man/man1/tpm2sh.1"
 	else
-		install -Dm 644 crates/tpm2cd/README.md "$app/usr/share/doc/tpm2cd/README.md"
+		mkdir -p "$app/usr/share/doc/tpm2cd"
+		sed 's|man/man1/tpm2cd\.1|../../man/man1/tpm2cd.1|' \
+			crates/tpm2cd/README.md > "$app/usr/share/doc/tpm2cd/README.md"
 	fi
 	for lib in "${libraries[@]}"; do
 		if ! grep -Fxq "[$lib]" <<<"$needed"; then

@@ -1,6 +1,6 @@
 # tpm2cd
 
-`tpm2cd` presents TPM-backed signing, encryption and authentication subkeys
+[tpm2cd(1)] presents TPM-backed signing, encryption and authentication subkeys
 as a read-only OpenPGP card. Git and GnuPG use the usual `gpg-agent` and
 `scdaemon`. No replacement agent or GnuPG plugin is required.
 
@@ -125,5 +125,6 @@ PIN and the daemon does not send the private TPM command. Retry after the
 lockout expires or is reset. The signature counter resets when the daemon
 exits. Restart the daemon after a reader disconnect or certificate change.
 
+[tpm2cd(1)]: man/man1/tpm2cd.1
 [shell]: https://github.com/puavo-org/tpm2-library/tree/main/crates/tpm2sh
 [source]: https://github.com/puavo-org/tpm2-library/tree/main/crates/tpm2cd
