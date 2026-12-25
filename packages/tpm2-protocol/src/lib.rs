@@ -4,7 +4,8 @@
 
 //! Encode and decode TPM 2.0 messages in caller-supplied storage.
 //!
-//! The crate depends only on `core`. Malformed input returns [`TpmError`].
+//! The crate uses `core` and `zeroize` without an allocator. Malformed input
+//! returns [`TpmError`].
 //!
 //! # Inspect a command and its reply
 //!

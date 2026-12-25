@@ -492,7 +492,7 @@ impl TpmVerifiedHeader {
             });
         }
         if let TpmuTkVerifiedMeta::DigestVerified(alg) = metadata
-            && super::tpmu::digest_size(alg).is_none()
+            && alg.digest_size().is_none()
         {
             return Err(TpmError::VariantNotAvailable {
                 offset: Self::METADATA_OFFSET,

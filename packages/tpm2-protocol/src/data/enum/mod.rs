@@ -77,6 +77,21 @@ tpm_enum! {
     }
 }
 
+impl TpmAlgId {
+    /// Returns the digest size in bytes for a hash algorithm selector.
+    #[must_use]
+    pub(crate) const fn digest_size(self) -> Option<usize> {
+        match self {
+            Self::Sha1 => Some(20),
+            Self::Sha256_192 | Self::Shake256_192 => Some(24),
+            Self::Sha256 | Self::Sm3_256 | Self::Sha3_256 | Self::Shake256_256 => Some(32),
+            Self::Sha384 | Self::Sha3_384 => Some(48),
+            Self::Sha512 | Self::Sha3_512 | Self::Shake256_512 => Some(64),
+            _ => None,
+        }
+    }
+}
+
 /// A symmetric block cipher mode (`TPMI_ALG_CIPHER_MODE`).
 pub type TpmiAlgCipherMode = TpmAlgId;
 
