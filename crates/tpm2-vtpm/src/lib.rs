@@ -491,7 +491,12 @@ impl VtpmCache {
         };
         cache.load()?;
 
-        if let Some(max_handle) = cache.contexts.keys().max() {
+        if let Some(max_handle) = cache
+            .contexts
+            .keys()
+            .filter(|handle| TpmHt::from_handle(handle.value()) == Some(TpmHt::Transient))
+            .max()
+        {
             cache.next_virtual_handle = next_transient(*max_handle);
         }
 
