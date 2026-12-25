@@ -13,9 +13,9 @@ use tpm2_protocol::{
     basic::TpmHandle,
     data::{
         Tpm2bData, Tpm2bDigest, Tpm2bEccPoint, Tpm2bPrivate, Tpm2bPublic, TpmAlgId, TpmEccCurve,
-        TpmHt, TpmRh, TpmSt, TpmaObject, TpmsEccPoint, TpmsSchemeHash, TpmtRsaDecrypt,
-        TpmtSigScheme, TpmtTkHashcheck, TpmuAsymScheme, TpmuPublicId, TpmuPublicParms,
-        TpmuSigScheme, TpmuSignature,
+        TpmHt, TpmRc, TpmRcBase, TpmRh, TpmSt, TpmaObject, TpmsEccPoint, TpmsSchemeHash,
+        TpmtRsaDecrypt, TpmtSigScheme, TpmtTkHashcheck, TpmuAsymScheme, TpmuPublicId,
+        TpmuPublicParms, TpmuSigScheme, TpmuSignature,
     },
     frame::{
         TpmCreatePrimaryCommand, TpmCreatePrimaryResponse, TpmEcdhZGenCommand, TpmEcdhZGenResponse,
@@ -24,7 +24,7 @@ use tpm2_protocol::{
     },
 };
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
@@ -55,7 +55,29 @@ pub struct Key {
     pub fingerprint: [u8; 20],
     pub created: [u8; 4],
     pub public: Vec<u8>,
-    load: TpmLoadCommand,
+    load: Load,
+}
+
+struct Load(TpmLoadCommand);
+
+impl Drop for Load {
+    fn drop(&mut self) {
+        self.0.in_private.zeroize();
+    }
+}
+
+fn load_and_execute<T>(
+    device: &mut TpmDevice,
+    load: &TpmLoadCommand,
+    operation: impl FnOnce(&mut TpmDevice, TpmHandle) -> Result<T>,
+) -> Result<T> {
+    let [handle] = device
+        .transmit_authorized(load, &mut TpmPassword(&[]))?
+        .unmarshal::<TpmLoadResponse>()?
+        .handles;
+    let result = operation(device, handle);
+    device.flush_context(handle)?;
+    result
 }
 
 fn coordinate(bytes: &[u8]) -> Result<[u8; 32]> {
@@ -71,13 +93,13 @@ fn coordinate(bytes: &[u8]) -> Result<[u8; 32]> {
 impl Key {
     pub fn read(path: &Path, certificate: &[Subkey]) -> Result<Self> {
         let file = File::open(path)?;
-        let mut bytes = Vec::new();
+        let mut bytes = Zeroizing::new(Vec::new());
         file.take(65537).read_to_end(&mut bytes)?;
         ensure!(bytes.len() <= 65536, "TPMKey exceeds 64 KiB");
         let key = if bytes.starts_with(b"-----BEGIN") {
-            TpmKeyFile::from_pem(&bytes)?
+            TpmKeyFile::from_pem(bytes.as_slice())?
         } else {
-            TpmKeyFile::from_der(&bytes)?
+            TpmKeyFile::from_der(bytes.as_slice())?
         };
         ensure!(
             key.kind() != TpmKeyType::Importable,
@@ -116,11 +138,11 @@ impl Key {
             fingerprint: subkey.fingerprint,
             created: subkey.created,
             public: crate::card::tlv(0x7f49, &material),
-            load: TpmLoadCommand {
+            load: Load(TpmLoadCommand {
                 handles: [key.parent()],
                 in_public: public,
                 in_private: private,
-            },
+            }),
         })
     }
 
@@ -209,11 +231,10 @@ impl Key {
         device: &mut TpmDevice,
         operation: impl FnOnce(&mut TpmDevice, TpmHandle) -> Result<T>,
     ) -> Result<T> {
-        let mut load = self.load.clone();
-        let parent = load.handles[0].value();
+        let parent = self.load.0.handles[0].value();
         let parent_type = TpmHt::from_handle(parent);
         let primary = parent_type == Some(TpmHt::Transient) || parent == TpmRh::Owner.value();
-        if primary {
+        let primary_handle = if primary {
             let command = TpmCreatePrimaryCommand {
                 handles: [TpmHandle::new(TpmRh::Owner.value())],
                 in_public: Tpm2bPublic {
@@ -221,33 +242,49 @@ impl Key {
                 },
                 ..Default::default()
             };
-            load.handles = device
-                .transmit_authorized(&command, &mut TpmPassword(&[]))?
-                .unmarshal::<TpmCreatePrimaryResponse>()?
-                .handles;
+            let response = device.transmit_authorized(&command, &mut TpmPassword(&[]))?;
+            let unmarshaled = response.unmarshal::<TpmCreatePrimaryResponse>();
+            match unmarshaled {
+                Ok(response) => Some(response.handles[0]),
+                Err(err) => {
+                    let handle = response
+                        .rc()
+                        .is_ok_and(|rc| rc == TpmRc::Fmt0(TpmRcBase::Success))
+                        .then(|| {
+                            response
+                                .body()
+                                .get(..4)
+                                .and_then(|bytes| TpmHandle::unmarshal(bytes).ok())
+                                .map(|(handle, _)| handle)
+                        })
+                        .flatten();
+                    if let Some(handle) = handle {
+                        let _ = device.flush_context(handle);
+                    }
+                    return Err(err.into());
+                }
+            }
         } else {
             ensure!(
                 parent_type == Some(TpmHt::Persistent),
                 "unsupported TPMKey parent"
             );
+            None
+        };
+        let mut load = self.load.0.clone();
+        if let Some(handle) = primary_handle {
+            load.handles[0] = handle;
         }
-        let result = (|| {
-            let [handle] = device
-                .transmit_authorized(&load, &mut TpmPassword(&[]))?
-                .unmarshal::<TpmLoadResponse>()?
-                .handles;
-            let result = operation(device, handle);
+        let load = Load(load);
+        let result = load_and_execute(device, &load.0, operation);
+        if let Some(handle) = primary_handle {
             device.flush_context(handle)?;
-            result
-        })();
-        if primary {
-            device.flush_context(load.handles[0])?;
         }
         result
     }
 
     pub fn execute(&self, device: &mut TpmDevice, pin: &[u8], data: &[u8]) -> Result<ApduResponse> {
-        let rsa = self.load.in_public.object_type == TpmAlgId::Rsa;
+        let rsa = self.load.0.in_public.object_type == TpmAlgId::Rsa;
         self.with_loaded(device, |device, handle| {
             let mut auth = TpmPassword(pin);
             if self.slot == Slot::Decrypt {
