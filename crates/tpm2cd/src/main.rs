@@ -22,7 +22,6 @@ use std::{
     time::Duration,
 };
 use tpm2_cli::TEARDOWN;
-use tpm2_device::TpmDevice;
 use zeroize::{Zeroize, Zeroizing};
 
 /// Present up to three loadable `TPMKey` files as a virtual smartcard.
@@ -40,9 +39,23 @@ struct Options {
     #[argh(option, default = "35963")]
     port: u16,
     #[cfg(unix)]
-    /// device path (default: `TPM2CD_DEVICE` or /dev/tpmrm0 on Linux)
-    #[argh(option, short = 'd')]
-    device: Option<PathBuf>,
+    /// TPM device path (default: `TPM2CD_DEVICE` or /dev/tpmrm0 on Linux)
+    #[argh(
+        option,
+        short = 'd',
+        arg_name = "path",
+        default = "tpm2_cli::Device::default()"
+    )]
+    device: tpm2_cli::Device,
+    #[cfg(windows)]
+    /// connect to a local software TPM named pipe instead of Windows TBS
+    #[argh(
+        option,
+        long = "pipe",
+        arg_name = "name",
+        default = "tpm2_cli::Device::default()"
+    )]
+    device: tpm2_cli::Device,
     /// print version
     #[argh(switch, short = 'V')]
     version: bool,
@@ -83,14 +96,19 @@ fn run() -> Result<()> {
         );
     }
     #[cfg(unix)]
-    let transport = {
-        let path = tpm2_cli::device_path(opts.device, "TPM2CD_DEVICE")
-            .context("specify --device or TPM2CD_DEVICE")?;
-        tpm2_cli::open_transport(&path).with_context(|| path.display().to_string())?
+    let device = match opts.device.open("TPM2CD_DEVICE") {
+        Ok(device) => device,
+        Err(tpm2_cli::DeviceError::Missing) => {
+            return Err(tpm2_cli::UsageError(
+                "specify a TPM device with --device or TPM2CD_DEVICE",
+            )
+            .into());
+        }
+        Err(err) => return Err(err.into()),
     };
     #[cfg(windows)]
-    let transport = tpm2_device::TpmTbsDevice::open()?;
-    let mut card = Card::new(keys, TpmDevice::new(Box::new(transport)))?;
+    let device = opts.device.open()?;
+    let mut card = Card::new(keys, device)?;
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, opts.port);
     let stream =
         TcpStream::connect(address).with_context(|| format!("connecting to vpcd on {address}"))?;

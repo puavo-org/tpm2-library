@@ -62,13 +62,23 @@ fn parse_path(value: &str) -> Result<PathBuf, String> {
 )]
 pub struct TopLevel {
     #[cfg(unix)]
-    /// TPM device path
-    #[argh(option, short = 'd', from_str_fn(parse_path))]
-    pub device: Option<PathBuf>,
+    /// TPM device path (default: `TPM2SH_DEVICE` or /dev/tpmrm0 on Linux)
+    #[argh(
+        option,
+        short = 'd',
+        arg_name = "path",
+        default = "tpm2_cli::Device::default()"
+    )]
+    pub device: tpm2_cli::Device,
     #[cfg(windows)]
     /// connect to a local software TPM named pipe instead of Windows TBS
-    #[argh(option, arg_name = "name")]
-    pub pipe: Option<String>,
+    #[argh(
+        option,
+        long = "pipe",
+        arg_name = "name",
+        default = "tpm2_cli::Device::default()"
+    )]
+    pub device: tpm2_cli::Device,
 
     /// context directory (default: TPM2SH_VTPM)
     #[argh(option, arg_name = "directory", from_str_fn(parse_path))]

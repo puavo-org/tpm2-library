@@ -43,8 +43,6 @@ use indicatif::ProgressBar;
 pub use tpm2_cli::TEARDOWN;
 use tpm2_cli::{env_path, handle_signals, log_builder, parse_cli};
 use tpm2_device::TpmDevice;
-#[cfg(windows)]
-use tpm2_device::TpmTbsDevice;
 
 struct CliProgress(ProgressBar);
 
@@ -92,13 +90,8 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     if let cli::Command::Serve(serve) = command {
         ensure!(
-            cli.vtpm.is_none() && cli.auth.is_empty(),
-            UsageError("serve takes neither --vtpm nor --auth")
-        );
-        #[cfg(windows)]
-        ensure!(
-            cli.pipe.is_none(),
-            UsageError("specify the listen pipe after serve")
+            !cli.device.specified() && cli.vtpm.is_none() && cli.auth.is_empty(),
+            UsageError("serve accepts no TPM device, --vtpm or --auth")
         );
         return serve.run();
     }
@@ -111,8 +104,8 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     #[cfg(all(target_os = "linux", feature = "selftest"))]
     if let cli::Command::Selftest(selftest) = command {
         ensure!(
-            cli.vtpm.is_none() && cli.auth.is_empty(),
-            UsageError("selftest takes neither --vtpm nor --auth")
+            !cli.device.specified() && cli.vtpm.is_none() && cli.auth.is_empty(),
+            UsageError("selftest accepts no TPM device, --vtpm or --auth")
         );
         return selftest.run();
     }
@@ -137,18 +130,17 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     let auth = build_auth_map(cli.auth)?;
     let vtpm_dir = cli.vtpm.or_else(|| env_path("TPM2SH_VTPM"));
     #[cfg(unix)]
-    let path = tpm2_cli::device_path(cli.device, "TPM2SH_DEVICE").context(UsageError(
-        "specify a TPM device with --device or TPM2SH_DEVICE",
-    ))?;
-    #[cfg(unix)]
-    let mut device = TpmDevice::new(Box::new(
-        tpm2_cli::open_transport(&path).map_err(device_err)?,
-    ));
+    let mut device = cli.device.open("TPM2SH_DEVICE").map_err(|err| match err {
+        tpm2_cli::DeviceError::Missing => {
+            UsageError("specify a TPM device with --device or TPM2SH_DEVICE").into()
+        }
+        tpm2_cli::DeviceError::Open { source, .. } => device_err(source),
+    })?;
     #[cfg(windows)]
-    let mut device = TpmDevice::new(match cli.pipe.as_deref() {
-        Some(pipe) => Box::new(host::pipe::NamedPipe::connect(pipe)?),
-        None => Box::new(TpmTbsDevice::open().map_err(device_err)?),
-    });
+    let mut device = cli.device.open().map_err(|err| match err {
+        tpm2_cli::DeviceError::Tbs(source) => device_err(source),
+        tpm2_cli::DeviceError::Pipe(err) => err,
+    })?;
     run_task(
         task,
         Some(&mut device),

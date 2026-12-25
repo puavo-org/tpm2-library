@@ -6,15 +6,21 @@
 
 #![deny(clippy::all, clippy::pedantic)]
 
+mod device;
 mod primary;
+#[cfg(windows)]
+mod windows;
 use anyhow::{Context, Result};
 use argh::{EarlyExit, FromArgs};
+pub use device::{Device, DeviceError};
 pub use primary::{default_symmetric, storage_primary_template};
 use std::{
     path::{Path, PathBuf},
     process,
     sync::atomic::Ordering,
 };
+#[cfg(windows)]
+pub use windows::{PipeStream, PrivateDescriptor, pipe_path};
 use zeroize::Zeroizing;
 
 /// A global flag to signal graceful teardown of the application.
@@ -147,28 +153,6 @@ pub fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
-}
-
-/// Resolve an explicit device path, an environment override or the Linux default.
-#[cfg(unix)]
-#[must_use]
-pub fn device_path(path: Option<PathBuf>, env: &str) -> Option<PathBuf> {
-    path.or_else(|| env_path(env))
-        .or_else(|| cfg!(target_os = "linux").then(|| PathBuf::from("/dev/tpmrm0")))
-}
-
-/// Open an interruptible TPM device.
-///
-/// # Errors
-/// Returns the transport error if the device cannot be opened.
-#[cfg(unix)]
-pub fn open_transport(
-    path: &Path,
-) -> Result<tpm2_device::TpmPosixDevice, tpm2_device::TpmDeviceError> {
-    tpm2_device::TpmPosixDevice::builder()
-        .with_path(path)
-        .with_interrupted(|| TEARDOWN.load(Ordering::Relaxed))
-        .build()
 }
 
 /// A logger configured by `RUST_LOG` with `info` as the default level.

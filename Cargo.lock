@@ -2085,9 +2085,12 @@ dependencies = [
  "argh",
  "ctrlc",
  "env_logger",
+ "log",
  "openssl",
+ "thiserror",
  "tpm2-device",
  "tpm2-protocol",
+ "windows-sys 0.101.0",
  "zeroize",
 ]
 

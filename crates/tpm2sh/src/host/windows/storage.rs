@@ -3,18 +3,18 @@
 
 use anyhow::{Context, Result, ensure};
 use std::{
-    ffi::{OsStr, c_void},
+    ffi::OsStr,
     fs::File,
     io::{self, Write},
     os::windows::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        io::{AsRawHandle, FromRawHandle},
     },
     path::{self, Component, Path, Prefix},
     ptr::{null, null_mut},
-    slice,
 };
+use tpm2_cli::PrivateDescriptor;
 use windows_sys::{
     Wdk::{
         Foundation::OBJECT_ATTRIBUTES,
@@ -27,190 +27,18 @@ use windows_sys::{
     },
     Win32::{
         Foundation::{
-            ERROR_SUCCESS, LocalFree, NTSTATUS, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE,
-            RtlNtStatusToDosError, UNICODE_STRING,
-        },
-        Globalization::lstrlenW,
-        Security::{
-            ACCESS_ALLOWED_ACE, ACE_HEADER,
-            Authorization::{
-                ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-                GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
-            },
-            DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetSecurityDescriptorControl,
-            GetSecurityDescriptorOwner, GetTokenInformation, OWNER_SECURITY_INFORMATION,
-            SE_DACL_PROTECTED, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER, TokenUser,
+            NTSTATUS, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError, UNICODE_STRING,
         },
         Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ADD_FILE, FILE_ALL_ACCESS,
-            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ,
-            FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES, FILE_SHARE_MODE, FILE_SHARE_READ,
-            FILE_SHARE_WRITE, FILE_TRAVERSE, GetFileInformationByHandle, READ_CONTROL, SYNCHRONIZE,
+            BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ADD_FILE, FILE_ATTRIBUTE_DIRECTORY,
+            FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+            FILE_READ_ATTRIBUTES, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            FILE_TRAVERSE, GetFileInformationByHandle, READ_CONTROL, SYNCHRONIZE,
         },
-        System::{
-            IO::IO_STATUS_BLOCK,
-            SystemServices::ACCESS_ALLOWED_ACE_TYPE,
-            Threading::{GetCurrentProcess, OpenProcessToken},
-        },
+        System::IO::IO_STATUS_BLOCK,
     },
 };
-
-struct LocalAllocation(*mut c_void);
-
-impl Drop for LocalAllocation {
-    fn drop(&mut self) {
-        // SAFETY: This owns a LocalAlloc allocation returned by Windows.
-        if !unsafe { LocalFree(self.0) }.is_null() {
-            log::error!(
-                "cannot free Windows security allocation: {}",
-                io::Error::last_os_error()
-            );
-        }
-    }
-}
-
-pub(super) struct PrivateDescriptor(LocalAllocation);
-
-impl PrivateDescriptor {
-    pub(super) fn new() -> Result<Self> {
-        #[repr(C)]
-        struct User {
-            token_user: TOKEN_USER,
-            sid: [u8; SECURITY_MAX_SID_SIZE as usize],
-        }
-
-        let mut token = null_mut();
-        // SAFETY: The current process pseudo-handle is valid and token is writable.
-        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
-            return Err(io::Error::last_os_error()).context("opening current process token");
-        }
-        // SAFETY: OpenProcessToken returned a new owned handle.
-        let token = unsafe { OwnedHandle::from_raw_handle(token) };
-        let mut user = User {
-            token_user: TOKEN_USER::default(),
-            sid: [0; SECURITY_MAX_SID_SIZE as usize],
-        };
-        let mut size = 0;
-        let user_bytes = u32::try_from(size_of::<User>()).expect("fixed Win32 ABI size");
-        // SAFETY: The aligned buffer fits TOKEN_USER and the largest possible SID.
-        if unsafe {
-            GetTokenInformation(
-                token.as_raw_handle(),
-                TokenUser,
-                (&raw mut user).cast(),
-                user_bytes,
-                &raw mut size,
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error()).context("reading current user SID");
-        }
-
-        let mut sid = null_mut();
-        // SAFETY: TokenUser returned a valid SID in the live user buffer.
-        if unsafe { ConvertSidToStringSidW(user.token_user.User.Sid, &raw mut sid) } == 0 {
-            return Err(io::Error::last_os_error()).context("formatting current user SID");
-        }
-        let _sid = LocalAllocation(sid.cast());
-        // SAFETY: The converter returned a NUL-terminated string owned by _sid.
-        let length = usize::try_from(unsafe { lstrlenW(sid) }).context("invalid SID length")?;
-        // SAFETY: The SID string is still live, and length is its UTF-16 code unit count.
-        let sid = unsafe { slice::from_raw_parts(sid, length) };
-        let sddl: Vec<_> = "O:"
-            .encode_utf16()
-            .chain(sid.iter().copied())
-            .chain("D:P(A;;FA;;;".encode_utf16())
-            .chain(sid.iter().copied())
-            .chain(")\0".encode_utf16())
-            .collect();
-        let mut descriptor = null_mut();
-        // SAFETY: The SDDL string is terminated and descriptor is writable.
-        if unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                sddl.as_ptr(),
-                SDDL_REVISION_1,
-                &raw mut descriptor,
-                null_mut(),
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error()).context("creating owner-only DACL");
-        }
-        Ok(Self(LocalAllocation(descriptor)))
-    }
-
-    pub(super) fn as_ptr(&self) -> *mut c_void {
-        self.0.0
-    }
-
-    pub(super) fn verify(&self, handle: &impl AsRawHandle) -> Result<()> {
-        let mut owner = null_mut();
-        let mut dacl = null_mut();
-        let mut actual = null_mut();
-        // SAFETY: The handle is live and all non-null output pointers are writable.
-        let error = unsafe {
-            GetSecurityInfo(
-                handle.as_raw_handle(),
-                SE_FILE_OBJECT,
-                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-                &raw mut owner,
-                null_mut(),
-                &raw mut dacl,
-                null_mut(),
-                &raw mut actual,
-            )
-        };
-        if error != ERROR_SUCCESS {
-            return Err(io::Error::from_raw_os_error(error.cast_signed()))
-                .context("reading owner and DACL");
-        }
-        let actual = LocalAllocation(actual);
-        let mut expected = null_mut();
-        let mut control = 0;
-        let mut revision = 0;
-        // SAFETY: Both descriptors are live and the output pointers are writable.
-        if unsafe {
-            GetSecurityDescriptorOwner(self.as_ptr(), &raw mut expected, null_mut()) == 0
-                || GetSecurityDescriptorControl(actual.0, &raw mut control, &raw mut revision) == 0
-        } {
-            return Err(io::Error::last_os_error()).context("checking owner and DACL");
-        }
-        // SAFETY: Non-null owner and DACL pointers refer into the live descriptors.
-        ensure!(
-            unsafe {
-                !owner.is_null()
-                    && EqualSid(owner, expected) != 0
-                    && !dacl.is_null()
-                    && (*dacl).AceCount == 1
-                    && control & SE_DACL_PROTECTED != 0
-            },
-            "expected current user ownership and a protected owner-only DACL"
-        );
-        let mut ace = null_mut();
-        // SAFETY: The DACL contains one ACE and the output pointer is writable.
-        if unsafe { GetAce(dacl, 0, &raw mut ace) } == 0 {
-            return Err(io::Error::last_os_error()).context("reading access control entry");
-        }
-        // SAFETY: The DACL's entry has a valid header. Check its type and size before casting.
-        ensure!(
-            unsafe {
-                let header = &*ace.cast::<ACE_HEADER>();
-                u32::from(header.AceType) == ACCESS_ALLOWED_ACE_TYPE
-                    && header.AceFlags == 0
-                    && usize::from(header.AceSize) >= size_of::<ACCESS_ALLOWED_ACE>()
-                    && {
-                        let allow = &*ace.cast::<ACCESS_ALLOWED_ACE>();
-                        allow.Mask == FILE_ALL_ACCESS
-                            && EqualSid(expected, (&raw const allow.SidStart).cast_mut().cast())
-                                != 0
-                    }
-            },
-            "expected a single access control entry granting full access to the current user"
-        );
-        Ok(())
-    }
-}
 
 pub(crate) struct StateDirectory {
     directory: File,
