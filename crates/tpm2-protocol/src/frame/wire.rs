@@ -497,7 +497,16 @@ impl TpmResponse {
     ///
     /// Returns `Err(TpmError)` when the response frame is malformed for `cc`.
     pub fn validate(&self, cc: TpmCc) -> TpmResult<()> {
-        validate_auth_responses(&self.0, self.auth_area(cc)?)
+        self.session_count(cc).map(|_| ())
+    }
+
+    /// Validates the response structure and counts its authorization entries.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err(TpmError)` when the response frame is malformed for `cc`.
+    pub fn session_count(&self, cc: TpmCc) -> TpmResult<usize> {
+        count_auth_responses(&self.0, self.auth_area(cc)?)
     }
 
     /// Returns the response authorization bytes, or an empty slice without sessions.
@@ -830,7 +839,7 @@ fn validate_auth_commands(base: &[u8], mut buf: &[u8]) -> TpmResult<()> {
     Ok(())
 }
 
-fn validate_auth_responses(base: &[u8], mut buf: &[u8]) -> TpmResult<()> {
+fn count_auth_responses(base: &[u8], mut buf: &[u8]) -> TpmResult<usize> {
     let mut count = 0;
 
     while !buf.is_empty() {
@@ -857,7 +866,7 @@ fn validate_auth_responses(base: &[u8], mut buf: &[u8]) -> TpmResult<()> {
         count += 1;
     }
 
-    Ok(())
+    Ok(count)
 }
 
 fn skip_tpm2b<'a>(base: &[u8], buf: &'a [u8]) -> TpmResult<&'a [u8]> {

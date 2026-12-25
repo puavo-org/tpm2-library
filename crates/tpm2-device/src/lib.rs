@@ -90,9 +90,8 @@ use tpm2_protocol::{
         TpmAuthCommands, TpmCommandValue as TpmCommand, TpmContextLoadCommand,
         TpmContextLoadResponse, TpmContextSaveCommand, TpmContextSaveResponse,
         TpmFlushContextCommand, TpmFrame, TpmGetCapabilityCommand, TpmGetCapabilityResponse,
-        TpmReadPublicCommand, TpmReadPublicResponse, TpmResponse, TpmResponseOutcome,
-        TpmResponseView, TpmStartAuthSessionCommand, TpmStartAuthSessionResponse, TpmUnmarshalBody,
-        tpm_marshal_command,
+        TpmReadPublicCommand, TpmReadPublicResponse, TpmResponse, TpmStartAuthSessionCommand,
+        TpmStartAuthSessionResponse, TpmUnmarshalBody, tpm_marshal_command,
     },
 };
 use zeroize::{Zeroize, Zeroizing};
@@ -265,6 +264,8 @@ impl TpmDevice {
     /// Returns [`TpmDeviceError::Marshal`] if the command cannot be encoded,
     /// [`TpmDeviceError::Unmarshal`] if the response is malformed, or
     /// [`TpmDeviceError::TpmRc`] if the TPM rejects the command.
+    /// Returns [`TpmDeviceError::InvalidAuthorization`] if a successful
+    /// reply's session tag or authorization count differs from the request.
     /// Propagates transport errors, including timeouts and interruptions.
     pub fn transmit<C: TpmFrame>(
         &mut self,
@@ -375,47 +376,46 @@ impl TpmDevice {
         sessions: &[TpmsAuthCommand],
         verify: impl FnOnce(&TpmResponse) -> Result<(), TpmDeviceError>,
     ) -> Result<&TpmResponse, TpmDeviceError> {
-        let cc = command.cc();
-        self.frame.as_mut_slice().zeroize();
-        let sent = self.send_command(command, sessions);
-        self.frame.zeroize();
-        sent?;
-        self.receive_response(cc, verify)
-            .inspect_err(|_| self.frame.zeroize())?;
-        TpmResponse::cast(&self.frame).map_err(TpmDeviceError::Unmarshal)
-    }
+        // Own the zeroizing buffer locally so it is wiped even on unwind.
+        let mut frame = std::mem::take(&mut self.frame);
+        frame.as_mut_slice().zeroize();
+        let result = (|| {
+            let cc = command.cc();
+            let tag = if sessions.is_empty() {
+                TpmSt::NoSessions
+            } else {
+                TpmSt::Sessions
+            };
+            frame.resize(TPM_MAX_COMMAND_SIZE, 0);
+            let mut writer = TpmWriter::new(&mut frame);
+            tpm_marshal_command(command, tag, sessions, &mut writer)
+                .map_err(TpmDeviceError::Marshal)?;
+            trace!("{cc} command: {} bytes", writer.len());
+            self.transport.send(writer.as_bytes())?;
+            frame.zeroize();
 
-    fn receive_response(
-        &mut self,
-        cc: TpmCc,
-        verify: impl FnOnce(&TpmResponse) -> Result<(), TpmDeviceError>,
-    ) -> Result<(), TpmDeviceError> {
-        self.transport.recv(&mut self.frame)?;
-        trace!("{cc} response: {} bytes", self.frame.len());
-        let response = TpmResponse::cast(&self.frame).map_err(TpmDeviceError::Unmarshal)?;
-        match TpmResponseView::cast(cc, response).map_err(TpmDeviceError::Unmarshal)? {
-            TpmResponseOutcome::Dispatched(_) => verify(response),
-            TpmResponseOutcome::Rejected(rc) => Err(TpmDeviceError::TpmRc(rc)),
+            self.transport.recv(&mut frame)?;
+            trace!("{cc} response: {} bytes", frame.len());
+            let response = TpmResponse::cast(&frame).map_err(TpmDeviceError::Unmarshal)?;
+            let rc = response.rc().map_err(TpmDeviceError::Unmarshal)?;
+            if rc != TpmRc::Fmt0(TpmRcBase::Success) {
+                return Err(TpmDeviceError::TpmRc(rc));
+            }
+            let count = response
+                .session_count(cc)
+                .map_err(TpmDeviceError::Unmarshal)?;
+            if response.tag().map_err(TpmDeviceError::Unmarshal)? != tag || count != sessions.len()
+            {
+                return Err(TpmDeviceError::InvalidAuthorization(cc));
+            }
+            verify(response)
+        })();
+        if result.is_err() {
+            frame.zeroize();
         }
-    }
-
-    fn send_command<C: TpmFrame>(
-        &mut self,
-        command: &C,
-        sessions: &[TpmsAuthCommand],
-    ) -> Result<(), TpmDeviceError> {
-        let tag = if sessions.is_empty() {
-            TpmSt::NoSessions
-        } else {
-            TpmSt::Sessions
-        };
-
-        self.frame.resize(TPM_MAX_COMMAND_SIZE, 0);
-        let mut writer = TpmWriter::new(&mut self.frame);
-        tpm_marshal_command(command, tag, sessions, &mut writer)
-            .map_err(TpmDeviceError::Marshal)?;
-        trace!("{} command: {} bytes", command.cc(), writer.len());
-        self.transport.send(writer.as_bytes())
+        self.frame = frame;
+        result?;
+        TpmResponse::cast(&self.frame).map_err(TpmDeviceError::Unmarshal)
     }
 
     /// Collects capability entries across all pages returned by the TPM.
