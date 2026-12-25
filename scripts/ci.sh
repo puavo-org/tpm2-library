@@ -6,6 +6,7 @@ set -euo pipefail
 
 CARGO="${CARGO:-cargo}"
 IMAGE="${IMAGE:-tpm2-library-linux-test:local}"
+protocol_tests=(test -p tpm2-protocol --locked --test message --test return_code)
 
 die() {
 	printf '%s\n' "$1" >&2
@@ -65,7 +66,7 @@ printf '==> cargo build\n'
 "$CARGO" build --workspace --locked
 
 printf '==> protocol wire models\n'
-"$CARGO" test -p tpm2-protocol --locked --test message --test return_code
+"$CARGO" "${protocol_tests[@]}"
 
 printf '==> standalone TPM service without host adapters\n'
 "$CARGO" test -p tpm2-service --locked --no-default-features
@@ -115,7 +116,7 @@ if [[ -n "${CI_MSRV:-}" ]]; then
 	require_command rustup
 	rustup toolchain install "$version"
 	"$CARGO" +"$version" build --workspace --locked
-	"$CARGO" +"$version" test -p tpm2-protocol --locked --test message --test return_code
+	"$CARGO" +"$version" "${protocol_tests[@]}"
 fi
 
 finish_ci
