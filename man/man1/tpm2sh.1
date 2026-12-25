@@ -1053,73 +1053,57 @@ On Windows, use a volume that supports persistent ACLs, such as NTFS, for
 and
 .BR "unseal \-O" .
 .SH EXAMPLES
-.SS Provision an endorsement key and an attestation key
-On the client, use a private cache directory so that
-.B create
-and
-.B load
-can replay the endorsement policy across invocations.
+.SS Enroll an attestation key and capture a baseline
+.B Client:
+Keep ak.tpm and the private cache on the client.
 This example assumes empty hierarchy authorization.
-.P
+Run these commands during a trusted boot, then send the verifier
+enrollment.pem and, over an authenticated channel, baseline.txt.
 .EX
 export TPM2SH_VTPM=./cache
 ek=$(tpm2sh create\-primary \-\-ek rsa\-2048:sha256)
 tpm2sh create "$ek" ecc\-nist\-p256:sha256:ecdsa \-O ak.tpm \e
     \-\-enrollment enrollment.pem
 ak=$(tpm2sh load "$ek" \-I ak.tpm)
+tpm2sh read \-\-pcrs sha256:0,2,7 \-O baseline.txt
 .EE
 .P
-Send enrollment.pem to the verifier.
-Keep ak.tpm and the cache on the client.
-.SS Bind the attestation key to the certified TPM
-On the verifier, install manufacturer roots in /etc/tpm2sh/ca/roots/.
-.P
+.B Verifier:
+Install independently trusted manufacturer roots in /etc/tpm2sh/ca/roots/.
+Run the challenge in the SSH account's home directory.
+Keep pending.bin private and send only challenge.bin to the client.
 .EX
 export TPM2SH_CA=/etc/tpm2sh/ca
 tpm2sh challenge enrollment.pem \-\-state pending.bin \-O challenge.bin
 .EE
 .P
-Keep pending.bin private and send only challenge.bin to the client.
-On the client, reuse the AK handle and cache from provisioning.
-Pipe the response over SSH to the verifier, where pending.bin is in the
-remote account's home directory:
-.P
+.B Client:
+Reuse the AK handle and cache, and pipe the response to the verifier over SSH.
+Discard challenge.bin after enrollment.
 .EX
 tpm2sh activate "$ak" \-I challenge.bin | \e
     ssh verifier 'tpm2sh enroll pending.bin \-O enrolled.ak'
 .EE
-.P
-Discard challenge.bin after enrollment.
 .SS Verify PCRs 0, 2 and 7
-Record the baseline during a trusted boot of the client configuration:
-.P
-.EX
-tpm2sh read \-\-pcrs sha256:0,2,7 \-O baseline.txt
-.EE
-.P
-Transfer baseline.txt to the verifier over an authenticated channel.
-Generate a fresh nonce on the verifier and send it to the client:
-.P
+.B Verifier:
+Generate a fresh nonce and have the client set nonce to that value.
 .EX
 nonce=$(openssl rand \-hex 32)
 .EE
 .P
-On the Linux client, collect the firmware log and quote from the same boot:
-.P
+.B Linux client:
+Collect the firmware log and quote from the same boot, then return both files.
 .EX
 cp /sys/kernel/security/tpm0/binary_bios_measurements boot.log
 tpm2sh quote "$ak" \-\-nonce "$nonce" \-\-pcrs sha256:0,2,7 \-O quote.bin
 .EE
 .P
-Return boot.log and quote.bin to the verifier.
-Check the quote against the enrolled key and trusted baseline:
-.P
+.B Verifier:
+Check the returned files with the original nonce; invalidate it after one use.
 .EX
 tpm2sh verify enrolled.ak \-\-nonce "$nonce" \-\-baseline baseline.txt \e
     \-\-event\-log boot.log \-I quote.bin
 .EE
-.P
-The verifier must invalidate each nonce after one use.
 .SS Create a Linux vTPM proxy device
 .EX
 tpm2sh serve \-\-state ./proxy\-state \-\-vtpm\-proxy \e
