@@ -65,16 +65,10 @@ target/debug/tpm2sh import "$parent" --subkey "$subkey" --loadable \
     --lock --prompt-password -I signing.asc -O signing.tpm
 ```
 
-Binary exports work without `--armor`. The backup must contain one certificate
-and the selected v4 NIST P-256 or RSA-2048/3072/4096 signing subkey. RSA keys
-must use exponent 65537. A dummy primary is accepted; a stub in place of the
-selected private subkey is not.
-
-A protected backup prompts for its passphrase on the controlling terminal,
-even when the backup comes from stdin. `--prompt-password` separately sets
-and confirms the new TPM key authorization. For `tpm2cd`, use `--lock`, a
-PIN of 6–32 bytes, and the daemon's configured storage parent. Leave out
-`--loadable` to write an importable transfer file instead.
+See `import` in [tpm2sh(1)] for accepted backup formats, eligible subkeys,
+and the separate prompts for the backup passphrase and TPM authorization.
+For `tpm2cd`, keep `--loadable` and `--lock`, use a 6–32 byte PIN, and
+import under the card's storage parent.
 
 ## Examples
 

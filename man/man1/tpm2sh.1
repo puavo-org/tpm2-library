@@ -337,7 +337,8 @@ With
 the request and key must use separate new files.
 If writing the key fails, the request file may remain.
 .TP
-.B import \fR[\fB\-\-loadable\fR] [\fB\-\-subkey \fIfingerprint\fR] \fIparent\fR [\fIalgorithm\fR]
+.B import \fR[\fB\-\-loadable\fR] [\fB\-\-subkey \fIfingerprint\fR] \
+\fIparent\fR [\fIalgorithm\fR]
 Wrap a private key under
 .I parent
 and write an importable PEM TPMKey file.
@@ -354,12 +355,16 @@ With the opt-in Cargo feature
 .B openpgp
 (OpenSSL builds only),
 .B import
-also accepts armored and binary OpenPGP secret-key backups.
+also accepts OpenPGP secret-key backups as a single private-key armor block
+or in binary form (omit
+.B \-\-armor
+when exporting with GnuPG).
 Give the full 40-digit hexadecimal fingerprint of a v4 signing subkey with
 .BR \-\-subkey .
 The backup must contain one certificate with a live, nonrevoked primary and
-selected subkey, a valid signing binding, and the selected private material.
-The primary may be a dummy; the selected subkey cannot be a stub.
+selected subkey. The selected subkey must have a valid signing binding,
+including a back signature, and its private material must be present.
+A dummy primary is accepted, but a stub for the selected subkey is not.
 .IP
 Supported subkeys are NIST P-256 and RSA-2048, RSA-3072 or RSA-4096 with
 exponent 65537.
