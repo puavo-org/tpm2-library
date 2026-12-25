@@ -9,6 +9,8 @@
 set -euo pipefail
 umask 077
 
+source "$(dirname -- "$0")/framing.sh"
+
 usage='usage: server.sh CA_DIR BASELINE [ADDRESS [PORT]]'
 ca=$(realpath -e -- "${1:?$usage}")
 baseline=$(realpath -e -- "${2:?$usage}")
@@ -17,17 +19,6 @@ port=${4:-23230}
 pcrs=sha256:0,2,7
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-
-send() { base64 -w0 -- "$1"; printf '\n'; }
-
-# Accept the base64 encoding of up to 16 MiB, the event log limit of verify.
-recv() {
-	local line
-	local max_encoded=$((4 * ((16 * 1024 * 1024 + 2) / 3)))
-	IFS= read -r -t 90 -n "$((max_encoded + 1))" line || return 1
-	[[ -n $line && ${#line} -le $max_encoded ]] || return 1
-	printf '%s' "$line" | base64 -d
-}
 
 reject() { printf 'REJECT\n'; exit 1; }
 
