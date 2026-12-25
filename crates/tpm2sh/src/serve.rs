@@ -18,7 +18,7 @@ use std::path::PathBuf;
 #[cfg_attr(
     target_os = "linux",
     argh(
-        usage = "[options] --state <dir> (-s <path> | --vtpm-proxy) [-d [--pid-file <file>]] <profile>"
+        usage = "[options] --state <dir> (-s <path> | --vtpm-proxy) [--daemon [--pid-file <file>]] <profile>"
     )
 )]
 #[cfg_attr(
@@ -64,7 +64,7 @@ pub struct Serve {
     startup_clear: bool,
     #[cfg(target_os = "linux")]
     /// detach from the terminal and log to syslog
-    #[argh(switch, short = 'd')]
+    #[argh(switch)]
     daemon: bool,
     #[cfg(target_os = "linux")]
     /// write the daemon PID to a file
@@ -73,31 +73,31 @@ pub struct Serve {
 }
 
 impl Serve {
-    fn validate(&self) -> Result<Profile> {
+    fn validate(&self) -> Result<()> {
         #[cfg(target_os = "linux")]
         {
             anyhow::ensure!(
                 self.socket.is_some() != self.vtpm_proxy,
-                "supply exactly one of --socket and --vtpm-proxy"
+                UsageError("supply exactly one of --socket and --vtpm-proxy")
             );
             anyhow::ensure!(
                 !self.startup_clear || self.socket.is_some(),
-                "--startup-clear requires --socket"
+                UsageError("--startup-clear requires --socket")
             );
             anyhow::ensure!(
                 self.daemon || self.pid_file.is_none(),
-                "--pid-file requires --daemon"
+                UsageError("--pid-file requires --daemon")
             );
         }
         anyhow::ensure!(
             !self.state.as_os_str().is_empty(),
-            "empty --state directory"
+            UsageError("empty --state directory")
         );
         anyhow::ensure!(
             self.ca_cert.is_some() == self.ca_key.is_some(),
-            "supply --ca-cert and --ca-key together"
+            UsageError("supply --ca-cert and --ca-key together")
         );
-        Profile::read(&self.profile)
+        Ok(())
     }
 
     fn endpoint(&self) -> Result<Endpoint> {
@@ -114,7 +114,8 @@ impl Serve {
     }
 
     pub(crate) fn run(&self) -> Result<()> {
-        let profile = self.validate().context(UsageError("invalid arguments"))?;
+        self.validate()?;
+        let profile = Profile::read(&self.profile)?;
         #[cfg(target_os = "linux")]
         {
             daemon::init_logger()?;
