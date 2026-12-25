@@ -80,7 +80,7 @@ impl TryFrom<TpmKeyCommandAsn1<Octets<Vec<u8>>>> for TpmKeyPolicyCommand {
     fn try_from(val: TpmKeyCommandAsn1<Octets<Vec<u8>>>) -> Result<Self, Self::Error> {
         let cc = TpmCc::try_from(val.command_code)
             .map_err(|_| TpmKeyError::InvalidCc(val.command_code))?;
-        validate_policy_cc(cc)?;
+        validate_policy_command(cc, &val.command_policy.0)?;
 
         Ok(Self {
             cc,
@@ -89,15 +89,26 @@ impl TryFrom<TpmKeyCommandAsn1<Octets<Vec<u8>>>> for TpmKeyPolicyCommand {
     }
 }
 
-/// Checks whether `cc` is allowed in a TPMKEY policy.
-pub(crate) fn validate_policy_cc(cc: TpmCc) -> Result<(), TpmKeyError> {
+pub(crate) fn validate_policy_command(cc: TpmCc, body: &[u8]) -> Result<(), TpmKeyError> {
+    if matches!(
+        cc,
+        TpmCc::PolicyAuthValue
+            | TpmCc::PolicyGetDigest
+            | TpmCc::PolicyPassword
+            | TpmCc::PolicyPhysicalPresence
+    ) {
+        return if body.is_empty() {
+            Ok(())
+        } else {
+            Err(TpmKeyError::UnexpectedPolicyBody(cc))
+        };
+    }
     if matches!(
         cc,
         TpmCc::PolicyNv
             | TpmCc::PolicySecret
             | TpmCc::PolicySigned
             | TpmCc::PolicyAuthorize
-            | TpmCc::PolicyAuthValue
             | TpmCc::PolicyCommandCode
             | TpmCc::PolicyCounterTimer
             | TpmCc::PolicyCpHash
@@ -106,10 +117,7 @@ pub(crate) fn validate_policy_cc(cc: TpmCc) -> Result<(), TpmKeyError> {
             | TpmCc::PolicyOr
             | TpmCc::PolicyTicket
             | TpmCc::PolicyPcr
-            | TpmCc::PolicyPhysicalPresence
             | TpmCc::PolicyDuplicationSelect
-            | TpmCc::PolicyGetDigest
-            | TpmCc::PolicyPassword
             | TpmCc::PolicyNvWritten
             | TpmCc::PolicyTemplate
             | TpmCc::PolicyAuthorizeNv

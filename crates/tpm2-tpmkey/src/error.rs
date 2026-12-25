@@ -55,6 +55,10 @@ pub enum TpmKeyError {
     #[error("unexpected secret")]
     UnexpectedSecret,
 
+    /// A parameterless policy command has a nonempty body.
+    #[error("unexpected policy body for {0}")]
+    UnexpectedPolicyBody(tpm2_protocol::data::TpmCc),
+
     /// Unmarshaling a TPM protocol encoded object failed.
     #[error("unmarshal")]
     Unmarshal(#[source] tpm2_protocol::TpmError),

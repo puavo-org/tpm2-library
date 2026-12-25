@@ -400,6 +400,8 @@ impl TpmKeyFile {
     /// satisfy the constraints for this key type.
     /// Returns [`InvalidCc`](TpmKeyError::InvalidCc) when a policy item uses a
     /// non-policy TPM command code.
+    /// Returns [`UnexpectedPolicyBody`](TpmKeyError::UnexpectedPolicyBody)
+    /// for a parameterless policy command with a nonempty body.
     /// Returns [`InvalidParent`](TpmKeyError::InvalidParent) when `rsaParent`
     /// is set for a non-permanent parent handle.
     pub fn to_der(&self) -> Result<Vec<u8>, TpmKeyError> {
@@ -411,7 +413,7 @@ impl TpmKeyFile {
             .iter()
             .chain(branches.flat_map(TpmKeyAuthPolicy::policy))
         {
-            validate_policy_cc(command.cc())?;
+            validate_policy_command(command.cc(), command.body())?;
         }
 
         let asn1 = self.to_asn1();
@@ -436,6 +438,8 @@ impl TpmKeyFile {
     /// satisfy the constraints for the key type named by the OID.
     /// Returns [`InvalidCc`](TpmKeyError::InvalidCc) when a policy item uses an
     /// unknown or non-policy TPM command code.
+    /// Returns [`UnexpectedPolicyBody`](TpmKeyError::UnexpectedPolicyBody)
+    /// for a parameterless policy command with a nonempty body.
     /// Returns [`InvalidParent`](TpmKeyError::InvalidParent) when `rsaParent`
     /// is set for a non-permanent parent handle.
     pub fn from_der(der_bytes: &[u8]) -> Result<Self, TpmKeyError> {
