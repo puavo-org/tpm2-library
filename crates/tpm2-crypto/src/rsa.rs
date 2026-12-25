@@ -53,10 +53,9 @@ impl TpmRsaExternalKey {
             return Err(TpmCryptoError::InvalidKeyBits(key_bits_value));
         }
 
-        if public_key.as_ref().len() != usize::from(key_bits_value / 8) {
-            return Err(TpmCryptoError::InvalidRsaModulus(
-                public_key.as_ref().to_vec(),
-            ));
+        let modulus_len = public_key.as_ref().len();
+        if modulus_len != usize::from(key_bits_value / 8) {
+            return Err(TpmCryptoError::InvalidRsaModulus { len: modulus_len });
         }
 
         let exponent_value = exponent.value();
@@ -137,7 +136,7 @@ impl TryFrom<&TpmRsaExternalKey> for PKey<Public> {
         let modulus = key.public_key.as_ref();
         let n = BigNum::from_slice(modulus)?;
         if !n.is_odd() || n.num_bits() != i32::from(key.key_bits.value()) {
-            return Err(TpmCryptoError::InvalidRsaModulus(modulus.to_vec()));
+            return Err(TpmCryptoError::InvalidRsaModulus { len: modulus.len() });
         }
         let exponent = match key.exponent.value() {
             0 => 65537,
@@ -165,8 +164,9 @@ impl TpmRsaExternalKey {
 
     fn from_rsa(rsa: &RsaRef<impl HasPublic>) -> Result<Self, TpmCryptoError> {
         let n_bytes = rsa.n().to_vec();
+        let modulus_len = n_bytes.len();
         let n = Tpm2bPublicKeyRsa::try_from(n_bytes.as_slice())
-            .map_err(|_| TpmCryptoError::InvalidRsaModulus(n_bytes))?;
+            .map_err(|_| TpmCryptoError::InvalidRsaModulus { len: modulus_len })?;
 
         let e_bn = rsa.e();
         if e_bn.is_negative() || e_bn.num_bits() > 32 {

@@ -100,8 +100,11 @@ pub enum TpmCryptoError {
     InvalidRsaKey,
 
     /// Invalid RSA public modulus.
-    #[error("invalid RSA modulus: {} bytes", .0.len())]
-    InvalidRsaModulus(Vec<u8>),
+    #[error("invalid RSA modulus: {len} bytes")]
+    InvalidRsaModulus {
+        /// Modulus length.
+        len: usize,
+    },
 
     /// Invalid RSA public exponent.
     #[error("invalid RSA exponent: {0}")]
