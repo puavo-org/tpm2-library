@@ -369,6 +369,9 @@ impl PolicyCompiler<'_> {
         } else {
             let mut hasher = self.session.hash_alg.hasher()?;
             for selection in selections.iter() {
+                let bank_size = TpmHash::try_from(selection.hash)
+                    .map_err(|_| TpmPolicyError::InvalidPcrDigestAlgorithm)?
+                    .size();
                 let bank_pcrs = self
                     .context
                     .pcrs
@@ -379,6 +382,9 @@ impl PolicyCompiler<'_> {
                     let value = bank_pcrs
                         .get(&index)
                         .ok_or(TpmPolicyError::MissingPcrDigest)?;
+                    if value.len() != bank_size {
+                        return Err(TpmPolicyError::InvalidPcrDigest);
+                    }
                     hasher.update(value.as_ref())?;
                 }
             }
