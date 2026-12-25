@@ -89,7 +89,7 @@ The vpcd protocol carries PINs and decrypted data in cleartext.
 Although the daemon connects over loopback, stock vpcd listens on all IPv4
 interfaces. Isolate the reader and its clients on shared hosts; the source
 tree includes a Linux systemd deployment in
-.IR crates/tpm2cd/systemd/ .
+.IR packages/tpm2cd/systemd/ .
 .P
 Use the same 6 to 32 byte PIN for all slots.
 The TPM checks it during the private operation. Each signature requires a

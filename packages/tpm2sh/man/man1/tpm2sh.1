@@ -538,7 +538,7 @@ and
 Run the internal software TPM without opening the host TPM. Choose one
 endpoint supported by the host; see the synopsis for syntax.
 Read a KDL profile of up to 16 KiB, such as
-.IR crates/tpm2sh/examples/finineon/profile.kdl .
+.IR packages/tpm2sh/examples/finineon/profile.kdl .
 The profile requires three blocks named after TPM2_GetCapability categories:
 .B properties
 (TPM_CAP_TPM_PROPERTIES),
@@ -1105,7 +1105,7 @@ tpm2sh verify enrolled.ak \-\-nonce "$nonce" \-\-baseline baseline.txt \e
 .SS Create a Linux vTPM proxy device
 .EX
 tpm2sh serve \-\-state ./proxy\-state \-\-vtpm\-proxy \e
-    crates/tpm2sh/examples/finineon/profile.kdl
+    packages/tpm2sh/examples/finineon/profile.kdl
 .EE
 .P
 If the server prints /dev/tpm1, run
@@ -1118,7 +1118,7 @@ and then the guest:
 .EX
 socket="${XDG_RUNTIME_DIR:?}/guest\-tpm.sock"
 tpm2sh serve \-\-state ./guest\-state \-s "$socket" \-\-daemon \e
-    crates/tpm2sh/examples/finineon/profile.kdl
+    packages/tpm2sh/examples/finineon/profile.kdl
 qemu\-system\-x86_64 \-machine q35 \-m 2G \e
     \-drive file=guest.qcow2,format=qcow2,if=virtio \e
     \-chardev socket,id=chrtpm,path="$socket" \e

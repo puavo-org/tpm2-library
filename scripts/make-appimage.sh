@@ -100,14 +100,14 @@ build_image() {
 		exit 1
 	fi
 	needed=$(readelf -d "$bin" | awk '/\(NEEDED\)/ {print $NF}')
-	install -Dm 644 "crates/$name/man/man1/$name.1" "$app/usr/share/man/man1/$name.1"
+	install -Dm 644 "packages/$name/man/man1/$name.1" "$app/usr/share/man/man1/$name.1"
 	if [[ $name == tpm2sh ]]; then
 		libraries=(libcurl.so.4 "${libraries[@]}")
 		install -m 644 "$curl_src/COPYING" "$licenses/LICENSE-libcurl.txt"
 	else
 		mkdir -p "$app/usr/share/doc/tpm2cd"
 		sed 's|man/man1/tpm2cd\.1|../../man/man1/tpm2cd.1|' \
-			crates/tpm2cd/README.md > "$app/usr/share/doc/tpm2cd/README.md"
+			packages/tpm2cd/README.md > "$app/usr/share/doc/tpm2cd/README.md"
 	fi
 	for lib in "${libraries[@]}"; do
 		if ! grep -Fxq "[$lib]" <<<"$needed"; then
@@ -122,7 +122,7 @@ build_image() {
 		install -m 644 "$path" "$app/usr/lib/$lib"
 	done
 
-	cp "crates/$name/LICENSE" crates/tpm2-protocol/LICENSE-{Apache-2.0,MIT} "$licenses/"
+	cp "packages/$name/LICENSE" packages/tpm2-protocol/LICENSE-{Apache-2.0,MIT} "$licenses/"
 	for package in libssl3 libgcc-s1; do
 		cp "/usr/share/doc/$package/copyright" "$licenses/$package.copyright"
 	done

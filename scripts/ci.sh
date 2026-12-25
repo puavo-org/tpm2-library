@@ -60,7 +60,7 @@ require_command readelf
 
 printf '==> README line length\n'
 awk 'length > 80 { print FILENAME ":" FNR ": line exceeds 80 columns"; bad = 1 }
-	END { exit bad }' README.md crates/*/README.md crates/*/examples/*/README.md
+	END { exit bad }' README.md packages/*/README.md packages/*/examples/*/README.md
 
 printf '==> cargo build\n'
 "$CARGO" build --workspace --locked

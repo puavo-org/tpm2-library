@@ -104,18 +104,18 @@ address.
 `tpm2sh`, `tpm2cd` and `tpm2_cli` use `GPL-2.0-or-later`. The other crates
 use `MIT OR Apache-2.0`.
 
-[tpm2-protocol]: crates/tpm2-protocol
-[tpm2-device]: crates/tpm2-device
-[tpm2-service]: crates/tpm2-service
-[tpm2-crypto]: crates/tpm2-crypto
-[tpm2-policy-language]: crates/tpm2-policy-language
-[tpm2-tpmkey]: crates/tpm2-tpmkey
-[tpm2-vtpm]: crates/tpm2-vtpm
-[tpm2_cli]: crates/tpm2-cli
-[tpm2cd]: crates/tpm2cd
-[tpm2sh]: crates/tpm2sh
-[tpm2cd(1)]: crates/tpm2cd/man/man1/tpm2cd.1
-[tpm2sh(1)]: crates/tpm2sh/man/man1/tpm2sh.1
+[tpm2-protocol]: packages/tpm2-protocol
+[tpm2-device]: packages/tpm2-device
+[tpm2-service]: packages/tpm2-service
+[tpm2-crypto]: packages/tpm2-crypto
+[tpm2-policy-language]: packages/tpm2-policy-language
+[tpm2-tpmkey]: packages/tpm2-tpmkey
+[tpm2-vtpm]: packages/tpm2-vtpm
+[tpm2_cli]: packages/tpm2-cli
+[tpm2cd]: packages/tpm2cd
+[tpm2sh]: packages/tpm2sh
+[tpm2cd(1)]: packages/tpm2cd/man/man1/tpm2cd.1
+[tpm2sh(1)]: packages/tpm2sh/man/man1/tpm2sh.1
 [prs]: https://github.com/puavo-org/tpm2-library/pulls
 [list]: mailto:tpm-protocol@lists.linux.dev
 [subscribe]: mailto:tpm-protocol+subscribe@lists.linux.dev

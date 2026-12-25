@@ -26,8 +26,8 @@ version_parts() {
 }
 
 man_pages=(
-	crates/tpm2sh/man/man1/tpm2sh.1
-	crates/tpm2cd/man/man1/tpm2cd.1
+	packages/tpm2sh/man/man1/tpm2sh.1
+	packages/tpm2cd/man/man1/tpm2cd.1
 )
 release_files=(Cargo.toml Cargo.lock "${man_pages[@]}")
 

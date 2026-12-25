@@ -47,8 +47,8 @@ install: ## Install tpm2sh, tpm2cd and their manual pages
 	$(INSTALL) -d "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(MANDIR)/man1"
 	$(INSTALL) -m 755 "$(CARGO_TARGET_DIR)/release/tpm2sh" "$(DESTDIR)$(BINDIR)/tpm2sh"
 	$(INSTALL) -m 755 "$(CARGO_TARGET_DIR)/release/tpm2cd" "$(DESTDIR)$(BINDIR)/tpm2cd"
-	$(INSTALL) -m 644 crates/tpm2sh/man/man1/tpm2sh.1 \
-		crates/tpm2cd/man/man1/tpm2cd.1 "$(DESTDIR)$(MANDIR)/man1/"
+	$(INSTALL) -m 644 packages/tpm2sh/man/man1/tpm2sh.1 \
+		packages/tpm2cd/man/man1/tpm2cd.1 "$(DESTDIR)$(MANDIR)/man1/"
 
 uninstall: ## Remove tpm2sh, tpm2cd and their manual pages
 	$(RM) "$(DESTDIR)$(BINDIR)/tpm2sh" "$(DESTDIR)$(BINDIR)/tpm2cd"

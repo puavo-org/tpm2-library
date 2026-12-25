@@ -66,14 +66,14 @@ git archive "$commit" | tar -xf - -C "$src"
 # Give the desktop archives local man-page links and links to the source examples.
 docs=$work/docs
 mkdir "$docs"
-cp "$src/crates/tpm2sh/LICENSE" "$src/crates/tpm2sh/man/man1/tpm2sh.1" \
-	"$src/crates/tpm2cd/man/man1/tpm2cd.1" \
-	"$src"/crates/tpm2-protocol/LICENSE-{Apache-2.0,MIT} "$docs/"
+cp "$src/packages/tpm2sh/LICENSE" "$src/packages/tpm2sh/man/man1/tpm2sh.1" \
+	"$src/packages/tpm2cd/man/man1/tpm2cd.1" \
+	"$src"/packages/tpm2-protocol/LICENSE-{Apache-2.0,MIT} "$docs/"
 sed -e 's|man/man1/tpm2sh\.1|tpm2sh.1|' \
-	-e "s|](examples/|](https://github.com/puavo-org/tpm2-library/tree/$commit/crates/tpm2sh/examples/|g" \
-	"$src/crates/tpm2sh/README.md" > "$docs/README.md"
+	-e "s|](examples/|](https://github.com/puavo-org/tpm2-library/tree/$commit/packages/tpm2sh/examples/|g" \
+	"$src/packages/tpm2sh/README.md" > "$docs/README.md"
 sed 's|man/man1/tpm2cd\.1|tpm2cd.1|' \
-	"$src/crates/tpm2cd/README.md" > "$docs/tpm2cd.md"
+	"$src/packages/tpm2cd/README.md" > "$docs/tpm2cd.md"
 
 package_mac() {
 	local bundle=$work/tpm2sh binary lib dep deps curl_manifest
