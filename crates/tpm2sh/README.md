@@ -49,8 +49,7 @@ Expand-Archive $zip -DestinationPath .
 
 ## Usage
 
-See [tpm2sh(1)] for device and server options, return-code decoding, and
-examples of signing, sealing and trusted keys.
+See [tpm2sh(1)] for the command reference and examples.
 
 ### Import an OpenPGP signing subkey
 
@@ -67,8 +66,8 @@ target/debug/tpm2sh import "$parent" --subkey "$subkey" --loadable \
 
 See `import` in [tpm2sh(1)] for accepted backup formats, eligible subkeys,
 and the separate prompts for the backup passphrase and TPM authorization.
-For `tpm2cd`, keep `--loadable` and `--lock`, use a 6–32 byte PIN, and
-import under the card's storage parent.
+For `tpm2cd`, use `--loadable` and `--lock` with a 6–32 byte PIN under the
+card's storage parent.
 
 ## Examples
 

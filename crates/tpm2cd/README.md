@@ -22,14 +22,14 @@ it was running when you installed the driver. This can interrupt other cards.
 
 Linux defaults to `/dev/tpmrm0`. On Linux and macOS, `--device` overrides
 `TPM2CD_DEVICE`. macOS requires an explicit TPM character device. Windows uses
-TPM Base Services. The virtual reader and TPM must be available separately;
-the release packages do not install drivers or emulate a TPM.
+TPM Base Services, or `--pipe` to connect to a local software TPM. The virtual
+reader and TPM must be available separately; the release packages do not
+install drivers or emulate a TPM.
 
-Build with `cargo build --release -p tpm2cd`. On Linux, add
-`--no-default-features --features aws-lc` to select AWS-LC, or use `aws-lc-fips`
-instead of `aws-lc` for FIPS mode. The FIPS build checks that AWS-LC FIPS mode
-is active at startup; it does not need an OpenSSL FIPS provider. This does not
-certify the card, reader or GnuPG.
+Build with `cargo build --release -p tpm2cd`. On Linux, select AWS-LC with
+`--no-default-features --features aws-lc`, or `aws-lc-fips` for FIPS mode.
+The FIPS build checks AWS-LC at startup and needs no OpenSSL FIPS provider.
+This does not certify the card, reader or GnuPG.
 
 ## Prepare the subkeys
 

@@ -375,7 +375,8 @@ must match this template.
 .IP
 A protected backup prompts for its passphrase on the controlling terminal,
 not standard input. To set separate authorization for the TPM key, use
-.BR \-\-prompt\-password .
+.BR \-\-prompt\-password ,
+which prompts without echo for 1 to 32 bytes.
 The hexadecimal
 .B \-\-password
 option is not accepted for OpenPGP input.
@@ -800,11 +801,8 @@ or
 .BR seal .
 .TP
 .B \-\-prompt\-password
-For
-.B import
-with OpenPGP input, enter and confirm the new TPM key authorization (1 to 32
-bytes) on the controlling terminal without echo. This is separate from the
-backup passphrase.
+Prompt separately for a new TPM key authorization; see
+.BR import .
 .SS Object creation
 The following options apply to
 .BR create ,

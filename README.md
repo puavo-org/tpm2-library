@@ -27,10 +27,8 @@ flowchart TB
 
 Arrows show selected crate dependencies.
 
-[tpm2sh] covers installation and the first commands. The [remote attestation
-example](crates/tpm2sh/examples/attestation) shows the client and verifier
-exchange. [tpm2sh(1)] also describes policies, kernel trusted keys and the
-internal software TPM for QEMU or the Linux vTPM proxy.
+See [tpm2sh] for installation and examples; [tpm2sh(1)] is the command
+reference.
 
 ## Libraries
 
