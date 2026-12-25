@@ -14,13 +14,13 @@ use std::path::Path;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use tpm2_service::qemu::{Qemu, QemuListener};
 #[cfg(target_os = "linux")]
-use tpm2_service::vtpm_proxy::VtpmProxy;
+use tpm2_service::vtpm_proxy::{VtpmDevice, VtpmProxy};
 
 pub(crate) enum Endpoint {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     Qemu(QemuListener),
     #[cfg(target_os = "linux")]
-    VtpmProxy(VtpmProxy),
+    VtpmProxy(VtpmProxy, VtpmDevice),
     #[cfg(windows)]
     Pipe(NamedPipe),
 }
@@ -36,8 +36,7 @@ impl Endpoint {
     #[cfg(target_os = "linux")]
     pub(crate) fn vtpm_proxy() -> Result<Self> {
         let (proxy, device) = VtpmProxy::create().context("cannot create TPM via /dev/vtpmx")?;
-        writeln!(io::stdout().lock(), "/dev/tpm{}", device.number)?;
-        Ok(Self::VtpmProxy(proxy))
+        Ok(Self::VtpmProxy(proxy, device))
     }
 
     #[cfg(windows)]
@@ -45,12 +44,22 @@ impl Endpoint {
         NamedPipe::listen(name).map(Self::Pipe)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn announce(&self) -> Result<()> {
+        if let Self::VtpmProxy(_, device) = self {
+            let mut out = io::stdout().lock();
+            writeln!(out, "/dev/tpm{}", device.number)?;
+            out.flush()?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn run(self, service: &mut PersistentService) -> Result<()> {
         match self {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             Self::Qemu(listener) => listener.serve(service, &TEARDOWN).context("serving QEMU"),
             #[cfg(target_os = "linux")]
-            Self::VtpmProxy(proxy) => proxy
+            Self::VtpmProxy(proxy, _) => proxy
                 .run(service, &TEARDOWN)
                 .context("serving Linux vTPM proxy"),
             #[cfg(windows)]

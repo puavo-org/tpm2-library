@@ -138,13 +138,22 @@ impl Serve {
         let mut service = PersistentService::open(directory, startup_clear, profile, issuer)
             .with_context(|| format!("cannot open TPM state in {}", directory.display()))?;
         let endpoint = self.endpoint()?;
+        let mut prepare = || -> Result<()> {
+            service
+                .commit()
+                .with_context(|| format!("cannot commit TPM state in {}", directory.display()))?;
+            #[cfg(target_os = "linux")]
+            endpoint.announce()?;
+            Ok(())
+        };
         #[cfg(target_os = "linux")]
         if self.daemon {
-            let _daemon = Daemon::detach(self.pid_file.as_deref())?;
+            let _daemon = Daemon::detach(self.pid_file.as_deref(), prepare)?;
             return endpoint
                 .run(&mut service)
                 .inspect_err(|err| log::error!("{err:#}"));
         }
+        prepare()?;
         endpoint.run(&mut service)
     }
 }

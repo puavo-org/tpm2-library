@@ -38,16 +38,14 @@ impl PersistentService {
             store.dirty = true;
             store
         };
-        let mut server = Self {
+        Ok(Self {
             directory,
             startup_clear,
             service: Service::new(profile, objects),
-        };
-        server.commit()?;
-        Ok(server)
+        })
     }
 
-    fn commit(&mut self) -> Result<()> {
+    pub(crate) fn commit(&mut self) -> Result<()> {
         let objects = &mut self.service.objects;
         if !objects.dirty {
             return Ok(());

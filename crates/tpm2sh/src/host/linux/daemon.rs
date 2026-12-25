@@ -29,9 +29,12 @@ impl Daemon {
     /// when the child is ready. Otherwise it waits for the child to report the
     /// failure on the original standard error and exits with status 1.
     ///
-    /// The caller must be single-threaded and must have finished all other
-    /// setup that the invoker waits for.
-    pub(crate) fn detach(pid_file: Option<&Path>) -> Result<Self> {
+    /// The caller must be single-threaded. `prepare` runs in the child before
+    /// it redirects stdout and stderr and signals readiness.
+    pub(crate) fn detach(
+        pid_file: Option<&Path>,
+        prepare: impl FnOnce() -> Result<()>,
+    ) -> Result<Self> {
         let null = File::options()
             .read(true)
             .write(true)
@@ -69,6 +72,7 @@ impl Daemon {
         }
         crate::handle_signals()?;
         dup2_stdin(&null)?;
+        prepare()?;
         dup2_stdout(&null)?;
         // SAFETY: The identifier is a static C string.
         unsafe { libc::openlog(c"tpm2sh".as_ptr(), libc::LOG_PID, libc::LOG_DAEMON) };
