@@ -216,6 +216,23 @@ impl TpmRc {
         }
     }
 
+    /// Encodes the response code without normalizing its format or index.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TpmError::InvalidRc`] if decoding the value would change the
+    /// response code or its index.
+    pub fn checked_value(self) -> Result<u32, TpmError> {
+        let value = self.value();
+        if Self::try_from(value)? != self {
+            return Err(TpmError::InvalidRc {
+                offset: 0,
+                value: u64::from(value),
+            });
+        }
+        Ok(value)
+    }
+
     /// Returns the underlying `TpmRcBase` for any `TpmRc` variant.
     #[must_use]
     pub fn base(&self) -> TpmRcBase {
@@ -235,7 +252,10 @@ impl crate::TpmSized for TpmRc {
 
 impl crate::TpmMarshal for TpmRc {
     fn marshal(&self, writer: &mut crate::TpmWriter) -> crate::TpmResult<()> {
-        crate::basic::TpmUint32::from(self.value()).marshal(writer)
+        let value = self
+            .checked_value()
+            .map_err(|err| err.rebase(writer.len()))?;
+        crate::basic::TpmUint32::from(value).marshal(writer)
     }
 }
 

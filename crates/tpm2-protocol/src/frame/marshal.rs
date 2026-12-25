@@ -180,7 +180,8 @@ where
     R: TpmFrame,
 {
     check_session_count(sessions, writer.len())?;
-    let rc = TpmRc::try_from(rc.value()).map_err(|err| err.rebase(writer.len() + CODE_OFFSET))?;
+    rc.checked_value()
+        .map_err(|err| err.rebase(writer.len() + CODE_OFFSET))?;
 
     if !matches!(rc, TpmRc::Fmt0(TpmRcBase::Success)) {
         // An error response is a bare header, so any session would be dropped.

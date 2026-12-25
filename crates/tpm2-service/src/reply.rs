@@ -33,10 +33,11 @@ impl TpmOutcome {
         let len = match self {
             Self::Written(len) => len,
             Self::Rejected(rc) => {
+                let value = rc.checked_value().map_err(|err| err.rebase(6))?;
                 if rc.base() == TpmRcBase::Success {
                     return Err(TpmError::InvalidRc {
                         offset: 6,
-                        value: u64::from(rc.value()),
+                        value: u64::from(value),
                     });
                 }
                 write_status(buffer, rc)
