@@ -517,33 +517,34 @@ impl TpmPolicySession {
         Ok(Self { digest, hash_alg })
     }
 
-    fn policy_auth_value(&mut self) -> Result<(), TpmPolicyError> {
-        let cc = TpmCc::PolicyAuthValue.value().to_be_bytes();
-        self.digest = self.hash_alg.digest_tpm2b(&[self.digest.as_ref(), &cc])?;
+    fn update_digest(&mut self, cc: TpmCc, parts: &[&[u8]]) -> Result<(), TpmPolicyError> {
+        let mut hasher = self.hash_alg.hasher()?;
+        hasher.update(self.digest.as_ref())?;
+        hasher.update(&cc.value().to_be_bytes())?;
+        for part in parts {
+            hasher.update(part)?;
+        }
+        self.digest = hasher.finish()?;
         Ok(())
     }
 
+    fn policy_auth_value(&mut self) -> Result<(), TpmPolicyError> {
+        self.update_digest(TpmCc::PolicyAuthValue, &[])
+    }
+
     fn policy_command_code(&mut self, code: TpmCc) -> Result<(), TpmPolicyError> {
-        let cc = TpmCc::PolicyCommandCode.value().to_be_bytes();
         let code = code.value().to_be_bytes();
-        self.digest = self
-            .hash_alg
-            .digest_tpm2b(&[self.digest.as_ref(), &cc, &code])?;
-        Ok(())
+        self.update_digest(TpmCc::PolicyCommandCode, &[&code])
     }
 
     fn policy_pcr(&mut self, cmd: &TpmPolicyPcrCommand) -> Result<(), TpmPolicyError> {
         let mut bytes = [0; TpmlPcrSelection::SIZE];
         let mut writer = TpmWriter::new(&mut bytes);
         cmd.pcrs.marshal(&mut writer)?;
-        let cc = TpmCc::PolicyPcr.value().to_be_bytes();
-        self.digest = self.hash_alg.digest_tpm2b(&[
-            self.digest.as_ref(),
-            &cc,
-            writer.as_bytes(),
-            cmd.pcr_digest.as_ref(),
-        ])?;
-        Ok(())
+        self.update_digest(
+            TpmCc::PolicyPcr,
+            &[writer.as_bytes(), cmd.pcr_digest.as_ref()],
+        )
     }
 
     fn policy_or(&mut self, cmd: &TpmPolicyOrCommand) -> Result<(), TpmPolicyError> {
@@ -563,13 +564,10 @@ impl TpmPolicySession {
         auth_handle_name: &[u8],
         policy_ref: &Tpm2bNonce,
     ) -> Result<(), TpmPolicyError> {
-        let cc = TpmCc::PolicySecret.value().to_be_bytes();
-        let first = self
-            .hash_alg
-            .digest_tpm2b(&[self.digest.as_ref(), &cc, auth_handle_name])?;
+        self.update_digest(TpmCc::PolicySecret, &[auth_handle_name])?;
         self.digest = self
             .hash_alg
-            .digest_tpm2b(&[first.as_ref(), policy_ref.as_ref()])?;
+            .digest_tpm2b(&[self.digest.as_ref(), policy_ref.as_ref()])?;
         Ok(())
     }
 }
