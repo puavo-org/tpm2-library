@@ -196,6 +196,17 @@ impl From<TpmRc> for TpmDeviceError {
     }
 }
 
+impl TpmDeviceError {
+    /// Returns `true` when the TPM reported the handle as missing.
+    #[must_use]
+    pub fn is_missing_handle(&self) -> bool {
+        matches!(
+            self,
+            Self::TpmRc(rc) if matches!(rc.base(), TpmRcBase::Handle | TpmRcBase::ReferenceH0)
+        )
+    }
+}
+
 /// Calls `function` with an exclusive borrow of the shared [`TpmDevice`].
 ///
 /// # Errors
@@ -687,19 +698,9 @@ impl TpmDevice {
     ) -> Result<Option<TpmHandle>, TpmDeviceError> {
         for handle in self.fetch_handles(TpmHt::Persistent)? {
             match self.read_public(handle) {
-                Ok((_, name)) => {
-                    if name == *target_name {
-                        return Ok(Some(handle));
-                    }
-                }
-                Err(TpmDeviceError::TpmRc(rc)) => {
-                    let base = rc.base();
-                    if base == TpmRcBase::ReferenceH0 || base == TpmRcBase::Handle {
-                        continue;
-                    }
-                    return Err(TpmDeviceError::TpmRc(rc));
-                }
-                Err(e) => return Err(e),
+                Ok((_, name)) if name == *target_name => return Ok(Some(handle)),
+                Err(e) if !e.is_missing_handle() => return Err(e),
+                _ => {}
             }
         }
         Ok(None)
@@ -762,14 +763,7 @@ impl TpmDevice {
     pub fn flush_session(&mut self, context: TpmsContext) -> Result<(), TpmDeviceError> {
         match self.load_context(context) {
             Ok(handle) => self.flush_context(handle),
-            Err(TpmDeviceError::TpmRc(rc)) => {
-                let base = rc.base();
-                if base == TpmRcBase::ReferenceH0 || base == TpmRcBase::Handle {
-                    Ok(())
-                } else {
-                    Err(TpmDeviceError::TpmRc(rc))
-                }
-            }
+            Err(e) if e.is_missing_handle() => Ok(()),
             Err(e) => Err(e),
         }
     }
