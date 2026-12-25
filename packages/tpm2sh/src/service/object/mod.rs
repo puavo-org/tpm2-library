@@ -375,7 +375,7 @@ impl ObjectStore {
         let parent = Tpm2bName::try_from(hierarchy.value().to_be_bytes().as_slice())
             .map_err(|_| Service::FAILURE)?;
         let creation = TpmsCreationData {
-            pcr_select: request.creation_pcr,
+            pcr_select: request.creation_pcr.clone(),
             pcr_digest: pcrs.digest(&request.creation_pcr, 4, id.hash)?,
             locality: TpmaLocality::from_bits_truncate(1 << u8::from(locality)),
             parent_name_alg: TpmAlgId::Null,

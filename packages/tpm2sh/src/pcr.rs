@@ -224,7 +224,7 @@ impl PcrSelection {
     }
 
     fn read(&self, device: &mut TpmDevice) -> Result<Banks> {
-        let mut remaining_selection = self.0;
+        let mut remaining_selection = self.0.clone();
         let mut counter = None;
         let mut results = Banks::with_capacity(self.0.len());
         for bank in self.0.iter() {
@@ -264,8 +264,8 @@ impl PcrSelection {
             }
             ensure!(value_iter.next().is_none(), "unexpected PCR digest");
 
-            let next = remaining_after_read(&remaining_selection, &pcr_resp.pcr_selection_out)?;
-            ensure!(next != remaining_selection, "PCR read made no progress");
+            let next = remaining_after_read(&cmd.pcr_selection_in, &pcr_resp.pcr_selection_out)?;
+            ensure!(next != cmd.pcr_selection_in, "PCR read made no progress");
             remaining_selection = next;
         }
 

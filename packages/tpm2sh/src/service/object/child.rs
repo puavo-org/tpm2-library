@@ -91,7 +91,7 @@ impl Template {
     fn create(
         self,
         public: &mut TpmtPublic,
-        input: &TpmsSensitiveCreate,
+        input: TpmsSensitiveCreate,
     ) -> Result<Zeroizing<Vec<u8>>, TpmRc> {
         if input.user_auth.len() > self.hash().size() {
             return Err(Service::SIZE);
@@ -121,22 +121,23 @@ impl Template {
                 Ok(bytes)
             }
             Self::Sealed(hash) => {
-                if input.data.is_empty() {
+                let TpmsSensitiveCreate { user_auth, data } = input;
+                if data.is_empty() {
                     return Err(Service::SIZE);
                 }
                 let mut seed = Zeroizing::new([0; Service::MAX_DIGEST_SIZE]);
                 let seed = &mut seed[..hash.size()];
                 rand_bytes(seed).map_err(|_| Service::FAILURE)?;
                 let unique = hash
-                    .digest_tpm2b(&[seed, &input.data])
+                    .digest_tpm2b(&[seed, &data])
                     .map_err(|_| Service::FAILURE)?;
                 public.unique = TpmuPublicId::KeyedHash(unique);
                 let sensitive = Tpm2bSensitive {
                     inner: TpmtSensitive {
                         sensitive_type: TpmAlgId::KeyedHash,
-                        auth_value: input.user_auth,
+                        auth_value: user_auth,
                         seed_value: Tpm2bDigest::try_from(&*seed).map_err(|_| Service::FAILURE)?,
-                        sensitive: TpmuSensitiveComposite::Bits(input.data),
+                        sensitive: TpmuSensitiveComposite::Bits(data),
                     },
                 };
                 write_object(&sensitive).map_err(|_| Service::FAILURE)
@@ -209,9 +210,10 @@ impl Primary {
         let template = Template::validate(&request.in_public)?;
         let hash = template.hash();
         let parent = &self.public;
+        let pcr_digest = pcrs.digest(&request.creation_pcr, 4, hash)?;
         let creation = TpmsCreationData {
-            pcr_select: request.creation_pcr,
-            pcr_digest: pcrs.digest(&request.creation_pcr, 4, hash)?,
+            pcr_select: std::mem::take(&mut request.creation_pcr),
+            pcr_digest,
             locality: TpmaLocality::from_bits_truncate(1 << u8::from(locality)),
             parent_name_alg: parent.out_public.name_alg,
             parent_name: parent.name,
@@ -219,7 +221,10 @@ impl Primary {
             outside_info: request.outside_info,
         };
         let creation_hash = ObjectStore::creation_hash(&creation, hash)?;
-        let plaintext = template.create(&mut request.in_public, &request.in_sensitive.inner)?;
+        let plaintext = template.create(
+            &mut request.in_public,
+            std::mem::take(&mut request.in_sensitive.inner),
+        )?;
         let name = tpm_make_name(&request.in_public).map_err(|_| Service::FAILURE)?;
         let out_private = WrappingKey::derive(self.id.hash, self.seed.as_ref(), &name)?
             .wrap_private(&plaintext)?;

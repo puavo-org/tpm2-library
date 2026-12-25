@@ -100,7 +100,7 @@ impl ObjectStore {
             },
             firmware_version: version.into(),
             attested: TpmuAttest::Quote(TpmsQuoteInfo {
-                pcr_select: request.pcr_select,
+                pcr_select: request.pcr_select.clone(),
                 pcr_digest,
             }),
         };

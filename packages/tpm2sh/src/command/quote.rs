@@ -134,7 +134,7 @@ impl Task for Quote {
             handles: [ak],
             qualifying_data: self.nonce.0,
             in_scheme: TpmtSigScheme::default(),
-            pcr_select: self.pcrs.0,
+            pcr_select: self.pcrs.0.clone(),
         };
         let response = state
             .execute(device, &command, Some(&auth))?

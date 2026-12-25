@@ -25,10 +25,10 @@ use tpm2_crypto::{
     TpmEccExternalKey, TpmExternalKey, TpmHash, TpmPublicTemplate, TpmRsaExternalKey, tpm_make_name,
 };
 use tpm2_protocol::data::{
-    Tpm2bAuth, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bPrivate, Tpm2bPublic, Tpm2bPublicKeyRsa,
-    Tpm2bSensitive, TpmAlgId, TpmCc, TpmEccCurve, TpmaObject, TpmsEccParms, TpmsEccPoint,
-    TpmsRsaParms, TpmtPublic, TpmtSensitive, TpmuPublicId, TpmuPublicParms, TpmuSensitiveComposite,
-    TpmuSymKeyBits,
+    Tpm2bAuth, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bPrivate, Tpm2bPublic,
+    Tpm2bPublicKeyRsa, Tpm2bSensitive, TpmAlgId, TpmCc, TpmEccCurve, TpmaObject, TpmsEccParms,
+    TpmsEccPoint, TpmsRsaParms, TpmtPublic, TpmtSensitive, TpmuPublicId, TpmuPublicParms,
+    TpmuSensitiveComposite, TpmuSymKeyBits,
 };
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
 use zeroize::{Zeroize, Zeroizing};
@@ -389,8 +389,9 @@ impl Import {
             public,
             Tpm2bSensitive::from(TpmtSensitive {
                 sensitive_type,
+                auth_value: Tpm2bAuth::default(),
+                seed_value: Tpm2bDigest::default(),
                 sensitive,
-                ..Default::default()
             }),
         ))
     }

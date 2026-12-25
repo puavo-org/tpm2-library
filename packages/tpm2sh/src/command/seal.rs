@@ -26,7 +26,6 @@ use tpm2_protocol::{
     data::{Tpm2bAuth, Tpm2bSensitiveData, TpmCc, TpmaObject, TpmsSensitiveCreate, TpmtPublic},
 };
 use tpm2_tpmkey::TpmKeyType;
-use zeroize::Zeroizing;
 
 /// Seal data in a TPMKey.
 #[derive(FromArgs, Debug)]
@@ -177,8 +176,8 @@ impl Seal {
             !from_file || bytes.len() <= self.hash_algorithm.size(),
             "password exceeds the object's Name digest size"
         );
-        let user_auth = Zeroizing::new(Tpm2bAuth::try_from(bytes)?);
-        let sensitive_data = Zeroizing::new(self.resolve_data()?);
+        let user_auth = Tpm2bAuth::try_from(bytes)?;
+        let sensitive_data = self.resolve_data()?;
         let object_attributes = TpmaObject::FIXED_TPM
             | TpmaObject::FIXED_PARENT
             | parse_auth_attributes(
@@ -192,8 +191,8 @@ impl Seal {
             .with_auth_policy(policy.digest);
 
         let sensitive = TpmsSensitiveCreate {
-            user_auth: *user_auth,
-            data: *sensitive_data,
+            user_auth,
+            data: sensitive_data,
         };
         Ok((sensitive, (&template).try_into()?, policy))
     }
