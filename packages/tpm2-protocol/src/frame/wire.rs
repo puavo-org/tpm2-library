@@ -4,8 +4,7 @@
 
 use super::TPM_HEADER_SIZE;
 use crate::{
-    TpmError, TpmResult, TpmUnmarshal,
-    basic::TpmUint32,
+    TpmError, TpmResult,
     constant::MAX_SESSIONS,
     data::{TpmCc, TpmRc, TpmRcBase, TpmSt},
 };
@@ -289,9 +288,14 @@ impl TpmResponse {
     /// # Errors
     /// Returns an error if the frame boundaries are invalid for `cc`.
     pub fn parameters_and_auth(&self, cc: TpmCc) -> TpmResult<(&[u8], &[u8])> {
+        let (_, parameters, auth) = self.body_parts_for(cc)?;
+        Ok((parameters, auth))
+    }
+
+    fn body_parts_for(&self, cc: TpmCc) -> TpmResult<(&[u8], &[u8], &[u8])> {
         let (tag, rc) = Self::validate_envelope(&self.0)?;
         if rc != TpmRc::Fmt0(TpmRcBase::Success) {
-            return Ok((&[], &[]));
+            return Ok((&[], &[], &[]));
         }
 
         let handle_area_size = handle_area_size(cc.response_handles(), HEADER_SIZE)?;
@@ -304,12 +308,14 @@ impl TpmResponse {
             });
         }
 
-        let after_handles = &body[handle_area_size..];
+        let (handles, after_handles) = body.split_at(handle_area_size);
         if tag != TpmSt::Sessions {
-            return Ok((after_handles, &[]));
+            return Ok((handles, after_handles, &[]));
         }
 
-        split_u32_prefixed_section(after_handles, HEADER_SIZE + handle_area_size)
+        let (parameters, auth) =
+            split_u32_prefixed_section(after_handles, HEADER_SIZE + handle_area_size)?;
+        Ok((handles, parameters, auth))
     }
 
     /// Reconstructs an owned body from a successful response.
@@ -332,36 +338,8 @@ impl TpmResponse {
     }
 
     fn body_parts<R: super::TpmHeader>(&self) -> TpmResult<(&[u8], &[u8])> {
-        let handle_area_size = handle_area_size(R::HANDLES, HEADER_SIZE)?;
-        let body = self.body();
-        if body.len() < handle_area_size {
-            return Err(TpmError::UnexpectedEnd {
-                offset: HEADER_SIZE,
-                needed: handle_area_size,
-                available: body.len(),
-            });
-        }
-
-        let (handles, after_handles) = body.split_at(handle_area_size);
-        if self.tag()? != TpmSt::Sessions {
-            return Ok((handles, after_handles));
-        }
-
-        let (parameter_size, after_size) = TpmUint32::unmarshal(after_handles)?;
-        let parameter_size =
-            usize::try_from(parameter_size.value()).map_err(|_| TpmError::IntegerTooLarge {
-                offset: HEADER_SIZE + handle_area_size,
-                value: u64::from(parameter_size.value()),
-            })?;
-        if after_size.len() < parameter_size {
-            return Err(TpmError::UnexpectedEnd {
-                offset: HEADER_SIZE + handle_area_size + size_of::<u32>(),
-                needed: parameter_size,
-                available: after_size.len(),
-            });
-        }
-
-        Ok((handles, &after_size[..parameter_size]))
+        let (handles, parameters, _) = self.body_parts_for(R::CC)?;
+        Ok((handles, parameters))
     }
 
     fn validate_envelope(buf: &[u8]) -> TpmResult<(TpmSt, TpmRc)> {
