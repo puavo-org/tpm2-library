@@ -6,7 +6,7 @@ use crate::{
     cli::Task,
     command::print_table,
     error::device_err,
-    handle::{ReadHandle, persistent_hierarchy},
+    handle::{NamedHierarchy, ReadHandle, persistent_hierarchy},
     io::{KeyOutput, write_binary, write_hex_line},
     pcr::PcrSelection,
     task::{TaskContext, TaskState},
@@ -143,13 +143,7 @@ impl Task for Read {
 
 impl Read {
     fn hierarchy_name(rh: TpmRh) -> &'static str {
-        match rh {
-            TpmRh::Owner => "owner",
-            TpmRh::Platform => "platform",
-            TpmRh::Endorsement => "endorsement",
-            TpmRh::Null => "null",
-            _ => "unknown",
-        }
+        NamedHierarchy::try_from(rh).map_or("unknown", NamedHierarchy::as_str)
     }
 
     fn resolve_hierarchy_str(rh: Option<TpmRh>, handle: TpmHandle) -> &'static str {

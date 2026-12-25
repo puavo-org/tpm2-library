@@ -12,11 +12,11 @@ use std::{
 };
 
 use tpm2_protocol::{TpmError, TpmMarshal, TpmSized, TpmWriter, constant::TPM_MAX_COMMAND_SIZE};
-use tpm2_tpmkey::TpmKeyFile;
+use tpm2_tpmkey::{MAX_KEY_FILE_SIZE, TpmKeyFile};
 use zeroize::{Zeroize, Zeroizing};
 
 // PEM and DER containers can include descriptions and multiple policy paths.
-pub(crate) const MAX_KEY_INPUT: usize = 64 * 1024;
+pub(crate) const MAX_KEY_INPUT: usize = MAX_KEY_FILE_SIZE;
 
 pub(crate) fn read_key_input(input: Option<&Path>) -> Result<Zeroizing<Vec<u8>>> {
     read_file_input(input, MAX_KEY_INPUT)

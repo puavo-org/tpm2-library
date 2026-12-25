@@ -29,6 +29,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+use tpm2_cli::env_path;
 use tpm2_crypto::{TpmEccExternalKey, TpmHash, TpmRsaExternalKey, tpm_make_name};
 use tpm2_device::{TpmHmacAuth, TpmPassword, TpmPolicySession, TpmSession};
 use tpm2_protocol::{
@@ -327,12 +328,11 @@ impl Task for Challenge {
     }
 
     fn run(&self, _: &mut TaskContext, writer: &mut dyn Write, _: bool) -> Result<()> {
-        let default_ca = std::env::var_os("TPM2SH_CA").map(PathBuf::from);
+        let default_ca = env_path("TPM2SH_CA");
         let ca = self
             .ca
             .as_deref()
             .or(default_ca.as_deref())
-            .filter(|dir| !dir.as_os_str().is_empty())
             .context("specify the CA directory with --ca or TPM2SH_CA")?;
         let enrollment = Enrollment::read(&self.enrollment)?;
         let ak = enrollment.attestation_key()?;

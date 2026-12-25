@@ -5,6 +5,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use hex::FromHex;
 use std::{fmt, str::FromStr};
+use strum::{Display, EnumString};
 use tpm2_protocol::{
     basic::TpmHandle,
     data::{TpmHt, TpmRh},
@@ -105,6 +106,56 @@ impl FromStr for ReadHandle {
     }
 }
 
+/// A named TPM hierarchy accepted on the command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display, EnumString)]
+#[strum(serialize_all = "kebab-case")]
+pub(crate) enum NamedHierarchy {
+    Owner,
+    Platform,
+    Endorsement,
+    Null,
+    Lockout,
+}
+
+impl NamedHierarchy {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Platform => "platform",
+            Self::Endorsement => "endorsement",
+            Self::Null => "null",
+            Self::Lockout => "lockout",
+        }
+    }
+}
+
+impl From<NamedHierarchy> for TpmRh {
+    fn from(hierarchy: NamedHierarchy) -> Self {
+        match hierarchy {
+            NamedHierarchy::Owner => Self::Owner,
+            NamedHierarchy::Platform => Self::Platform,
+            NamedHierarchy::Endorsement => Self::Endorsement,
+            NamedHierarchy::Null => Self::Null,
+            NamedHierarchy::Lockout => Self::Lockout,
+        }
+    }
+}
+
+impl TryFrom<TpmRh> for NamedHierarchy {
+    type Error = ();
+
+    fn try_from(hierarchy: TpmRh) -> Result<Self, Self::Error> {
+        match hierarchy {
+            TpmRh::Owner => Ok(Self::Owner),
+            TpmRh::Platform => Ok(Self::Platform),
+            TpmRh::Endorsement => Ok(Self::Endorsement),
+            TpmRh::Null => Ok(Self::Null),
+            TpmRh::Lockout => Ok(Self::Lockout),
+            _ => Err(()),
+        }
+    }
+}
+
 /// The parent of an object stored in a `TPMKey` file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Parent {
@@ -130,25 +181,24 @@ impl FromStr for Parent {
     type Err = anyhow::Error;
 
     fn from_str(input: &str) -> anyhow::Result<Self> {
-        let rh = match input {
-            "owner" => Some(TpmRh::Owner),
-            "endorsement" => Some(TpmRh::Endorsement),
-            "platform" => Some(TpmRh::Platform),
-            _ => {
-                let handle = parse_handle(input)?;
-                if matches!(
-                    TpmHt::from_handle(handle.value()),
-                    Some(TpmHt::Transient | TpmHt::Persistent)
-                ) {
-                    return Ok(Self::Object(ObjectHandle(handle)));
-                }
-                TpmRh::try_from(handle.value()).ok()
+        let rh = if let Ok(hierarchy) = input.parse::<NamedHierarchy>() {
+            TpmRh::from(hierarchy)
+        } else {
+            let handle = parse_handle(input)?;
+            if matches!(
+                TpmHt::from_handle(handle.value()),
+                Some(TpmHt::Transient | TpmHt::Persistent)
+            ) {
+                return Ok(Self::Object(ObjectHandle(handle)));
             }
+            TpmRh::try_from(handle.value()).map_err(|_| {
+                anyhow::anyhow!(
+                    "expected owner, endorsement, platform, or a transient or persistent handle"
+                )
+            })?
         };
         match rh {
-            Some(rh @ (TpmRh::Owner | TpmRh::Endorsement | TpmRh::Platform)) => {
-                Ok(Self::Hierarchy(rh))
-            }
+            TpmRh::Owner | TpmRh::Endorsement | TpmRh::Platform => Ok(Self::Hierarchy(rh)),
             _ => anyhow::bail!(
                 "expected owner, endorsement, platform, or a transient or persistent handle"
             ),

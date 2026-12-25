@@ -5,7 +5,7 @@
 use crate::{
     command::load::{KERNEL_BLOBAUTH_HEX_SIZE, KERNEL_BLOBAUTH_MAX_SIZE, fits_kernel_blobauth},
     error::device_err,
-    handle::parse_handle,
+    handle::{NamedHierarchy, parse_handle},
     io::read_bounded,
     pcr::read_all_pcrs,
     task::{Auth, TaskState},
@@ -23,15 +23,13 @@ use tpm2_crypto::{TpmHash, TpmPublicTemplate, tpm_make_name};
 use tpm2_device::TpmDevice;
 use tpm2_policy_language::TpmPolicyContext;
 use tpm2_protocol::{
-    basic::{TpmHandle, TpmUint32},
+    basic::TpmHandle,
     constant::MAX_DIGEST_SIZE,
     data::{
         Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bPublic, Tpm2bSensitiveCreate, TpmHt,
         TpmRh, TpmaObject, TpmlPcrSelection, TpmsSensitiveCreate, TpmtPublic, TpmtSymDefObject,
     },
-    frame::{
-        TpmCreateCommand, TpmCreatePrimaryCommand, TpmCreatePrimaryResponse, TpmCreateResponse,
-    },
+    frame::{TpmCreateCommand, TpmCreatePrimaryResponse, TpmCreateResponse},
 };
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
 use zeroize::{Zeroize, Zeroizing};
@@ -151,13 +149,9 @@ impl FromStr for SealedPassword {
 }
 
 fn parse_handle_target(s: &str) -> Result<TpmHandle, String> {
-    let hierarchy = match s {
-        "owner" => TpmRh::Owner,
-        "platform" => TpmRh::Platform,
-        "endorsement" => TpmRh::Endorsement,
-        "null" => TpmRh::Null,
-        "lockout" => TpmRh::Lockout,
-        _ => return parse_handle(s).map_err(|e| e.to_string()),
+    let hierarchy = match s.parse::<NamedHierarchy>() {
+        Ok(hierarchy) => TpmRh::from(hierarchy),
+        Err(_) => return parse_handle(s).map_err(|e| e.to_string()),
     };
     Ok(hierarchy.value().into())
 }
@@ -214,13 +208,8 @@ pub fn build_auth_map(
 }
 
 fn parse_password(hex: &str) -> Result<Tpm2bAuth> {
-    let mut bytes = Zeroizing::new([0; MAX_DIGEST_SIZE]);
-    let value = bytes
-        .get_mut(..hex.len() / 2)
-        .with_context(|| format!("password exceeds {MAX_DIGEST_SIZE} bytes"))?;
-    hex::decode_to_slice(hex, &mut *value)
-        .map_err(|_| anyhow!("password is not a valid hex string"))?;
-    Ok(Tpm2bAuth::try_from(&*value)?)
+    let password: Password = hex.parse().context("invalid password")?;
+    Ok(Tpm2bAuth::try_from(&*password)?)
 }
 
 pub(super) fn parse_auth_attributes(
@@ -282,7 +271,7 @@ pub(super) fn policy_context(
     TpmPolicyContext::new(names, read_all_pcrs(device)?).context("policy")
 }
 
-pub use tpm2_cli::{default_symmetric, storage_primary_template};
+pub use tpm2_cli::{default_symmetric, storage_primary_command, storage_primary_template};
 
 /// Creates the storage primary of a TPMKey hierarchy parent.
 ///
@@ -297,14 +286,8 @@ pub fn create_storage_primary(
     device: &mut TpmDevice,
     hierarchy: TpmRh,
 ) -> Result<TpmHandle> {
-    let hierarchy_handle = TpmUint32::new(hierarchy.value());
-    let cmd = TpmCreatePrimaryCommand {
-        in_public: Tpm2bPublic {
-            inner: storage_primary_template(),
-        },
-        handles: [hierarchy_handle],
-        ..Default::default()
-    };
+    let hierarchy_handle = TpmHandle::new(hierarchy.value());
+    let cmd = storage_primary_command(hierarchy);
     let auth = task_state.auth_for(hierarchy_handle);
     let resp = task_state.execute(device, &cmd, Some(&auth))?;
     let [handle] = resp.unmarshal::<TpmCreatePrimaryResponse>()?.handles;

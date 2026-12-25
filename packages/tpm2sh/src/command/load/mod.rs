@@ -20,7 +20,7 @@ use tpm2_protocol::{
     data::{Tpm2bEncryptedSecret, Tpm2bPrivate, Tpm2bPublic, TpmAlgId, TpmCc, TpmtPublic},
     frame::{TpmLoadCommand, TpmLoadResponse},
 };
-use tpm2_tpmkey::{TpmKeyAuthPolicy, TpmKeyError, TpmKeyFile, TpmKeyPolicyCommand};
+use tpm2_tpmkey::{TpmKeyAuthPolicy, TpmKeyFile, TpmKeyPolicyCommand};
 use tpm2_vtpm::{MAX_POLICY_COMMANDS, VtpmError, VtpmPolicyCommand};
 
 pub(super) fn replay_policy(
@@ -269,11 +269,7 @@ impl Load {
 
     pub(super) fn read_key(input: Option<&std::path::Path>) -> Result<TpmKeyFile> {
         let bytes = read_key_input(input)?;
-        match TpmKeyFile::from_pem(&bytes) {
-            Err(TpmKeyError::Pem(_)) => TpmKeyFile::from_der(&bytes),
-            result => result,
-        }
-        .map_err(Into::into)
+        TpmKeyFile::from_bytes(&bytes).map_err(Into::into)
     }
 
     pub(super) fn unmarshal_exact<T: TpmUnmarshal>(bytes: &[u8]) -> Result<T> {
