@@ -130,7 +130,7 @@ impl TpmCommand {
         Self::validate_envelope(&self.0)?;
         let auth_area = self.auth_area()?;
 
-        validate_auth_commands(&self.0, auth_area)
+        count_auth_entries(&self.0, auth_area, true).map(drop)
     }
 
     fn handle_area_range(&self) -> TpmResult<Range<usize>> {
@@ -273,7 +273,7 @@ impl TpmResponse {
     ///
     /// Returns `Err(TpmError)` when the response frame is malformed for `cc`.
     pub fn session_count(&self, cc: TpmCc) -> TpmResult<usize> {
-        count_auth_responses(&self.0, self.auth_area(cc)?)
+        count_auth_entries(&self.0, self.auth_area(cc)?, false)
     }
 
     /// Returns the response authorization bytes, or an empty slice without sessions.
@@ -528,7 +528,7 @@ fn write_u32(buf: &mut [u8], offset: usize, value: u32) {
     buf[offset..offset + size_of::<u32>()].copy_from_slice(&value.to_be_bytes());
 }
 
-fn validate_auth_commands(base: &[u8], mut buf: &[u8]) -> TpmResult<()> {
+fn count_auth_entries(base: &[u8], mut buf: &[u8], has_session_handle: bool) -> TpmResult<usize> {
     let mut count = 0;
 
     while !buf.is_empty() {
@@ -540,45 +540,17 @@ fn validate_auth_commands(base: &[u8], mut buf: &[u8]) -> TpmResult<()> {
             });
         }
 
-        if buf.len() < size_of::<u32>() {
-            return Err(TpmError::UnexpectedEnd {
-                offset: crate::tpm_offset(base, buf),
-                needed: size_of::<u32>(),
-                available: buf.len(),
-            });
+        if has_session_handle {
+            if buf.len() < size_of::<u32>() {
+                return Err(TpmError::UnexpectedEnd {
+                    offset: crate::tpm_offset(base, buf),
+                    needed: size_of::<u32>(),
+                    available: buf.len(),
+                });
+            }
+
+            buf = &buf[size_of::<u32>()..];
         }
-
-        buf = &buf[size_of::<u32>()..];
-        buf = skip_tpm2b(base, buf)?;
-
-        if buf.is_empty() {
-            return Err(TpmError::UnexpectedEnd {
-                offset: crate::tpm_offset(base, buf),
-                needed: 1,
-                available: 0,
-            });
-        }
-
-        buf = &buf[1..];
-        buf = skip_tpm2b(base, buf)?;
-        count += 1;
-    }
-
-    Ok(())
-}
-
-fn count_auth_responses(base: &[u8], mut buf: &[u8]) -> TpmResult<usize> {
-    let mut count = 0;
-
-    while !buf.is_empty() {
-        if count >= MAX_SESSIONS {
-            return Err(TpmError::TooManyItems {
-                offset: crate::tpm_offset(base, buf),
-                limit: MAX_SESSIONS,
-                actual: count + 1,
-            });
-        }
-
         buf = skip_tpm2b(base, buf)?;
 
         if buf.is_empty() {
