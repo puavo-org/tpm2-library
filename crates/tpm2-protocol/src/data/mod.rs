@@ -22,7 +22,7 @@ use crate::{
     },
     tpm2b, tpm2b_struct, tpml,
 };
-use core::{convert::TryFrom, fmt::Debug};
+use core::fmt::Debug;
 
 tpm2b!(
     /// A size-prefixed byte buffer that holds up to a full command (`TPM2B`).
@@ -208,19 +208,32 @@ pub type Tpm2bTemplate = Tpm2bPublic;
 
 tpm2b_struct! {
     /// A size-prefixed sensitive area for object creation
-    /// (`TPM2B_SENSITIVE_CREATE`).
-    #[derive(Debug, PartialEq, Eq, Clone, Default)]
+    /// (`TPM2B_SENSITIVE_CREATE`). Debug output omits its bytes.
+    #[derive(PartialEq, Eq, Clone, Default)]
     wire: Tpm2bSensitiveCreateWire,
     Tpm2bSensitiveCreate,
     TpmsSensitiveCreate
 }
 
+impl Debug for Tpm2bSensitiveCreate {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Tpm2bSensitiveCreate([redacted])")
+    }
+}
+
 tpm2b_struct! {
-    /// A size-prefixed unencrypted sensitive area (`TPM2B_SENSITIVE`).
-    #[derive(Debug, PartialEq, Eq, Clone)]
+    /// A size-prefixed unencrypted sensitive area (`TPM2B_SENSITIVE`). Debug
+    /// output omits its bytes.
+    #[derive(PartialEq, Eq, Clone)]
     wire: Tpm2bSensitiveWire,
     Tpm2bSensitive,
     TpmtSensitive
+}
+
+impl Debug for Tpm2bSensitive {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Tpm2bSensitive([redacted])")
+    }
 }
 
 // LoadExternal encodes a public-only object with a zero-sized inPrivate.

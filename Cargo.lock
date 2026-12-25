@@ -2038,6 +2038,9 @@ dependencies = [
 [[package]]
 name = "tpm2-protocol"
 version = "1.9.10"
+dependencies = [
+ "zeroize",
+]
 
 [[package]]
 name = "tpm2-service"

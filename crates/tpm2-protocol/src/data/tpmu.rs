@@ -467,7 +467,7 @@ tpmu_view!(TpmuPublicParmsView, TpmuPublicParms, TpmAlgId {
 
 /// The secret part of an object (`TPMU_SENSITIVE_COMPOSITE`).
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(PartialEq, Eq, Clone)]
 pub enum TpmuSensitiveComposite {
     /// An RSA prime factor.
     Rsa(crate::data::Tpm2bPrivateKeyRsa),
@@ -477,6 +477,22 @@ pub enum TpmuSensitiveComposite {
     Bits(Tpm2bSensitiveData),
     /// A symmetric key.
     Sym(Tpm2bSymKey),
+}
+
+impl core::fmt::Debug for TpmuSensitiveComposite {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("TpmuSensitiveComposite([redacted])")
+    }
+}
+
+impl Drop for TpmuSensitiveComposite {
+    fn drop(&mut self) {
+        match self {
+            Self::Rsa(value) | Self::Bits(value) => zeroize::Zeroize::zeroize(value),
+            Self::Ecc(value) => zeroize::Zeroize::zeroize(value),
+            Self::Sym(value) => zeroize::Zeroize::zeroize(value),
+        }
+    }
 }
 
 impl Default for TpmuSensitiveComposite {

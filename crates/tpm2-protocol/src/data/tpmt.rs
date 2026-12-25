@@ -245,7 +245,7 @@ tpm_struct_tagged! {
 }
 
 /// The sensitive area of an object (`TPMT_SENSITIVE`).
-#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[derive(PartialEq, Eq, Clone, Default)]
 pub struct TpmtSensitive {
     /// The object type, which selects the variant of `sensitive`.
     pub sensitive_type: TpmAlgId,
@@ -256,6 +256,19 @@ pub struct TpmtSensitive {
     pub seed_value: Tpm2bDigest,
     /// The private key, symmetric key or sealed data.
     pub sensitive: TpmuSensitiveComposite,
+}
+
+impl core::fmt::Debug for TpmtSensitive {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("TpmtSensitive([redacted])")
+    }
+}
+
+impl Drop for TpmtSensitive {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.auth_value);
+        zeroize::Zeroize::zeroize(&mut self.seed_value);
+    }
 }
 
 impl TpmSized for TpmtSensitive {

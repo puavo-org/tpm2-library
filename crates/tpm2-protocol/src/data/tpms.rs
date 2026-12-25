@@ -422,6 +422,13 @@ tpm_struct! {
     }
 }
 
+impl Drop for TpmsSensitiveCreate {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.user_auth);
+        zeroize::Zeroize::zeroize(&mut self.data);
+    }
+}
+
 tpm_struct! {
     /// Public parameters of a symmetric cipher object (`TPMS_SYMCIPHER_PARMS`).
     #[derive(Debug, PartialEq, Eq, Clone, Default, Copy)]
