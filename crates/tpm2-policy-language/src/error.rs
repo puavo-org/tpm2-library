@@ -64,10 +64,6 @@ pub enum TpmPolicyError {
     #[error("parenthesis mismatch")]
     ParenthesisMismatch,
 
-    /// PCR count mismatch (no longer returned by the context constructors).
-    #[error("PCR count mismatch")]
-    PcrCountMismatch,
-
     /// PCR digest is too large.
     #[error("PCR digest too large")]
     PcrDigestTooLarge,

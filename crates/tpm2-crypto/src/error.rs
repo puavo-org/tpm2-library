@@ -61,10 +61,6 @@ pub enum TpmCryptoError {
         expected_len: usize,
     },
 
-    /// Invalid ECC key structure.
-    #[error("invalid ECC key")]
-    InvalidEccKey,
-
     /// Invalid ECC group degree.
     #[error("invalid ECC group degree: {0}")]
     InvalidEccGroupDegree(u32),
@@ -120,10 +116,6 @@ pub enum TpmCryptoError {
         /// Maximum length accepted by the TPM buffer type.
         max: usize,
     },
-
-    /// A random sampling range is empty or inverted.
-    #[error("invalid random range")]
-    InvalidRandomRange,
 
     /// The computed message authentication code does not match the expected value.
     #[error("MAC mismatch")]
