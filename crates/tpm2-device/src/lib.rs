@@ -349,35 +349,13 @@ impl TpmDevice {
             .inspect_err(|_| self.frame.zeroize())?;
         let sessions = &prepared.0;
         self.exchange(command, sessions, |response| {
-            let cc = command.cc();
-            let (parameters, area) = response
-                .parameters_and_auth(cc)
-                .map_err(TpmDeviceError::Unmarshal)?;
-            let (auth, area) =
-                TpmsAuthResponse::unmarshal(area).map_err(TpmDeviceError::Unmarshal)?;
-            let (second, rest) =
-                TpmsAuthResponse::unmarshal(area).map_err(TpmDeviceError::Unmarshal)?;
-            if !rest.is_empty() {
-                return Err(TpmDeviceError::InvalidAuthorization(cc));
-            }
-            first.finish(
-                &TpmAuthorizationResponse {
-                    cc,
-                    parameters,
-                    nonce_caller: &sessions[0].nonce,
-                    auth,
-                },
-                input,
+            let (first_reply, policy_reply) = TpmAuthorizationResponse::new_two(
+                command.cc(),
+                response,
+                [&sessions[0].nonce, &sessions[1].nonce],
             )?;
-            policy.finish(
-                &TpmAuthorizationResponse {
-                    cc,
-                    parameters,
-                    nonce_caller: &sessions[1].nonce,
-                    auth: second,
-                },
-                &(),
-            )
+            first.finish(&first_reply, input)?;
+            policy.finish(&policy_reply, &())
         })
     }
 
@@ -888,6 +866,36 @@ impl<'a> TpmAuthorizationResponse<'a> {
             nonce_caller,
             auth,
         })
+    }
+
+    fn new_two(
+        cc: TpmCc,
+        response: &'a TpmResponse,
+        [first_nonce, second_nonce]: [&'a Tpm2bNonce; 2],
+    ) -> Result<(Self, Self), TpmDeviceError> {
+        let (parameters, area) = response
+            .parameters_and_auth(cc)
+            .map_err(TpmDeviceError::Unmarshal)?;
+        let (auth, area) = TpmsAuthResponse::unmarshal(area).map_err(TpmDeviceError::Unmarshal)?;
+        let (second, rest) =
+            TpmsAuthResponse::unmarshal(area).map_err(TpmDeviceError::Unmarshal)?;
+        if !rest.is_empty() {
+            return Err(TpmDeviceError::InvalidAuthorization(cc));
+        }
+        Ok((
+            Self {
+                cc,
+                parameters,
+                nonce_caller: first_nonce,
+                auth,
+            },
+            Self {
+                cc,
+                parameters,
+                nonce_caller: second_nonce,
+                auth: second,
+            },
+        ))
     }
 
     fn check_session(&self, session: &impl TpmSession) -> Result<(), TpmDeviceError> {
