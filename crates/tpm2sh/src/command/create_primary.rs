@@ -19,8 +19,8 @@ use tpm2_device::TpmDevice;
 use tpm2_policy_language::{TpmPolicyContext, TpmPolicyExpression};
 use tpm2_protocol::{
     data::{
-        Tpm2bAuth, Tpm2bData, Tpm2bPublic, Tpm2bSensitiveCreate, TpmAlgId, TpmEccCurve, TpmRh,
-        TpmlPcrSelection, TpmsEccPoint, TpmuPublicId, TpmuPublicParms,
+        Tpm2bAuth, Tpm2bPublic, TpmAlgId, TpmEccCurve, TpmRh, TpmsEccPoint, TpmuPublicId,
+        TpmuPublicParms,
     },
     frame::{TpmCreatePrimaryCommand, TpmCreatePrimaryResponse},
 };
@@ -153,11 +153,9 @@ impl CreatePrimary {
         }
 
         let cmd = TpmCreatePrimaryCommand {
-            in_sensitive: Tpm2bSensitiveCreate::default(),
             in_public: Tpm2bPublic { inner: public_area },
-            outside_info: Tpm2bData::default(),
-            creation_pcr: TpmlPcrSelection::default(),
             handles: [primary_handle.value().into()],
+            ..Default::default()
         };
 
         Ok((cmd, policy))

@@ -322,13 +322,11 @@ pub fn create_storage_primary(
 ) -> Result<TpmHandle> {
     let hierarchy_handle = TpmUint32::new(hierarchy.value());
     let cmd = TpmCreatePrimaryCommand {
-        in_sensitive: Tpm2bSensitiveCreate::default(),
         in_public: Tpm2bPublic {
             inner: storage_primary_template(),
         },
-        outside_info: Tpm2bData::default(),
-        creation_pcr: TpmlPcrSelection::default(),
         handles: [hierarchy_handle],
+        ..Default::default()
     };
     let auth = task_state.auth_for(hierarchy_handle);
     let resp = task_state.execute(device, &cmd, Some(&auth))?;

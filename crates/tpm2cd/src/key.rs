@@ -12,10 +12,10 @@ use tpm2_protocol::{
     TpmUnmarshal,
     basic::TpmHandle,
     data::{
-        Tpm2bData, Tpm2bDigest, Tpm2bEccPoint, Tpm2bPrivate, Tpm2bPublic, Tpm2bSensitiveCreate,
-        TpmAlgId, TpmEccCurve, TpmHt, TpmRh, TpmSt, TpmaObject, TpmlPcrSelection, TpmsEccPoint,
-        TpmsSchemeHash, TpmtRsaDecrypt, TpmtSigScheme, TpmtTkHashcheck, TpmuAsymScheme,
-        TpmuPublicId, TpmuPublicParms, TpmuSigScheme, TpmuSignature,
+        Tpm2bData, Tpm2bDigest, Tpm2bEccPoint, Tpm2bPrivate, Tpm2bPublic, TpmAlgId, TpmEccCurve,
+        TpmHt, TpmRh, TpmSt, TpmaObject, TpmsEccPoint, TpmsSchemeHash, TpmtRsaDecrypt,
+        TpmtSigScheme, TpmtTkHashcheck, TpmuAsymScheme, TpmuPublicId, TpmuPublicParms,
+        TpmuSigScheme, TpmuSignature,
     },
     frame::{
         TpmCreatePrimaryCommand, TpmCreatePrimaryResponse, TpmEcdhZGenCommand, TpmEcdhZGenResponse,
@@ -219,9 +219,7 @@ impl Key {
                 in_public: Tpm2bPublic {
                     inner: tpm2_cli::storage_primary_template(),
                 },
-                in_sensitive: Tpm2bSensitiveCreate::default(),
-                outside_info: Tpm2bData::default(),
-                creation_pcr: TpmlPcrSelection::default(),
+                ..Default::default()
             };
             load.handles = device
                 .transmit_authorized(&command, &mut TpmPassword(&[]))?
