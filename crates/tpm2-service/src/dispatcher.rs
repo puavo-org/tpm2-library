@@ -51,17 +51,16 @@ pub enum Action<'a> {
 
 enum Phase {
     Idle,
-    Command(TpmLocality),
+    Command { locality: TpmLocality, cc: TpmCc },
     Execute { locality: TpmLocality, cc: TpmCc },
     Reset,
     WriteReply(Range<usize>),
 }
 
 impl Phase {
-    fn reject<'a>(&mut self, reply: &'a mut [u8; TPM_MAX_COMMAND_SIZE], rc: TpmRcBase) -> &'a [u8] {
+    fn reject(&mut self, reply: &mut [u8; TPM_MAX_COMMAND_SIZE], rc: TpmRcBase) {
         let len = write_status(reply, TpmRc::Fmt0(rc));
         *self = Self::WriteReply(0..len);
-        &reply[..len]
     }
 }
 
@@ -189,11 +188,15 @@ impl TpmDispatcher {
     /// [`TpmDispatcherError::IdExhausted`] if no new ID is available.
     pub fn submit_command(&mut self, frame: &[u8]) -> Result<OperationId, TpmDispatcherError> {
         self.start_operation()?;
-        match self.service.locality_for(frame.len()) {
-            Ok(locality) => {
+        let request = self
+            .service
+            .locality_for(frame.len())
+            .and_then(|locality| TpmService::command(frame).map(|(_, cc)| (locality, cc)));
+        match request {
+            Ok((locality, cc)) => {
                 self.command[..frame.len()].copy_from_slice(frame);
                 self.command_len = frame.len();
-                self.phase = Phase::Command(locality);
+                self.phase = Phase::Command { locality, cc };
             }
             Err(rc) => {
                 self.phase.reject(&mut self.reply, rc);
@@ -216,22 +219,24 @@ impl TpmDispatcher {
 
     /// Return the outstanding action until its completion is reported.
     /// Repeated polls never consume reply bytes or run engine code.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the dispatcher's stored command violates the envelope
+    /// invariant established at submission.
     pub fn poll(&mut self) -> Action<'_> {
         let id = self.id;
-        let locality = match self.phase {
-            Phase::Idle => return Action::Idle,
-            Phase::Reset => return Action::Reset { id },
-            Phase::WriteReply(ref pending) => {
-                return Action::WriteReply {
-                    id,
-                    bytes: &self.reply[pending.clone()],
-                };
-            }
-            Phase::Command(locality) | Phase::Execute { locality, .. } => locality,
-        };
-        match TpmService::command(&self.command[..self.command_len]) {
-            Ok((command, cc)) => {
+        match self.phase {
+            Phase::Idle => Action::Idle,
+            Phase::Reset => Action::Reset { id },
+            Phase::WriteReply(ref pending) => Action::WriteReply {
+                id,
+                bytes: &self.reply[pending.clone()],
+            },
+            Phase::Command { locality, cc } | Phase::Execute { locality, cc } => {
                 self.phase = Phase::Execute { locality, cc };
+                let command = TpmCommand::cast(&self.command[..self.command_len])
+                    .expect("command envelope validated at submission");
                 Action::Execute {
                     id,
                     locality,
@@ -239,10 +244,6 @@ impl TpmDispatcher {
                     response: &mut self.reply,
                 }
             }
-            Err(rc) => Action::WriteReply {
-                id,
-                bytes: self.phase.reject(&mut self.reply, rc),
-            },
         }
     }
 
@@ -333,7 +334,7 @@ impl TpmDispatcher {
         match &self.phase {
             Phase::Execute { .. } => self.reply.zeroize(),
             Phase::WriteReply(pending) => self.reply[pending.clone()].zeroize(),
-            Phase::Idle | Phase::Command(_) | Phase::Reset => {}
+            Phase::Idle | Phase::Command { .. } | Phase::Reset => {}
         }
         self.phase = Phase::Idle;
     }
