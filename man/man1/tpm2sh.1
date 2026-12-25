@@ -214,8 +214,8 @@ Without opening a TPM, read the raw activation response from standard input or
 and check it against the pending state written by
 .BR "challenge \-\-state" .
 A mismatch leaves the state intact.
-On a match, consume the pending state before writing the trusted AK record
-with
+On a match, consume the pending state before publishing the trusted AK record
+in a new file specified by
 .BR \-O .
 Keep both files in a verifier-controlled directory.
 Never accept a key record from the client.
@@ -777,7 +777,9 @@ requires this option.
 and
 .B read \-\-public
 can replace regular files atomically but reject symbolic links.
-All other commands require a new file when given
+All other commands, and
+.BR "create \-\-enrollment" ,
+require a new file when given
 .BR \-O .
 .IP
 Binary output cannot go to a terminal. Use
