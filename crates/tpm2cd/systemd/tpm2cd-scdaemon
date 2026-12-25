@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 Jarkko Sakkinen
+
+export PCSCLITE_CSOCK_NAME=/run/tpm2cd/pcscd.comm
+exec /usr/lib/gnupg/scdaemon "$@"

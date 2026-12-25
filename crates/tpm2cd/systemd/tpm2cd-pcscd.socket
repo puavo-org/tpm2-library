@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 Jarkko Sakkinen
+
+[Unit]
+Description=Private PC/SC socket for the TPM OpenPGP card
+BindsTo=tpm2cd-netns.service
+After=tpm2cd-netns.service
+PartOf=tpm2cd.service
+StopWhenUnneeded=yes
+
+[Socket]
+ListenStream=/run/tpm2cd/pcscd.comm
+SocketMode=0600
+SocketUser=root
+RemoveOnStop=yes

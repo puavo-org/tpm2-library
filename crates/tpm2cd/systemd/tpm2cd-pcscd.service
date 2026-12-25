@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 Jarkko Sakkinen
+
+[Unit]
+Description=Private PC/SC reader for the TPM OpenPGP card
+BindsTo=tpm2cd-netns.service tpm2cd-pcscd.socket
+After=tpm2cd-netns.service tpm2cd-pcscd.socket
+PartOf=tpm2cd.service
+StopWhenUnneeded=yes
+
+[Service]
+Type=exec
+DynamicUser=yes
+NetworkNamespacePath=/run/netns/tpm2cd
+RuntimeDirectory=tpm2cd-pcscd
+BindPaths=/run/tpm2cd-pcscd:/run/pcscd
+PrivateDevices=yes
+Sockets=tpm2cd-pcscd.socket
+ExecStartPre=/usr/local/libexec/tpm2cd-netns check
+ExecStart=/usr/sbin/pcscd --foreground --disable-polkit --config /etc/tpm2cd/readers
+TimeoutStopSec=10s

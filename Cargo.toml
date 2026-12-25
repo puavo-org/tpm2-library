@@ -1,16 +1,16 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/cd",
-    "crates/cli",
-    "crates/crypto",
-    "crates/device",
-    "crates/policy-language",
-    "crates/protocol",
-    "crates/service",
-    "crates/sh",
-    "crates/tpmkey",
-    "crates/vtpm",
+    "crates/tpm2cd",
+    "crates/tpm2-cli",
+    "crates/tpm2-crypto",
+    "crates/tpm2-device",
+    "crates/tpm2-policy-language",
+    "crates/tpm2-protocol",
+    "crates/tpm2-service",
+    "crates/tpm2sh",
+    "crates/tpm2-tpmkey",
+    "crates/tpm2-vtpm",
 ]
 
 [workspace.package]
@@ -30,12 +30,12 @@ pem = "4.0"
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3.10"
 thiserror = "2"
-tpm2-cli = { package = "tpm2_cli", version = "1.9.7", path = "crates/cli", default-features = false }
-tpm2-crypto = { version = "1.9.7", path = "crates/crypto", default-features = false }
-tpm2-device = { version = "1.9.7", path = "crates/device", default-features = false }
-tpm2-policy-language = { version = "1.9.7", path = "crates/policy-language", default-features = false }
-tpm2-protocol = { version = "1.9.7", path = "crates/protocol" }
-tpm2-service = { version = "1.9.7", path = "crates/service", default-features = false }
-tpm2-tpmkey = { version = "1.9.7", path = "crates/tpmkey" }
-tpm2-vtpm = { version = "1.9.7", path = "crates/vtpm", default-features = false }
+tpm2-cli = { package = "tpm2_cli", version = "1.9.7", path = "crates/tpm2-cli", default-features = false }
+tpm2-crypto = { version = "1.9.7", path = "crates/tpm2-crypto", default-features = false }
+tpm2-device = { version = "1.9.7", path = "crates/tpm2-device", default-features = false }
+tpm2-policy-language = { version = "1.9.7", path = "crates/tpm2-policy-language", default-features = false }
+tpm2-protocol = { version = "1.9.7", path = "crates/tpm2-protocol" }
+tpm2-service = { version = "1.9.7", path = "crates/tpm2-service", default-features = false }
+tpm2-tpmkey = { version = "1.9.7", path = "crates/tpm2-tpmkey" }
+tpm2-vtpm = { version = "1.9.7", path = "crates/tpm2-vtpm", default-features = false }
 zeroize = "1"

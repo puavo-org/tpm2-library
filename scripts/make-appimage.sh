@@ -105,7 +105,7 @@ build_image() {
 		install -m 644 "$curl_src/COPYING" "$licenses/LICENSE-libcurl.txt"
 		install -Dm 644 man/man1/tpm2sh.1 "$app/usr/share/man/man1/tpm2sh.1"
 	else
-		install -Dm 644 crates/cd/README.md "$app/usr/share/doc/tpm2cd/README.md"
+		install -Dm 644 crates/tpm2cd/README.md "$app/usr/share/doc/tpm2cd/README.md"
 	fi
 	for lib in "${libraries[@]}"; do
 		if ! grep -Fxq "[$lib]" <<<"$needed"; then
@@ -120,7 +120,7 @@ build_image() {
 		install -m 644 "$path" "$app/usr/lib/$lib"
 	done
 
-	cp "crates/${name#tpm2}/LICENSE" crates/protocol/LICENSE-{Apache-2.0,MIT} "$licenses/"
+	cp "crates/$name/LICENSE" crates/tpm2-protocol/LICENSE-{Apache-2.0,MIT} "$licenses/"
 	for package in libssl3 libgcc-s1; do
 		cp "/usr/share/doc/$package/copyright" "$licenses/$package.copyright"
 	done

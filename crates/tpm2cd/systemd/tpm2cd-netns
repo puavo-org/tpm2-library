@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 Jarkko Sakkinen
+
+set -eu
+
+check() {
+    if ! [ /proc/self/ns/net -ef /run/netns/tpm2cd ]; then
+        echo 'not in the private tpm2cd network namespace' >&2
+        exit 1
+    fi
+}
+
+# Observe TCP readiness without probing a vpcd card slot.
+wait_for_socket() {
+    check
+    while :; do
+        sockets=$(/usr/bin/ss -H -tn4 "$@")
+        [ -z "$sockets" ] || return 0
+        sleep 0.1
+    done
+}
+
+case "${1:-}" in
+    create)
+        /usr/sbin/ip netns add tpm2cd
+        if ! /usr/sbin/ip -n tpm2cd link set lo up; then
+            /usr/sbin/ip netns delete tpm2cd
+            exit 1
+        fi
+        ;;
+    check)
+        check
+        ;;
+    wait-listener)
+        wait_for_socket -l 'sport = :35963'
+        ;;
+    wait-card)
+        wait_for_socket state established 'dport = :35963'
+        ;;
+    *)
+        echo 'usage: tpm2cd-netns {create|check|wait-listener|wait-card}' >&2
+        exit 2
+        ;;
+esac

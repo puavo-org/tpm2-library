@@ -336,14 +336,43 @@ With
 the request and key must use separate new files.
 If writing the key fails, the request file may remain.
 .TP
-.B import \fR[\fB\-\-loadable\fR] \fIparent\fR [\fIalgorithm\fR]
-Convert a PEM RSA or EC private key to an importable PEM TPMKey file.
-By default the template uses the input key's type and size, the parent's
-Name algorithm, and the unrestricted scheme
-.BR :null .
+.B import \fR[\fB\-\-loadable\fR] [\fB\-\-subkey \fIfingerprint\fR] \fIparent\fR [\fIalgorithm\fR]
+Wrap a private key under
+.I parent
+and write an importable PEM TPMKey file.
 With
 .BR \-\-loadable ,
-import the key immediately and write a loadable TPMKey file.
+import the key immediately and write a loadable TPMKey file instead.
+.IP
+For PEM input, the default template uses the first supported RSA or EC
+private key's type and size, the parent's Name algorithm, and the
+unrestricted scheme
+.BR :null .
+.IP
+With the opt-in Cargo feature
+.B openpgp
+(OpenSSL builds only),
+.B import
+also accepts armored and binary OpenPGP secret-key backups.
+Give the full 40-digit hexadecimal fingerprint of a v4 signing subkey with
+.BR \-\-subkey .
+The backup must contain one certificate with a live, nonrevoked primary and
+selected subkey, a valid signing binding, and the selected private material.
+The primary may be a dummy; the selected subkey cannot be a stub.
+.IP
+Supported subkeys are NIST P-256 and RSA-2048, RSA-3072 or RSA-4096 with
+exponent 65537.
+The TPM template is unrestricted and sign-only, with SHA-256 and ECDSA or
+RSASSA. An explicit
+.I algorithm
+must match this template.
+.IP
+A protected backup prompts for its passphrase on the controlling terminal,
+not standard input. To set separate authorization for the TPM key, use
+.BR \-\-prompt\-password .
+The hexadecimal
+.B \-\-password
+option is not accepted for OpenPGP input.
 .TP
 .B seal \fR[\fB\-\-data\fI hex\fR] \fIparent hash
 Seal the input under
@@ -502,7 +531,7 @@ and
 Run the internal software TPM without opening the host TPM. Choose one
 endpoint supported by the host; see the synopsis for syntax.
 Read a KDL profile of up to 16 KiB, such as
-.IR crates/sh/examples/finineon/profile.kdl .
+.IR crates/tpm2sh/examples/finineon/profile.kdl .
 The profile requires three blocks named after TPM2_GetCapability categories:
 .B properties
 (TPM_CAP_TPM_PROPERTIES),
@@ -708,7 +737,10 @@ For valid UTF-8 on standard input,
 and
 .B seal
 strip leading and trailing whitespace.
-Use a file to preserve every byte.
+Binary OpenPGP input to
+.B import
+is not trimmed.
+For other inputs, use a file to preserve every byte.
 The input limits are 256 bytes for
 .BR seal ,
 1024 bytes for
@@ -758,6 +790,13 @@ Store a description in the TPMKey file written by
 .BR import ,
 or
 .BR seal .
+.TP
+.B \-\-prompt\-password
+For
+.B import
+with OpenPGP input, enter and confirm the new TPM key authorization (1 to 32
+bytes) on the controlling terminal without echo. This is separate from the
+backup passphrase.
 .SS Object creation
 The following options apply to
 .BR create ,
@@ -769,6 +808,9 @@ and
 .BI "\-\-password " hex
 Set the new object's authorization value to the bytes encoded by
 .IR hex .
+For
+.BR import ,
+this option is only accepted for PEM input.
 Use the global
 .B \-A
 option to authorize the parent.
@@ -1070,7 +1112,7 @@ The verifier must invalidate each nonce after one use.
 .SS Create a Linux vTPM proxy device
 .EX
 tpm2sh serve \-\-state ./proxy\-state \-\-vtpm\-proxy \e
-    crates/sh/examples/finineon/profile.kdl
+    crates/tpm2sh/examples/finineon/profile.kdl
 .EE
 .P
 If the server prints /dev/tpm1, run
@@ -1083,7 +1125,7 @@ and then the guest:
 .EX
 socket="${XDG_RUNTIME_DIR:?}/guest\-tpm.sock"
 tpm2sh serve \-\-state ./guest\-state \-s "$socket" \-\-daemon \e
-    crates/sh/examples/finineon/profile.kdl
+    crates/tpm2sh/examples/finineon/profile.kdl
 qemu\-system\-x86_64 \-machine q35 \-m 2G \e
     \-drive file=guest.qcow2,format=qcow2,if=virtio \e
     \-chardev socket,id=chrtpm,path="$socket" \e

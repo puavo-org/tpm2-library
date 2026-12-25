@@ -4,12 +4,6 @@ Rust libraries for the Trusted Platform Module (TPM) 2.0, [tpm2sh(1)] and
 [tpm2cd], a virtual OpenPGP card for Linux, macOS and Windows.
 
 ```mermaid
----
-config:
-  flowchart:
-    nodeSpacing: 20
-    rankSpacing: 28
----
 flowchart TB
     sh("tpm2sh<br/>Command line")
     cd("tpm2cd<br/>OpenPGP card")
@@ -29,19 +23,12 @@ flowchart TB
     sh -->|serve| service
     device & policy & vtpm --> crypto
     crypto & service & tpmkey --> protocol
-
-    classDef cli fill:#dbeafe,stroke:#6395d5,color:#173e70
-    classDef library fill:#d4f4ec,stroke:#54a795,color:#154e48
-    classDef shared fill:#ebe5ff,stroke:#9983d0,color:#443178
-    class sh,cd cli
-    class app,device,service,policy,vtpm,tpmkey library
-    class crypto,protocol shared
 ```
 
 Arrows show selected crate dependencies.
 
 [tpm2sh] covers installation and the first commands. The [remote attestation
-example](crates/sh/examples/attestation) shows the client and verifier
+example](crates/tpm2sh/examples/attestation) shows the client and verifier
 exchange. [tpm2sh(1)] also describes policies, kernel trusted keys and the
 internal software TPM for QEMU or the Linux vTPM proxy.
 
@@ -119,16 +106,16 @@ address.
 `tpm2sh`, `tpm2cd` and `tpm2_cli` use `GPL-2.0-or-later`. The other crates
 use `MIT OR Apache-2.0`.
 
-[tpm2-protocol]: crates/protocol
-[tpm2-device]: crates/device
-[tpm2-service]: crates/service
-[tpm2-crypto]: crates/crypto
-[tpm2-policy-language]: crates/policy-language
-[tpm2-tpmkey]: crates/tpmkey
-[tpm2-vtpm]: crates/vtpm
-[tpm2_cli]: crates/cli
-[tpm2cd]: crates/cd
-[tpm2sh]: crates/sh
+[tpm2-protocol]: crates/tpm2-protocol
+[tpm2-device]: crates/tpm2-device
+[tpm2-service]: crates/tpm2-service
+[tpm2-crypto]: crates/tpm2-crypto
+[tpm2-policy-language]: crates/tpm2-policy-language
+[tpm2-tpmkey]: crates/tpm2-tpmkey
+[tpm2-vtpm]: crates/tpm2-vtpm
+[tpm2_cli]: crates/tpm2-cli
+[tpm2cd]: crates/tpm2cd
+[tpm2sh]: crates/tpm2sh
 [tpm2sh(1)]: man/man1/tpm2sh.1
 [prs]: https://github.com/puavo-org/tpm2-library/pulls
 [list]: mailto:tpm-protocol@lists.linux.dev

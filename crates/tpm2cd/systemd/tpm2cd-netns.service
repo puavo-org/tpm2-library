@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 Jarkko Sakkinen
+
+[Unit]
+Description=Private network for the TPM OpenPGP card
+PartOf=tpm2cd.service
+StopWhenUnneeded=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/tpm2cd-netns create
+ExecStop=/usr/sbin/ip netns delete tpm2cd

@@ -83,7 +83,7 @@ else
 	"$zigbuild" zigbuild --locked --release --target "$target" -p tpm2sh -p tpm2cd
 fi
 cp "$CARGO_TARGET_DIR/$target/release/"{tpm2sh,tpm2cd}.exe "$bundle/"
-cp crates/cd/README.md "$bundle/tpm2cd.md"
+cp crates/tpm2cd/README.md "$bundle/tpm2cd.md"
 curl_manifest=$("${CARGO:-cargo}" metadata --locked --format-version 1 \
 	| jq -er '.packages[] | select(.name == "curl-sys") | .manifest_path')
 cp "${curl_manifest%/*}/curl/COPYING" "$bundle/LICENSE-libcurl.txt"

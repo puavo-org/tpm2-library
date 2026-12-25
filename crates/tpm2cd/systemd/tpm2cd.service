@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 Jarkko Sakkinen
+
+[Unit]
+Description=TPM OpenPGP card
+BindsTo=tpm2cd-netns.service tpm2cd-pcscd.service
+After=tpm2cd-netns.service tpm2cd-pcscd.service
+
+[Service]
+Type=exec
+User=tpm2cd
+SupplementaryGroups=tss
+NetworkNamespacePath=/run/netns/tpm2cd
+NoNewPrivileges=yes
+RuntimeDirectory=tpm2cd-gnupg
+RuntimeDirectoryMode=0700
+Environment=GNUPGHOME=/run/tpm2cd-gnupg
+ExecStartPre=/usr/local/libexec/tpm2cd-netns wait-listener
+ExecStart=/usr/local/bin/tpm2cd /etc/tpm2cd/card.pgp /etc/tpm2cd/sign.tpm
+ExecStartPost=/usr/local/libexec/tpm2cd-netns wait-card
+TimeoutStartSec=15s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target
