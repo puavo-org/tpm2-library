@@ -157,16 +157,11 @@ impl Seal {
             ObjectPolicy::compile(&self.policy, task_state, device, self.hash_algorithm.into())?;
         let auth_value = policy.auth_value();
         let password = self.password.as_ref();
-        let bytes = password.map_or(&[][..], SealedPassword::bytes);
         let from_file = matches!(password, Some(SealedPassword::File(_)));
         if let Some(index) = auth_value {
             ensure!(
                 index + 1 == policy.common.len(),
                 "place authvalue() last, outside any or group"
-            );
-            ensure!(
-                bytes.iter().any(|&b| b != 0),
-                "authvalue() requires a nonempty --password"
             );
         } else if !self.policy.is_empty() {
             ensure!(
@@ -174,6 +169,12 @@ impl Seal {
                 "a password file with --policy requires authvalue()"
             );
         }
+        let resolved = password.map(SealedPassword::resolve).transpose()?;
+        let bytes = resolved.as_ref().map_or(&[][..], AsRef::as_ref);
+        ensure!(
+            auth_value.is_none() || bytes.iter().any(|&b| b != 0),
+            "authvalue() requires a nonempty --password"
+        );
         ensure!(
             !from_file || bytes.len() <= self.hash_algorithm.size(),
             "password exceeds the object's Name digest size"

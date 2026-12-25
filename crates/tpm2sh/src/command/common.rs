@@ -11,7 +11,14 @@ use crate::{
     task::{Auth, TaskState},
 };
 use anyhow::{Context, Result, anyhow, ensure};
-use std::{collections::HashMap, fmt, fs::File, io::IsTerminal, str::FromStr};
+use std::{
+    collections::HashMap,
+    fmt,
+    fs::File,
+    io::IsTerminal,
+    path::{Path, PathBuf},
+    str::FromStr,
+};
 use tpm2_crypto::{TpmCryptoError, TpmHash, TpmPublicTemplate, tpm_make_name};
 use tpm2_device::{TpmDevice, TpmDeviceError};
 use tpm2_policy_language::TpmPolicyContext;
@@ -71,12 +78,16 @@ impl<const LIMIT: usize> fmt::Debug for HexInput<LIMIT> {
 
 pub enum SealedPassword {
     Hex(Password),
+    File(PathBuf),
+}
+
+pub enum SealedPasswordBytes<'a> {
+    Hex(&'a [u8]),
     File(Zeroizing<Vec<u8>>),
 }
 
-impl SealedPassword {
-    #[must_use]
-    pub fn bytes(&self) -> &[u8] {
+impl AsRef<[u8]> for SealedPasswordBytes<'_> {
+    fn as_ref(&self) -> &[u8] {
         match self {
             Self::Hex(password) => password,
             Self::File(bytes) => bytes,
@@ -84,20 +95,23 @@ impl SealedPassword {
     }
 }
 
-impl fmt::Debug for SealedPassword {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("<redacted>")
+impl SealedPassword {
+    /// Borrows the hex password or reads the password file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the password file cannot be read or its contents
+    /// are not valid for a kernel trusted key.
+    pub fn resolve(&self) -> Result<SealedPasswordBytes<'_>> {
+        match self {
+            Self::Hex(password) => Ok(SealedPasswordBytes::Hex(password)),
+            Self::File(path) => Self::read_file(path).map(SealedPasswordBytes::File),
+        }
     }
-}
 
-impl FromStr for SealedPassword {
-    type Err = anyhow::Error;
-
-    fn from_str(input: &str) -> Result<Self> {
-        let Some(path) = input.strip_prefix("file:") else {
-            return Ok(Self::Hex(input.parse().context("invalid hex password")?));
-        };
-        let file = File::open(path).with_context(|| format!("opening password file {path}"))?;
+    fn read_file(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
+        let file = File::open(path)
+            .with_context(|| format!("opening password file {}", path.display()))?;
         ensure!(
             !file.is_terminal(),
             "refusing to read a password from a terminal"
@@ -118,7 +132,25 @@ impl FromStr for SealedPassword {
             "expected 1 to {KERNEL_BLOBAUTH_MAX_SIZE} printable ASCII characters without spaces, except length {}",
             2 * KERNEL_BLOBAUTH_HEX_SIZE
         );
-        Ok(Self::File(bytes))
+        Ok(bytes)
+    }
+}
+
+impl fmt::Debug for SealedPassword {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+impl FromStr for SealedPassword {
+    type Err = anyhow::Error;
+
+    fn from_str(input: &str) -> Result<Self> {
+        if let Some(path) = input.strip_prefix("file:") {
+            Ok(Self::File(path.into()))
+        } else {
+            Ok(Self::Hex(input.parse().context("invalid hex password")?))
+        }
     }
 }
 

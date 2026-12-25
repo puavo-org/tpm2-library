@@ -246,13 +246,14 @@ impl Load {
                         "expected a policy requiring authvalue() without password-only access"
                     ));
                 }
-                password.bytes()
+                Some(password.resolve()?)
             }
             None if uses_auth && !tpm_key.empty_auth() => {
                 return Err(anyhow!("sealed object requires --password"));
             }
-            None => &[],
+            None => None,
         };
+        let auth = auth.as_ref().map_or(&[][..], AsRef::as_ref);
         let serial = add_trusted_key(name, tpm_key.with_parent(self.parent.handle()), auth)?;
         writeln!(writer, "{serial}")?;
         Ok(())
