@@ -188,12 +188,9 @@ impl TpmDispatcher {
     /// [`TpmDispatcherError::IdExhausted`] if no new ID is available.
     pub fn submit_command(&mut self, frame: &[u8]) -> Result<OperationId, TpmDispatcherError> {
         self.start_operation()?;
-        let request = self
-            .service
-            .locality_for(frame.len())
-            .and_then(|locality| TpmService::command(frame).map(|(_, cc)| (locality, cc)));
+        let request = self.service.parse_request(frame);
         match request {
-            Ok((locality, cc)) => {
+            Ok((locality, _, cc)) => {
                 self.command[..frame.len()].copy_from_slice(frame);
                 self.command_len = frame.len();
                 self.phase = Phase::Command { locality, cc };

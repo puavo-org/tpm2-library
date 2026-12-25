@@ -119,6 +119,15 @@ impl TpmService {
         Ok((command, cc))
     }
 
+    pub(crate) fn parse_request<'a>(
+        &self,
+        frame: &'a [u8],
+    ) -> Result<(TpmLocality, &'a TpmCommand, TpmCc), TpmRcBase> {
+        let locality = self.locality_for(frame.len())?;
+        let (command, cc) = Self::command(frame)?;
+        Ok((locality, command, cc))
+    }
+
     /// Execute one complete command and return the validated prefix of `response`.
     /// TPM rejections, including invalid command envelopes, are wire replies.
     /// Only the first [`TPM_MAX_COMMAND_SIZE`] bytes of `response` are used.
@@ -153,9 +162,7 @@ impl TpmService {
         frame: &[u8],
         response: &mut [u8; TPM_MAX_COMMAND_SIZE],
     ) -> Result<usize, TpmServiceError<E::Error>> {
-        let request = self
-            .locality_for(frame.len())
-            .and_then(|locality| Self::command(frame).map(|(command, cc)| (locality, command, cc)));
+        let request = self.parse_request(frame);
         let (locality, command, cc) = match request {
             Ok(request) => request,
             Err(rc) => return Ok(write_status(response, TpmRc::Fmt0(rc))),

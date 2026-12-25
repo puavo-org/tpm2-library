@@ -94,22 +94,10 @@
 //! - `qemu` serves guests on Linux and macOS over a [control channel] and a
 //!   command socket. Migration is unsupported.
 //!
-//! For other hosts, keep command and reply storage separate:
+//! Other hosts must keep command and reply storage separate, bound untrusted
+//! input, and protect saved engine state against tampering and rollback. A TPM
+//! quote alone does not attest an enclave or trust domain.
 //!
-//! - **Windows:** Keep the [WDF request] alive through dispatch. With
-//!   `METHOD_BUFFERED`, check the output limit before copying the reply back
-//!   to the shared buffer. Never retry a command to fit a short buffer.
-//! - **Hyper-V:** [Enable-VMTPM] selects the built-in TPM, not a custom engine.
-//!   For a custom CRB device, copy commands out of guest memory before dispatch
-//!   and drain pending work before saving VM and engine state.
-//! - **SGX and TDX:** Bound the command length and copy untrusted input once.
-//!   Validate and execute the private copy. Expose only the completed reply.
-//!   Authenticate control requests and protect saved state against disclosure,
-//!   tampering and rollback. A TPM quote alone does not attest the enclave or
-//!   trust domain.
-//!
-//! [WDF request]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdfrequest/nf-wdfrequest-wdfrequestretrieveinputbuffer
-//! [Enable-VMTPM]: https://learn.microsoft.com/en-us/powershell/module/hyper-v/enable-vmtpm
 //! [server descriptor]: https://docs.kernel.org/security/tpm/tpm_vtpm_proxy.html
 //! [control channel]: https://www.qemu.org/docs/master/specs/tpm.html
 
