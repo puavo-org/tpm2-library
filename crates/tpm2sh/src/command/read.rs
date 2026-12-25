@@ -20,9 +20,7 @@ use openssl::{
 use std::{borrow::Cow, path::PathBuf};
 use strum::Display;
 use tabled::Tabled;
-use tpm2_crypto::{
-    TpmEccExternalKey, TpmHash, TpmPublicTemplate, TpmRsaExternalKey, tpm_make_name,
-};
+use tpm2_crypto::{TpmEccExternalKey, TpmPublicTemplate, TpmRsaExternalKey, tpm_make_name};
 use tpm2_device::TpmDevice;
 use tpm2_policy_language::TpmPolicyExpression;
 use tpm2_protocol::{
@@ -180,7 +178,7 @@ impl Read {
 
     fn inspect_object(
         &self,
-        session: &mut TaskState,
+        session: &TaskState,
         device: &mut TpmDevice,
         writer: &mut dyn std::io::Write,
         handle: TpmHandle,
@@ -319,10 +317,7 @@ impl Read {
 
             let parent_str = Self::resolve_parent_str(cache, key);
 
-            let details = TpmPublicTemplate::try_from(key.public()).map_or_else(
-                |_| TpmHash::try_from(key.public().object_type).map(|hash| hash.to_string()),
-                |t| String::try_from(&t),
-            )?;
+            let details = Self::format_algorithm(key.public());
 
             rows.push(HandleRow {
                 handle: vhandle,
