@@ -228,37 +228,19 @@ tpm_struct_tagged! {
 
 tpm_struct_tagged! {
     /// A key derivation function (`TPMT_KDF_SCHEME`).
-    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+    #[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
     pub struct TpmtKdfScheme {
         pub scheme: TpmAlgId,
         pub details: TpmuKdfScheme,
     }
 }
 
-impl Default for TpmtKdfScheme {
-    fn default() -> Self {
-        Self {
-            scheme: TpmAlgId::Null,
-            details: TpmuKdfScheme::Null,
-        }
-    }
-}
-
 tpm_struct_tagged! {
     /// An RSA encryption scheme (`TPMT_RSA_DECRYPT`).
-    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+    #[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
     pub struct TpmtRsaDecrypt {
         pub scheme: TpmAlgId,
         pub details: crate::data::tpmu::TpmuAsymScheme,
-    }
-}
-
-impl Default for TpmtRsaDecrypt {
-    fn default() -> Self {
-        Self {
-            scheme: TpmAlgId::Null,
-            details: crate::data::tpmu::TpmuAsymScheme::default(),
-        }
     }
 }
 
@@ -631,19 +613,10 @@ tpm_struct! {
 
 tpm_struct_tagged! {
     /// A digest tagged with its hash algorithm (`TPMT_HA`).
-    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+    #[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
     pub struct TpmtHa {
         pub hash_alg: TpmAlgId,
         pub digest: TpmuHa,
-    }
-}
-
-impl Default for TpmtHa {
-    fn default() -> Self {
-        Self {
-            hash_alg: TpmAlgId::Null,
-            digest: TpmuHa::default(),
-        }
     }
 }
 
@@ -667,54 +640,27 @@ tpm_struct_tagged! {
 
 tpm_struct_tagged! {
     /// A signing scheme (`TPMT_SIG_SCHEME`).
-    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+    #[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
     pub struct TpmtSigScheme {
         pub scheme: TpmAlgId,
         pub details: TpmuSigScheme,
     }
 }
 
-impl Default for TpmtSigScheme {
-    fn default() -> Self {
-        Self {
-            scheme: TpmAlgId::Null,
-            details: TpmuSigScheme::default(),
-        }
-    }
-}
-
 tpm_struct_tagged! {
     /// An RSA signing or encryption scheme (`TPMT_RSA_SCHEME`).
-    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+    #[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
     pub struct TpmtRsaScheme {
         pub scheme: TpmAlgId,
         pub details: crate::data::tpmu::TpmuAsymScheme,
     }
 }
 
-impl Default for TpmtRsaScheme {
-    fn default() -> Self {
-        Self {
-            scheme: TpmAlgId::Null,
-            details: crate::data::tpmu::TpmuAsymScheme::default(),
-        }
-    }
-}
-
 tpm_struct_tagged! {
     /// An ECC signing or key exchange scheme (`TPMT_ECC_SCHEME`).
-    #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+    #[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
     pub struct TpmtEccScheme {
         pub scheme: TpmAlgId,
         pub details: crate::data::tpmu::TpmuAsymScheme,
-    }
-}
-
-impl Default for TpmtEccScheme {
-    fn default() -> Self {
-        Self {
-            scheme: TpmAlgId::Null,
-            details: crate::data::tpmu::TpmuAsymScheme::default(),
-        }
     }
 }
