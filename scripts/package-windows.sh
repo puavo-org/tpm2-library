@@ -4,6 +4,8 @@
 
 set -euo pipefail
 
+source "$(dirname -- "$0")/common.sh"
+
 platform=$1
 src=$2
 out=$3
@@ -31,7 +33,7 @@ arch=${target%%-*}
 runner=
 if [[ $(uname -sm) == "Linux $arch" ]]; then
 	runner=${WINE:-wine}
-	command -v "$runner" >/dev/null || { echo "Missing command: $runner" >&2; exit 1; }
+	require_command "$runner"
 fi
 
 cd "$work"
@@ -83,9 +85,7 @@ else
 	"$zigbuild" zigbuild --locked --release --target "$target" -p tpm2sh -p tpm2cd
 fi
 cp "$CARGO_TARGET_DIR/$target/release/"{tpm2sh,tpm2cd}.exe "$bundle/"
-curl_manifest=$("${CARGO:-cargo}" metadata --locked --format-version 1 \
-	| jq -er '.packages[] | select(.name == "curl-sys") | .manifest_path')
-cp "${curl_manifest%/*}/curl/COPYING" "$bundle/LICENSE-libcurl.txt"
+cp "$(curl_source_dir)/COPYING" "$bundle/LICENSE-libcurl.txt"
 cp "$docs"/* "$bundle/"
 
 cd "$work"

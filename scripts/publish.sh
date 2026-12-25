@@ -4,18 +4,15 @@
 
 set -euo pipefail
 
+source "$(dirname -- "$0")/common.sh"
+
 GH=${GH:-gh}
 GH_REPO=${GH_REPO:-puavo-org/tpm2-library}
 export GH_HOST=github.com
 CARGO=${CARGO:-cargo}
 
-die() {
-	printf '%s\n' "$1" >&2
-	exit 1
-}
-
 for tool in git shasum cmp mktemp jq "$GH" "$CARGO"; do
-	command -v "$tool" >/dev/null || die "Missing command: $tool"
+	require_command "$tool"
 done
 [[ ${GH_REPO:-} =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]] || die 'Set GH_REPO=OWNER/REPO.'
 cd "$(git rev-parse --show-toplevel)"

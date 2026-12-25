@@ -4,18 +4,11 @@
 
 set -euo pipefail
 
+source "$(dirname -- "$0")/common.sh"
+
 CARGO="${CARGO:-cargo}"
 IMAGE="${IMAGE:-tpm2-library-linux-test:local}"
 protocol_tests=(test -p tpm2-protocol --locked --test message --test return_code)
-
-die() {
-	printf '%s\n' "$1" >&2
-	exit 1
-}
-
-require_command() {
-	command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
-}
 
 # Run the Linux checks on macOS hosts.
 run_in_container() {

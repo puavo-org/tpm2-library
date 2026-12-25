@@ -4,8 +4,10 @@
 # Run inside the build container from the read-only source archive.
 
 set -euo pipefail
-umask 022
 
+source "$(dirname -- "$0")/common.sh"
+
+umask 022
 platform=$1
 case "$platform:${PACKAGE_ARCH:?}" in
 	linux-arm64:arm64)
@@ -49,9 +51,7 @@ url=https://github.com/AppImage/type2-runtime/releases/download/20251108
 curl -fsSL --retry 3 "$url/runtime-$arch" -o "$work/runtime"
 printf '%s  %s\n' "$runtime_sha" "$work/runtime" | sha256sum -c -
 
-curl_manifest=$(cargo metadata --locked --format-version 1 \
-	| jq -er '.packages[] | select(.name == "curl-sys") | .manifest_path')
-curl_src=${curl_manifest%/*}/curl
+curl_src=$(curl_source_dir)
 curl_install=$work/libcurl
 curl_build=$work/curl-build
 PKG_CONFIG_PATH='' PKG_CONFIG_LIBDIR="$target_libdir/pkgconfig" \

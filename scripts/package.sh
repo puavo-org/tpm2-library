@@ -4,6 +4,8 @@
 
 set -euo pipefail
 
+source "$(dirname -- "$0")/common.sh"
+
 CARGO=${CARGO:-cargo}
 if [[ -z ${CONTAINER:-} ]]; then
 	case $(uname -s) in
@@ -13,11 +15,7 @@ if [[ -z ${CONTAINER:-} ]]; then
 fi
 export CONTAINER
 
-require() {
-	command -v "$1" >/dev/null || { echo "Missing command: $1" >&2; exit 1; }
-}
-
-for tool in git tar shasum; do require "$tool"; done
+for tool in git tar shasum; do require_command "$tool"; done
 cd "$(git rev-parse --show-toplevel)"
 case $(uname -s) in
 	Darwin|Linux) ;;
@@ -28,12 +26,14 @@ for platform in "${platforms[@]}"; do
 	case $platform in
 		darwin-arm64)
 			[[ $(uname -sm) == 'Darwin arm64' ]] || { echo 'Requires Apple Silicon.' >&2; exit 1; }
-			for tool in "$CARGO" install_name_tool otool codesign jq; do require "$tool"; done
+			for tool in "$CARGO" install_name_tool otool codesign jq; do
+				require_command "$tool"
+			done
 			if [[ -z ${OPENSSL_DIR:-} ]]; then
-				require brew
+				require_command brew
 				OPENSSL_DIR=$(brew --prefix openssl@3)
 			fi ;;
-		linux-*) require "$CONTAINER" ;;
+		linux-*) require_command "$CONTAINER" ;;
 		win32-*)
 			if [[ -z ${LLVM_READOBJ:-} ]]; then
 				LLVM_READOBJ=llvm-readobj
@@ -44,7 +44,7 @@ for platform in "${platforms[@]}"; do
 			fi
 			for tool in "$CARGO" "${CARGO_ZIGBUILD:-cargo-zigbuild}" "${ZIG:-zig}" \
 				curl gpg gpgv jq zstd "$LLVM_READOBJ" zip unzip; do
-				require "$tool"
+				require_command "$tool"
 			done ;;
 	esac
 done
@@ -76,15 +76,13 @@ sed 's|man/man1/tpm2cd\.1|tpm2cd.1|' \
 	"$src/packages/tpm2cd/README.md" > "$docs/tpm2cd.md"
 
 package_mac() {
-	local bundle=$work/tpm2sh binary lib dep deps curl_manifest
+	local bundle=$work/tpm2sh binary lib dep deps
 	mkdir "$bundle"
 	(cd "$src" && OPENSSL_STATIC=0 OPENSSL_DIR="$OPENSSL_DIR" \
 		"$CARGO" build --locked --release -p tpm2sh -p tpm2cd --target-dir "$work/mac")
 	cp "$work/mac/release/"{tpm2sh,tpm2cd} "$docs"/* "$bundle/"
 	cp "$OPENSSL_DIR/LICENSE.txt" "$bundle/LICENSE-OpenSSL.txt"
-	curl_manifest=$(cd "$src" && "$CARGO" metadata --locked --format-version 1 \
-		| jq -er '.packages[] | select(.name == "curl-sys") | .manifest_path')
-	cp "${curl_manifest%/*}/curl/COPYING" "$bundle/LICENSE-libcurl.txt"
+	cp "$(curl_source_dir "$src")/COPYING" "$bundle/LICENSE-libcurl.txt"
 	for lib in libcrypto.3.dylib libssl.3.dylib; do
 		cp "$OPENSSL_DIR/lib/$lib" "$bundle/"
 		chmod u+w "$bundle/$lib"

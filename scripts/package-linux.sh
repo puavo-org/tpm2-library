@@ -4,10 +4,7 @@
 
 set -euo pipefail
 
-die() {
-	printf '%s\n' "$1" >&2
-	exit 1
-}
+source "$(dirname -- "$0")/common.sh"
 
 [[ $# == 3 ]] || die "usage: $0 <linux-arm64|linux-x64> <source> <artifacts>"
 platform=$1
@@ -29,8 +26,7 @@ esac
 	die "expected an absolute artifacts directory: $artifacts"
 
 CONTAINER=${CONTAINER:-docker}
-command -v "$CONTAINER" >/dev/null ||
-	die "required command not found: $CONTAINER"
+require_command "$CONTAINER"
 image="tpm2sh-package-$platform:local"
 "$CONTAINER" build --platform "linux/$host_arch" --build-arg "PACKAGE_ARCH=$arch" \
 	-t "$image" -f "$source_dir/scripts/Containerfile.package-linux" "$source_dir/scripts"

@@ -4,26 +4,7 @@
 
 set -euo pipefail
 
-die() {
-	printf '%s\n' "$1" >&2
-	exit 1
-}
-
-ver_gt() {
-	if (( $1 > $4 )); then return 0
-	elif (( $1 == $4 && $2 > $5 )); then return 0
-	elif (( $1 == $4 && $2 == $5 && $3 > $6 )); then return 0
-	else return 1
-	fi
-}
-
-version_parts() {
-	[[ "$1" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] \
-		|| die "invalid version: $1"
-	VERSION_A="${BASH_REMATCH[1]}"
-	VERSION_B="${BASH_REMATCH[2]}"
-	VERSION_C="${BASH_REMATCH[3]}"
-}
+source "$(dirname -- "$0")/common.sh"
 
 man_pages=(
 	packages/tpm2sh/man/man1/tpm2sh.1
@@ -50,10 +31,7 @@ cleanup() {
 
 next_ver="${1:-}"
 [[ -n "$next_ver" ]] || die "usage: scripts/release.sh <next-version>"
-version_parts "$next_ver"
-next_a="$VERSION_A"
-next_b="$VERSION_B"
-next_c="$VERSION_C"
+[[ "$next_ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid version: $next_ver"
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" \
 	|| die "not inside a Git repository"
@@ -78,9 +56,6 @@ signing_check_tag=""
 
 cur_ver="$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' Cargo.toml | head -1)"
 [[ -n "$cur_ver" ]] || die "cannot find version in Cargo.toml"
-version_parts "$cur_ver"
-ver_gt "$next_a" "$next_b" "$next_c" "$VERSION_A" "$VERSION_B" "$VERSION_C" \
-	|| die "$next_ver is not greater than current $cur_ver"
 
 log="$(git log --first-parent --format='- %s (%an)' --no-merges "$cur_ver"..HEAD 2>/dev/null || true)"
 if [[ -z "$log" ]]; then
@@ -93,6 +68,8 @@ import pathlib, re, sys
 from datetime import date
 
 cur_ver, next_ver = sys.argv[1], sys.argv[2]
+if tuple(map(int, next_ver.split("."))) <= tuple(map(int, cur_ver.split("."))):
+    raise SystemExit(f"{next_ver} is not greater than current {cur_ver}")
 path = pathlib.Path("Cargo.toml")
 text = path.read_text()
 new, n = re.subn(
