@@ -57,6 +57,7 @@ esac
 
 require_command "$CARGO"
 require_command readelf
+require_command mandoc
 
 printf '==> README line length\n'
 awk 'length > 80 { print FILENAME ":" FNR ": line exceeds 80 columns"; bad = 1 }
@@ -77,8 +78,21 @@ printf '==> cargo fmt --check\n'
 # A concurrent build can replace tpm2sh before readelf inspects it.
 ci_target_dir=${CARGO_TARGET_DIR:-target}
 mkdir -p "$ci_target_dir"
+printf '==> project site\n'
+site_dir=packages/tcg-tpm.github.io
+site_out=$(mktemp -d "$ci_target_dir/site.XXXXXXXX")
+trap 'rm -rf "$site_out"' EXIT
+"$site_dir/build.sh" "$site_out"
+test -f "$site_out/.nojekyll" || die "site: missing .nojekyll"
+for file in architecture.svg index.html site.css tpm2cd.1.html tpm2sh.1.html; do
+	test -s "$site_out/$file" || die "site: missing or empty output: $file"
+done
+grep -Fq 'tree/main/packages/tpm2sh' "$site_out/index.html" \
+	|| die "site: missing tpm2sh source link"
+grep -Fq 'blob/main/packages/tpm2cd/man/man1/tpm2cd.1' "$site_out/tpm2cd.1.html" \
+	|| die "site: missing tpm2cd manual source link"
 selftest_dir=$(mktemp -d "$ci_target_dir/selftest.XXXXXXXX")
-trap 'rm -rf "$selftest_dir"' EXIT
+trap 'rm -rf "$site_out" "$selftest_dir"' EXIT
 for backend in aws-lc aws-lc-fips openssl; do
 	backend_flags=(--locked --no-default-features --features "$backend")
 	printf '==> %s: HTTPS dependencies\n' "$backend"

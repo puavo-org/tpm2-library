@@ -6,7 +6,7 @@ FROM docker.io/library/rust:1.100
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         binutils cmake golang-go libclang-dev libcurl4-openssl-dev libssl-dev \
-        mold pkg-config \
+        mandoc mold pkg-config \
     && rm -rf /var/lib/apt/lists/* \
     && rustup component add clippy rustfmt \
     && git config --system --add safe.directory /src
