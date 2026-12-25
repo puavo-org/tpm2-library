@@ -27,23 +27,20 @@ impl ApduResponse {
         Self::Status(status.to_be_bytes())
     }
 
-    pub fn success(data: &[u8]) -> Self {
-        if data.is_empty() {
-            return Self::status(SUCCESS);
-        }
-        let status = SUCCESS.to_be_bytes();
-        let mut encoded = Zeroizing::new(Vec::with_capacity(data.len() + status.len()));
-        encoded.extend_from_slice(data);
-        encoded.extend_from_slice(&status);
-        Self::Data(encoded)
-    }
-
-    fn public_success(mut data: Vec<u8>) -> Self {
+    fn with_status(mut data: Zeroizing<Vec<u8>>) -> Self {
         if data.is_empty() {
             return Self::status(SUCCESS);
         }
         data.extend_from_slice(&SUCCESS.to_be_bytes());
-        Self::Data(Zeroizing::new(data))
+        Self::Data(data)
+    }
+
+    pub fn success(data: &[u8]) -> Self {
+        Self::with_status(Zeroizing::new(data.to_vec()))
+    }
+
+    fn public_success(data: Vec<u8>) -> Self {
+        Self::with_status(Zeroizing::new(data))
     }
 
     pub fn as_bytes(&self) -> &[u8] {

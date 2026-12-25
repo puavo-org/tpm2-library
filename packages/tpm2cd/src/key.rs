@@ -18,12 +18,12 @@ use tpm2_protocol::{
         TpmuPublicParms, TpmuSigScheme, TpmuSignature,
     },
     frame::{
-        TpmCreatePrimaryCommand, TpmCreatePrimaryResponse, TpmEcdhZGenCommand, TpmEcdhZGenResponse,
-        TpmLoadCommand, TpmLoadResponse, TpmRsaDecryptCommand, TpmRsaDecryptResponse,
-        TpmSignCommand, TpmSignResponse,
+        TpmCreatePrimaryResponse, TpmEcdhZGenCommand, TpmEcdhZGenResponse, TpmLoadCommand,
+        TpmLoadResponse, TpmRsaDecryptCommand, TpmRsaDecryptResponse, TpmSignCommand,
+        TpmSignResponse,
     },
 };
-use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
+use tpm2_tpmkey::{MAX_KEY_FILE_SIZE, TpmKeyFile, TpmKeyType};
 use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,9 +75,16 @@ fn load_and_execute<T>(
         .transmit_authorized(load, &mut TpmPassword(&[]))?
         .unmarshal::<TpmLoadResponse>()?
         .handles;
-    let result = operation(device, handle);
-    device.flush_context(handle)?;
-    result
+    match operation(device, handle) {
+        Ok(value) => {
+            device.flush_context(handle)?;
+            Ok(value)
+        }
+        Err(err) => {
+            let _ = device.flush_context(handle);
+            Err(err)
+        }
+    }
 }
 
 fn coordinate(bytes: &[u8]) -> Result<[u8; 32]> {
@@ -94,13 +101,10 @@ impl Key {
     pub fn read(path: &Path, certificate: &[Subkey]) -> Result<Self> {
         let file = File::open(path)?;
         let mut bytes = Zeroizing::new(Vec::new());
-        file.take(65537).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() <= 65536, "TPMKey exceeds 64 KiB");
-        let key = if bytes.starts_with(b"-----BEGIN") {
-            TpmKeyFile::from_pem(bytes.as_slice())?
-        } else {
-            TpmKeyFile::from_der(bytes.as_slice())?
-        };
+        file.take(u64::try_from(MAX_KEY_FILE_SIZE)? + 1)
+            .read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= MAX_KEY_FILE_SIZE, "TPMKey exceeds 64 KiB");
+        let key = TpmKeyFile::from_bytes(&bytes)?;
         ensure!(
             key.kind() != TpmKeyType::Importable,
             "importable TPMKeys are not supported; use `tpm2sh import --loadable` with the original private key on the target TPM"
@@ -235,13 +239,7 @@ impl Key {
         let parent_type = TpmHt::from_handle(parent);
         let primary = parent_type == Some(TpmHt::Transient) || parent == TpmRh::Owner.value();
         let primary_handle = if primary {
-            let command = TpmCreatePrimaryCommand {
-                handles: [TpmHandle::new(TpmRh::Owner.value())],
-                in_public: Tpm2bPublic {
-                    inner: tpm2_cli::storage_primary_template(),
-                },
-                ..Default::default()
-            };
+            let command = tpm2_cli::storage_primary_command(TpmRh::Owner);
             let response = device.transmit_authorized(&command, &mut TpmPassword(&[]))?;
             let unmarshaled = response.unmarshal::<TpmCreatePrimaryResponse>();
             match unmarshaled {
@@ -276,11 +274,20 @@ impl Key {
             load.handles[0] = handle;
         }
         let load = Load(load);
-        let result = load_and_execute(device, &load.0, operation);
-        if let Some(handle) = primary_handle {
-            device.flush_context(handle)?;
+        match load_and_execute(device, &load.0, operation) {
+            Ok(value) => {
+                if let Some(handle) = primary_handle {
+                    device.flush_context(handle)?;
+                }
+                Ok(value)
+            }
+            Err(err) => {
+                if let Some(handle) = primary_handle {
+                    let _ = device.flush_context(handle);
+                }
+                Err(err)
+            }
         }
-        result
     }
 
     pub fn execute(&self, device: &mut TpmDevice, pin: &[u8], data: &[u8]) -> Result<ApduResponse> {

@@ -20,11 +20,11 @@ Install GnuPG with `gpg` on `PATH`, `scdaemon` and a compatible virtual PC/SC
 reader. On Debian, install `pcscd` and `vsmartcard-vpcd`. Restart `pcscd` if
 it was running when you installed the driver. This can interrupt other cards.
 
-Linux defaults to `/dev/tpmrm0`. On Linux and macOS, `--device` overrides
-`TPM2CD_DEVICE`. macOS requires an explicit TPM character device. Windows uses
-TPM Base Services, or `--pipe` to connect to a local software TPM. The virtual
-reader and TPM must be available separately; the release packages do not
-install drivers or emulate a TPM.
+Linux defaults to `/dev/tpmrm0`; `--device` overrides `TPM2CD_DEVICE` on Unix.
+macOS requires an explicit character device, and Windows uses TPM Base
+Services or `--pipe`. See [tpm2cd(1)] for device selection. The virtual reader
+and TPM must be available separately; the release packages do not install
+drivers or emulate a TPM.
 
 Build with `cargo build --release -p tpm2cd`. On Linux, select AWS-LC with
 `--no-default-features --features aws-lc`, or `aws-lc-fips` for FIPS mode.
@@ -115,15 +115,12 @@ git -c gpg.format=openpgp -c user.signingkey="${SIGN_FPR}!" tag -s v1 -m v1
 git verify-tag v1
 ```
 
-The TPM checks the PIN on the private operation, not on the card's `VERIFY`
-command. Each signature requires a PIN. Decryption and authentication share
-a PIN for up to 30 seconds. A card reset clears both PINs.
-
-The PIN retry counter shows the remaining dictionary-attack attempts shared
-by all lockout-protected keys on the TPM. At zero, GnuPG reports a blocked
-PIN and the daemon does not send the private TPM command. Retry after the
-lockout expires or is reset. The signature counter resets when the daemon
-exits. Restart the daemon after a reader disconnect or certificate change.
+The TPM checks the PIN on each private operation. Decryption and
+authentication share it for up to 30 seconds, and a card reset clears both.
+The TPM retry counter shows remaining lockout-protected attempts; at zero,
+GnuPG reports a blocked PIN without sending the private command. The signature
+counter resets when the daemon exits. Restart after a reader disconnect or
+certificate change.
 
 [tpm2cd(1)]: man/man1/tpm2cd.1
 [shell]: https://github.com/puavo-org/tpm2-library/tree/main/packages/tpm2sh
