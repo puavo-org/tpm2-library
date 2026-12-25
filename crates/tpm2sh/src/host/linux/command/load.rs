@@ -2,7 +2,9 @@
 // Copyright (c) 2025 Opinsys Oy
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
-use crate::command::load::{KERNEL_BLOBAUTH_HEX_SIZE, KERNEL_BLOBAUTH_MAX_SIZE};
+use crate::command::load::{
+    KERNEL_BLOBAUTH_HEX_SIZE, KERNEL_BLOBAUTH_MAX_SIZE, fits_kernel_blobauth,
+};
 use anyhow::{Context, Result, anyhow};
 use std::ffi::CString;
 use tpm2_tpmkey::TpmKeyFile;
@@ -73,10 +75,7 @@ fn kernel_blobauth(auth: &[u8]) -> Result<String> {
         return Ok(hex::encode(auth));
     }
 
-    if auth.len() <= KERNEL_BLOBAUTH_MAX_SIZE
-        && auth.len() != 2 * KERNEL_BLOBAUTH_HEX_SIZE
-        && auth.iter().all(u8::is_ascii_graphic)
-    {
+    if fits_kernel_blobauth(auth) {
         return Ok(auth.iter().copied().map(char::from).collect());
     }
 

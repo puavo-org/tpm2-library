@@ -3,7 +3,7 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
 use crate::{
-    command::load::{KERNEL_BLOBAUTH_HEX_SIZE, KERNEL_BLOBAUTH_MAX_SIZE},
+    command::load::{KERNEL_BLOBAUTH_HEX_SIZE, KERNEL_BLOBAUTH_MAX_SIZE, fits_kernel_blobauth},
     error::device_err,
     handle::parse_handle,
     io::read_bounded,
@@ -125,10 +125,7 @@ impl SealedPassword {
             }
         }
         ensure!(
-            !bytes.is_empty()
-                && bytes.len() <= KERNEL_BLOBAUTH_MAX_SIZE
-                && bytes.len() != 2 * KERNEL_BLOBAUTH_HEX_SIZE
-                && bytes.iter().all(u8::is_ascii_graphic),
+            !bytes.is_empty() && fits_kernel_blobauth(&bytes),
             "expected 1 to {KERNEL_BLOBAUTH_MAX_SIZE} printable ASCII characters without spaces, except length {}",
             2 * KERNEL_BLOBAUTH_HEX_SIZE
         );

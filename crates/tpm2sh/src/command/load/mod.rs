@@ -55,6 +55,13 @@ pub(crate) const KERNEL_BLOBAUTH_HEX_SIZE: usize = 20;
 /// The longest `blobauth` passed verbatim to the kernel.
 pub(crate) const KERNEL_BLOBAUTH_MAX_SIZE: usize = 64;
 
+/// Returns `true` if `bytes` can be passed verbatim as `blobauth`.
+pub(crate) fn fits_kernel_blobauth(bytes: &[u8]) -> bool {
+    bytes.len() <= KERNEL_BLOBAUTH_MAX_SIZE
+        && bytes.len() != 2 * KERNEL_BLOBAUTH_HEX_SIZE
+        && bytes.iter().all(u8::is_ascii_graphic)
+}
+
 /// Load an object from a PEM/DER TPMKey.
 #[derive(FromArgs, Debug)]
 #[argh(
