@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use tpm2_crypto::{TpmHash, tpm_make_name};
+use tpm2_policy_language::policy_or_digest;
 use tpm2_protocol::{
     TpmUnmarshal,
     basic::{TpmHandle, TpmList},
@@ -207,8 +208,10 @@ impl KernelPolicy {
                 "PolicyOR branch digest mismatch"
             );
         }
-        let code = TpmCc::PolicyOr.value().to_be_bytes();
-        Ok(self.hash.digest_tpm2b(&[self.zero(), &code, body])?)
+        Ok(policy_or_digest(
+            self.hash,
+            body.chunks_exact(self.hash.size()),
+        )?)
     }
 
     fn step(&mut self, previous: &Tpm2bDigest, cc: TpmCc, body: &[u8]) -> Result<Tpm2bDigest> {

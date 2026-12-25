@@ -6,11 +6,12 @@ mod authorization;
 mod protection;
 
 use super::{ObjectStore, Pcrs, Profile, Service};
-use crate::command::{default_symmetric, policy_or_digest};
+use crate::command::default_symmetric;
 pub(super) use auth_value::AuthValue;
 pub(super) use authorization::Authorization;
 use openssl::rand::rand_bytes;
 use tpm2_crypto::TpmHash;
+use tpm2_policy_language::policy_or_digest;
 use tpm2_protocol::{
     TpmMarshal, TpmUnmarshal, TpmWriter,
     basic::TpmHandle,
@@ -452,7 +453,8 @@ impl SessionStore {
         if !session.trial && !list.contains(&session.digest) {
             return Err(Service::VALUE);
         }
-        session.digest = policy_or_digest(session.hash, list).map_err(|_| Service::FAILURE)?;
+        session.digest = policy_or_digest(session.hash, list.iter().map(AsRef::as_ref))
+            .map_err(|_| Service::FAILURE)?;
         Ok(TpmPolicyOrResponse::default())
     }
 }

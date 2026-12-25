@@ -83,7 +83,7 @@ use std::{borrow::Cow, collections::HashMap, fmt, iter::Peekable};
 
 use hex::FromHex;
 
-use tpm2_crypto::TpmHash;
+use tpm2_crypto::{TpmCryptoError, TpmHash};
 use tpm2_protocol::{
     TpmMarshal, TpmSized, TpmWriter,
     basic::TpmHandle,
@@ -94,6 +94,23 @@ use tpm2_protocol::{
     },
     frame::{TpmPolicyOrCommand, TpmPolicyPcrCommand},
 };
+
+/// Computes a `TPM2_PolicyOR` digest from ordered branch digests.
+///
+/// # Errors
+/// Returns an error if hashing fails.
+pub fn policy_or_digest<'a>(
+    hash: TpmHash,
+    digests: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<Tpm2bDigest, TpmCryptoError> {
+    let mut hasher = hash.hasher()?;
+    hasher.update(&[0; MAX_DIGEST_SIZE][..hash.size()])?;
+    hasher.update(&TpmCc::PolicyOr.value().to_be_bytes())?;
+    for digest in digests {
+        hasher.update(digest)?;
+    }
+    hasher.finish()
+}
 
 /// Pre-resolved data needed for policy execution.
 ///
@@ -558,14 +575,7 @@ impl TpmPolicySession {
     }
 
     fn policy_or(&mut self, cmd: &TpmPolicyOrCommand) -> Result<(), TpmPolicyError> {
-        // PolicyOR starts from zero and hashes the digests without size prefixes.
-        let mut hasher = self.hash_alg.hasher()?;
-        hasher.update(&[0; MAX_DIGEST_SIZE][..self.hash_alg.size()])?;
-        hasher.update(&TpmCc::PolicyOr.value().to_be_bytes())?;
-        for digest in cmd.p_hash_list.iter() {
-            hasher.update(digest)?;
-        }
-        self.digest = hasher.finish()?;
+        self.digest = policy_or_digest(self.hash_alg, cmd.p_hash_list.iter().map(AsRef::as_ref))?;
         Ok(())
     }
 
