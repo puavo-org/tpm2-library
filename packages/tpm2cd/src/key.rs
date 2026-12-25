@@ -55,15 +55,7 @@ pub struct Key {
     pub fingerprint: [u8; 20],
     pub created: [u8; 4],
     pub public: Vec<u8>,
-    load: Load,
-}
-
-struct Load(TpmLoadCommand);
-
-impl Drop for Load {
-    fn drop(&mut self) {
-        self.0.in_private.zeroize();
-    }
+    load: TpmLoadCommand,
 }
 
 fn load_and_execute<T>(
@@ -142,11 +134,11 @@ impl Key {
             fingerprint: subkey.fingerprint,
             created: subkey.created,
             public: crate::card::tlv(0x7f49, &material),
-            load: Load(TpmLoadCommand {
+            load: TpmLoadCommand {
                 handles: [key.parent()],
                 in_public: public,
                 in_private: private,
-            }),
+            },
         })
     }
 
@@ -235,7 +227,7 @@ impl Key {
         device: &mut TpmDevice,
         operation: impl FnOnce(&mut TpmDevice, TpmHandle) -> Result<T>,
     ) -> Result<T> {
-        let parent = self.load.0.handles[0].value();
+        let parent = self.load.handles[0].value();
         let parent_type = TpmHt::from_handle(parent);
         let primary = parent_type == Some(TpmHt::Transient) || parent == TpmRh::Owner.value();
         let primary_handle = if primary {
@@ -269,12 +261,11 @@ impl Key {
             );
             None
         };
-        let mut load = self.load.0.clone();
+        let mut load = self.load.clone();
         if let Some(handle) = primary_handle {
             load.handles[0] = handle;
         }
-        let load = Load(load);
-        match load_and_execute(device, &load.0, operation) {
+        match load_and_execute(device, &load, operation) {
             Ok(value) => {
                 if let Some(handle) = primary_handle {
                     device.flush_context(handle)?;
@@ -291,7 +282,7 @@ impl Key {
     }
 
     pub fn execute(&self, device: &mut TpmDevice, pin: &[u8], data: &[u8]) -> Result<ApduResponse> {
-        let rsa = self.load.0.in_public.object_type == TpmAlgId::Rsa;
+        let rsa = self.load.in_public.object_type == TpmAlgId::Rsa;
         self.with_loaded(device, |device, handle| {
             let mut auth = TpmPassword(pin);
             if self.slot == Slot::Decrypt {
