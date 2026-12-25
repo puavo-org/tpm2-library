@@ -12,6 +12,7 @@ use openssl::{
 use std::{io::Read, rc::Rc};
 use tpm2_protocol::{
     TpmMarshal, TpmUnmarshal, TpmWriter,
+    basic::TpmHandle,
     data::{TpmCc, TpmRh},
 };
 use zeroize::Zeroizing;
@@ -186,7 +187,7 @@ impl ObjectStore {
             let mut word = [0; 4];
             input.read_exact(&mut word)?;
             let handle = u32::from_be_bytes(word);
-            let authority = crate::handle::persistent_hierarchy(handle)
+            let authority = crate::handle::persistent_hierarchy(TpmHandle::new(handle))
                 .with_context(|| format!("invalid persistent handle: {handle:08x}"))?;
             let (hierarchy, rest) = TpmRh::unmarshal(input)?;
             input = rest;

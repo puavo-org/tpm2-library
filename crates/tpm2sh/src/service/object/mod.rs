@@ -481,7 +481,7 @@ impl ObjectStore {
     ) -> Result<TpmEvictControlResponse, TpmRc> {
         let [auth, object] = request.handles.map(TpmHandle::value);
         let target = request.persistent_handle.value();
-        let authority = persistent_hierarchy(target)
+        let authority = persistent_hierarchy(request.persistent_handle)
             .ok_or(Service::indexed(TpmRcBase::Range, TpmRcIndex::Parameter(1)))?;
         if auth != authority.value() {
             return Err(Self::HIERARCHY);

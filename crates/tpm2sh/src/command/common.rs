@@ -158,11 +158,7 @@ fn parse_handle_target(s: &str) -> Result<TpmHandle, String> {
         "endorsement" => TpmRh::Endorsement,
         "null" => TpmRh::Null,
         "lockout" => TpmRh::Lockout,
-        _ => {
-            return parse_handle(s)
-                .map(TpmHandle::new)
-                .map_err(|e| e.to_string());
-        }
+        _ => return parse_handle(s).map_err(|e| e.to_string()),
     };
     Ok(hierarchy.value().into())
 }

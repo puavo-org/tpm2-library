@@ -11,14 +11,14 @@ use tpm2_protocol::{
 };
 
 /// Parse a single handle, never a deletion pattern.
-pub(crate) fn parse_handle(input: &str) -> Result<u32> {
+pub(crate) fn parse_handle(input: &str) -> Result<TpmHandle> {
     let bytes = <[u8; 4]>::from_hex(input).context("expected 8 hex digits")?;
-    Ok(u32::from_be_bytes(bytes))
+    Ok(TpmHandle::new(u32::from_be_bytes(bytes)))
 }
 
 /// Returns the hierarchy whose persistent handle range contains `handle`.
-pub(crate) fn persistent_hierarchy(handle: u32) -> Option<TpmRh> {
-    match handle {
+pub(crate) fn persistent_hierarchy(handle: TpmHandle) -> Option<TpmRh> {
+    match handle.value() {
         0x8100_0000..=0x817f_ffff => Some(TpmRh::Owner),
         0x8180_0000..=0x81ff_ffff => Some(TpmRh::Platform),
         _ => None,
@@ -29,10 +29,10 @@ pub(crate) fn persistent_hierarchy(handle: u32) -> Option<TpmRh> {
 fn parse_typed(input: &str, types: &[TpmHt], expected: &str) -> Result<TpmHandle> {
     let handle = parse_handle(input)?;
     ensure!(
-        TpmHt::from_handle(handle).is_some_and(|ht| types.contains(&ht)),
+        TpmHt::from_handle(handle.value()).is_some_and(|ht| types.contains(&ht)),
         "expected {expected}"
     );
-    Ok(handle.into())
+    Ok(handle)
 }
 
 macro_rules! typed_handle {
@@ -96,12 +96,10 @@ impl FromStr for ReadHandle {
     type Err = anyhow::Error;
 
     fn from_str(input: &str) -> Result<Self> {
-        let value = parse_handle(input)?;
-        match TpmHt::from_handle(value) {
-            Some(TpmHt::Transient | TpmHt::Persistent) => {
-                Ok(Self::Object(ObjectHandle(value.into())))
-            }
-            Some(TpmHt::NvIndex) => Ok(Self::Nv(NvIndex(value.into()))),
+        let handle = parse_handle(input)?;
+        match TpmHt::from_handle(handle.value()) {
+            Some(TpmHt::Transient | TpmHt::Persistent) => Ok(Self::Object(ObjectHandle(handle))),
+            Some(TpmHt::NvIndex) => Ok(Self::Nv(NvIndex(handle))),
             _ => bail!("expected an object handle or NV index"),
         }
     }
@@ -137,14 +135,14 @@ impl FromStr for Parent {
             "endorsement" => Some(TpmRh::Endorsement),
             "platform" => Some(TpmRh::Platform),
             _ => {
-                let value = parse_handle(input)?;
+                let handle = parse_handle(input)?;
                 if matches!(
-                    TpmHt::from_handle(value),
+                    TpmHt::from_handle(handle.value()),
                     Some(TpmHt::Transient | TpmHt::Persistent)
                 ) {
-                    return Ok(Self::Object(ObjectHandle(value.into())));
+                    return Ok(Self::Object(ObjectHandle(handle)));
                 }
-                TpmRh::try_from(value).ok()
+                TpmRh::try_from(handle.value()).ok()
             }
         };
         match rh {

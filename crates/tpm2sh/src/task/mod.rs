@@ -594,7 +594,7 @@ impl TaskState {
         object_to_evict: TpmHandle,
         persistent_handle: TpmHandle,
     ) -> Result<()> {
-        let auth_handle = persistent_hierarchy(persistent_handle.value())
+        let auth_handle = persistent_hierarchy(persistent_handle)
             .ok_or_else(|| anyhow!("expected a persistent handle: {persistent_handle:08x}"))?
             .value()
             .into();

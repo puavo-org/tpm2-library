@@ -155,7 +155,7 @@ impl Read {
     }
 
     fn resolve_hierarchy_str(rh: Option<TpmRh>, handle: TpmHandle) -> &'static str {
-        rh.or_else(|| persistent_hierarchy(handle.value()))
+        rh.or_else(|| persistent_hierarchy(handle))
             .map_or("unknown", Self::hierarchy_name)
     }
 
