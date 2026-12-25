@@ -86,6 +86,7 @@ where
         }
         buf.zeroize();
         mem::swap(buf, &mut self.reply);
+        self.reply.clear();
         Ok(())
     }
 }
