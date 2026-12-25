@@ -68,18 +68,13 @@ pub use hash::{TpmHash, TpmHasher};
 pub use rsa::TpmRsaExternalKey;
 pub use template::TpmPublicTemplate;
 
-/// `KDFa`/`KDFe` label for the outer wrapping seed of a `TPM2_Duplicate` /
-/// `TPM2_Import` exchange. Used internally by this crate; exported for callers
-/// assembling those command flows.
+/// `KDFa` label for the outer wrapping seed of a duplication.
 pub const KDF_LABEL_DUPLICATE: &[u8] = b"DUPLICATE";
 
 /// `KDFa` label for the HMAC integrity key protecting a duplication blob.
-/// Exported for callers assembling `TPM2_Import` / `TPM2_Duplicate` flows.
 pub const KDF_LABEL_INTEGRITY: &[u8] = b"INTEGRITY";
 
-/// `KDFa` label for the symmetric storage key wrapping a child object's
-/// sensitive area. Exported for callers assembling `TPM2_Import` /
-/// `TPM2_Duplicate` flows.
+/// `KDFa` label for the symmetric key wrapping a child object's sensitive area.
 pub const KDF_LABEL_STORAGE: &[u8] = b"STORAGE";
 
 /// Trait for cryptographic public keys.
@@ -138,17 +133,19 @@ impl<const N: usize> std::fmt::Debug for TpmPrivateComponent<N> {
     }
 }
 
-fn private_component<const N: usize>(
-    value: &openssl::bn::BigNumRef,
-) -> Result<TpmPrivateComponent<N>, TpmCryptoError> {
-    // Round up without the signed addition in `BigNumRef::num_bytes`.
-    let len = value.num_bits().cast_unsigned().div_ceil(8) as usize;
-    let max = N.min(usize::from(u16::MAX));
-    if len > max {
-        return Err(TpmCryptoError::InvalidPrivateKeySize { len, max });
-    }
+impl<const N: usize> TryFrom<&openssl::bn::BigNumRef> for TpmPrivateComponent<N> {
+    type Error = TpmCryptoError;
 
-    Ok(TpmPrivateComponent(zeroize::Zeroizing::new(value.to_vec())))
+    fn try_from(value: &openssl::bn::BigNumRef) -> Result<Self, Self::Error> {
+        // Round up without the signed addition in `BigNumRef::num_bytes`.
+        let len = value.num_bits().cast_unsigned().div_ceil(8) as usize;
+        let max = N.min(usize::from(u16::MAX));
+        if len > max {
+            return Err(TpmCryptoError::InvalidPrivateKeySize { len, max });
+        }
+
+        Ok(Self(zeroize::Zeroizing::new(value.to_vec())))
+    }
 }
 
 /// Computes an object's Name from its public area.

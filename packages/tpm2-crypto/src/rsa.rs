@@ -170,7 +170,7 @@ impl TpmRsaExternalKey {
     ) -> Result<(Self, <Self as TpmExternalKey>::Sensitive), TpmCryptoError> {
         let public = Self::from_rsa(rsa)?;
         let prime = rsa.p().ok_or(TpmCryptoError::MissingRsaPrivatePrime)?;
-        Ok((public, crate::private_component(prime)?))
+        Ok((public, TpmPrivateComponent::try_from(prime)?))
     }
 
     fn from_rsa(rsa: &RsaRef<impl HasPublic>) -> Result<Self, TpmCryptoError> {

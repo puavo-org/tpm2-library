@@ -253,7 +253,7 @@ impl TpmEccExternalKey {
         ec_key: &EcKeyRef<Private>,
     ) -> Result<(Self, <Self as TpmExternalKey>::Sensitive), TpmCryptoError> {
         let public = Self::from_ec_key(ec_key)?;
-        Ok((public, crate::private_component(ec_key.private_key())?))
+        Ok((public, TpmPrivateComponent::try_from(ec_key.private_key())?))
     }
 
     fn to_ec_key(&self, group: &EcGroupRef) -> Result<EcKey<Public>, TpmCryptoError> {

@@ -389,16 +389,11 @@ impl TpmHash {
         check_output_len(output, key_bytes)?;
 
         let (label_data, terminator) = split_label_and_terminator(label);
-
-        let mut counter: u32 = 1;
-
         let md = self.fixed_md()?;
         let pkey = PKey::hmac(hmac_key)?;
-        let mut offset = 0;
-        let mut block = Zeroizing::new([0; MAX_DIGEST_SIZE]);
         let block_len = self.size();
 
-        while offset < key_bytes {
+        fill_kdf_output(key_bytes, output, |counter, block| {
             let counter_bytes = counter.to_be_bytes();
             let hmac_payload = [
                 counter_bytes.as_slice(),
@@ -409,22 +404,12 @@ impl TpmHash {
                 key_bits_bytes.as_slice(),
             ];
 
-            let len = Signer::new(md, &pkey)
-                .and_then(|mut signer| {
-                    for chunk in &hmac_payload {
-                        signer.update(chunk)?;
-                    }
-                    signer.sign(&mut block[..block_len])
-                })
-                .inspect_err(|_| output[..offset].zeroize())?;
-
-            let remaining = key_bytes - offset;
-            let to_take = remaining.min(len);
-            output[offset..offset + to_take].copy_from_slice(&block[..to_take]);
-            offset += to_take;
-
-            counter += 1;
-        }
+            let mut signer = Signer::new(md, &pkey)?;
+            for chunk in &hmac_payload {
+                signer.update(chunk)?;
+            }
+            Ok(signer.sign(&mut block[..block_len])?)
+        })?;
 
         Ok(key_bytes)
     }
@@ -487,14 +472,10 @@ impl TpmHash {
         }
 
         let (label_data, terminator) = split_label_and_terminator(label);
-
-        let mut counter: u32 = 1;
         let md = self.md()?;
         let mut hasher = MdCtx::new()?;
-        let mut block = Zeroizing::new([0; MAX_DIGEST_SIZE]);
-        let mut offset = 0;
 
-        while offset < key_bytes {
+        fill_kdf_output(key_bytes, output, |counter, block| {
             let counter_bytes = counter.to_be_bytes();
             let digest_payload = [
                 &counter_bytes,
@@ -505,22 +486,12 @@ impl TpmHash {
                 context_v,
             ];
 
-            let len = (|| {
-                hasher.digest_init(md)?;
-                for chunk in &digest_payload {
-                    hasher.digest_update(chunk)?;
-                }
-                self.finalize(&mut hasher, &mut *block)
-            })()
-            .inspect_err(|_| output[..offset].zeroize())?;
-
-            let remaining = key_bytes - offset;
-            let to_take = remaining.min(len);
-            output[offset..offset + to_take].copy_from_slice(&block[..to_take]);
-            offset += to_take;
-
-            counter += 1;
-        }
+            hasher.digest_init(md)?;
+            for chunk in &digest_payload {
+                hasher.digest_update(chunk)?;
+            }
+            self.finalize(&mut hasher, block)
+        })?;
 
         // As in the TCG reference implementation, the excess high-order bits
         // of the first octet are cleared when `key_bits` is not byte-aligned.
@@ -530,6 +501,28 @@ impl TpmHash {
 
         Ok(key_bytes)
     }
+}
+
+fn fill_kdf_output(
+    key_bytes: usize,
+    output: &mut [u8],
+    mut derive_block: impl FnMut(u32, &mut [u8]) -> Result<usize, TpmCryptoError>,
+) -> Result<(), TpmCryptoError> {
+    let mut counter: u32 = 1;
+    let mut block = Zeroizing::new([0; MAX_DIGEST_SIZE]);
+    let mut offset = 0;
+
+    while offset < key_bytes {
+        let len =
+            derive_block(counter, &mut block[..]).inspect_err(|_| output[..offset].zeroize())?;
+        let remaining = key_bytes - offset;
+        let to_take = remaining.min(len);
+        output[offset..offset + to_take].copy_from_slice(&block[..to_take]);
+        offset += to_take;
+        counter += 1;
+    }
+
+    Ok(())
 }
 
 fn split_label_and_terminator(label: &[u8]) -> (&[u8], &[u8]) {
