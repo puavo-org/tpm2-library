@@ -321,6 +321,9 @@ impl TpmHash {
     /// Implements the `KDFa` key derivation function from the TPM
     /// specification.
     ///
+    /// The returned key material is zeroized on drop; use
+    /// [`Self::kdfa_into`] to write directly into caller storage.
+    ///
     /// # Errors
     ///
     /// Returns [`TpmCryptoError::InvalidHash`] for SHAKE algorithms or
@@ -335,13 +338,12 @@ impl TpmHash {
         context_a: &[u8],
         context_b: &[u8],
         key_bits: usize,
-    ) -> Result<Vec<u8>, TpmCryptoError> {
+    ) -> Result<Zeroizing<Vec<u8>>, TpmCryptoError> {
         let (key_bytes, _) = checked_kdf_key_bits(key_bits)?;
         if hmac_key.is_empty() {
             return Err(TpmCryptoError::MissingKey);
         }
-        self.fixed_md()?;
-        let mut key_stream = vec![0; key_bytes];
+        let mut key_stream = Zeroizing::new(vec![0; key_bytes]);
         let len = self.kdfa_into(
             hmac_key,
             label,
@@ -432,6 +434,9 @@ impl TpmHash {
     /// When `key_bits` is not a multiple of eight, the excess high-order bits
     /// of the first output octet are cleared.
     ///
+    /// The returned key material is zeroized on drop; use
+    /// [`Self::kdfe_into`] to write directly into caller storage.
+    ///
     /// # Errors
     ///
     /// Returns [`TpmCryptoError::InvalidMessageDigestNid`] if the digest is unavailable.
@@ -445,12 +450,9 @@ impl TpmHash {
         context_u: &[u8],
         context_v: &[u8],
         key_bits: usize,
-    ) -> Result<Vec<u8>, TpmCryptoError> {
+    ) -> Result<Zeroizing<Vec<u8>>, TpmCryptoError> {
         let (key_bytes, _) = checked_kdf_key_bits(key_bits)?;
-        if key_bytes != 0 {
-            self.md()?;
-        }
-        let mut key_stream = vec![0; key_bytes];
+        let mut key_stream = Zeroizing::new(vec![0; key_bytes]);
         let len = self.kdfe_into(z, label, context_u, context_v, key_bits, &mut key_stream)?;
         key_stream.truncate(len);
         Ok(key_stream)
