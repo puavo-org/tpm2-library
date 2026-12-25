@@ -118,11 +118,14 @@ where
 }
 
 /// A size-checked private key component that is zeroized on drop.
-pub struct TpmPrivateComponent<const N: usize>(zeroize::Zeroizing<Vec<u8>>);
+pub struct TpmPrivateComponent<const N: usize> {
+    bytes: zeroize::Zeroizing<[u8; N]>,
+    len: usize,
+}
 
 impl<const N: usize> AsRef<[u8]> for TpmPrivateComponent<N> {
     fn as_ref(&self) -> &[u8] {
-        self.0.as_slice()
+        &self.bytes[..self.len]
     }
 }
 
@@ -137,14 +140,16 @@ impl<const N: usize> TryFrom<&openssl::bn::BigNumRef> for TpmPrivateComponent<N>
     type Error = TpmCryptoError;
 
     fn try_from(value: &openssl::bn::BigNumRef) -> Result<Self, Self::Error> {
-        // Round up without the signed addition in `BigNumRef::num_bytes`.
-        let len = value.num_bits().cast_unsigned().div_ceil(8) as usize;
+        let raw = zeroize::Zeroizing::new(value.to_vec());
+        let len = raw.len();
         let max = N.min(usize::from(u16::MAX));
         if len > max {
             return Err(TpmCryptoError::InvalidPrivateKeySize { len, max });
         }
 
-        Ok(Self(zeroize::Zeroizing::new(value.to_vec())))
+        let mut bytes = zeroize::Zeroizing::new([0; N]);
+        bytes[..len].copy_from_slice(&raw);
+        Ok(Self { bytes, len })
     }
 }
 
