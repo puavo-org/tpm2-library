@@ -25,9 +25,10 @@ Linux defaults to `/dev/tpmrm0`. On Linux and macOS, `--device` overrides
 TPM Base Services. The virtual reader and TPM must be available separately;
 the release packages do not install drivers or emulate a TPM.
 
-Build with `cargo build --release -p tpm2cd`. As with `tpm2sh`, use
-`--no-default-features --features aws-lc` or `aws-lc-fips` on Linux to select
-that backend. The FIPS build requires an active FIPS provider. This does not
+Build with `cargo build --release -p tpm2cd`. On Linux, add
+`--no-default-features --features aws-lc` to select AWS-LC, or use `aws-lc-fips`
+instead of `aws-lc` for FIPS mode. The FIPS build checks that AWS-LC FIPS mode
+is active at startup; it does not need an OpenSSL FIPS provider. This does not
 certify the card, reader or GnuPG.
 
 ## Prepare the subkeys
@@ -46,16 +47,25 @@ RSASSA or ECDSA. Decryption uses RSAES or ECDH. Ed25519 and Curve25519 keys
 cannot be used. A public certificate alone cannot transfer a private key
 from a hardware token. Keep the original offline backup.
 
+Run `tpm2sh import --loadable` on the target TPM with the original private
+keys; the daemon cannot load importable transfer files. For a transient
+parent handle or the owner hierarchy, the daemon recreates the TCG H-2
+ECC NIST P-256 storage primary in the owner hierarchy. A persistent ECC
+storage parent must be available at its recorded handle. The parent
+authorization must be empty, as must the owner hierarchy authorization if
+the daemon recreates the primary.
+
+Use the same 6–32 byte PIN for all slots. Policy-bound and
+dictionary-attack-exempt keys are not supported; use `--lock` when importing.
 For a GnuPG secret signing subkey backup, see “Import an OpenPGP signing
 subkey” in the [tpm2sh README][shell].
 
 If you have the matching private subkeys in PEM format, provision them on a
-trusted machine with `tpm2sh`. Use the same TPM for provisioning and for
-`tpm2cd`. Use the same 6–32 byte PIN for all slots. `PIN_HEX` is its hex
-encoding, not the PIN typed at the GnuPG prompt. The `--password` argument may
-be visible to local processes during provisioning. `TPM2SH_VTPM` caches the
-parent context across `tpm2sh` commands; it does not emulate the TPM.
-For example, for two RSA-2048 keys and a P-256 encryption key:
+trusted machine with `tpm2sh`. `PIN_HEX` is the PIN's hex encoding, not the
+PIN typed at the GnuPG prompt. The `--password` argument may be visible to
+local processes during provisioning. `TPM2SH_VTPM` caches the parent context
+across `tpm2sh` commands; it does not emulate the TPM. For example, for two
+RSA-2048 keys and a P-256 encryption key:
 
 ```sh
 export TPM2SH_VTPM=$(mktemp -d)
@@ -67,15 +77,6 @@ tpm2sh import "$parent" ecc-nist-p256:sha256:ecdh --lock --password "$PIN_HEX" \
 tpm2sh import "$parent" rsa-2048:sha256:rsassa --lock --password "$PIN_HEX" \
     --loadable -I auth.pem -O auth.tpm
 ```
-
-`tpm2cd` loads keys under their original storage parent. Use
-`tpm2sh import --loadable` on the target TPM; an importable TPMKey is only a
-transfer file.
-
-For transient parent handles the daemon recreates the default owner ECC
-primary. A persistent parent must be available at its recorded handle. Parent
-authorization must be empty. Policy-bound and dictionary-attack-exempt keys
-are not supported.
 
 ## Use the card
 
