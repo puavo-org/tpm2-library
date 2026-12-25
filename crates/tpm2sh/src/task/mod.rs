@@ -174,9 +174,10 @@ impl TaskState {
 
     /// Writes and flushes the handle for a tracked transient object.
     ///
-    /// With a vTPM cache, save the context before writing its virtual handle
-    /// and roll back the new record if saving or delivery fails. Without a
-    /// cache, leave the object loaded only after its handle is delivered.
+    /// With a vTPM cache, save the context and flush the physical handle before
+    /// publishing the virtual handle. Roll back the new record if saving or
+    /// delivery fails. Without a cache, leave the object loaded only after its
+    /// handle is delivered.
     ///
     /// # Errors
     ///
@@ -195,8 +196,11 @@ impl TaskState {
             writeln!(writer, "{handle:08x}")?;
             writer.flush()
         };
-        if let Some(cache) = &mut self.cache {
+        if self.cache.is_some() {
             let context = device.save_context(handle).map_err(device_err)?;
+            device.flush_context(handle).map_err(device_err)?;
+            self.untrack(handle);
+            let cache = self.cache.as_mut().expect("cache enabled");
             let vhandle = cache.save_transient(context, public, parent_public, policy)?;
             let result = cache
                 .flush()
