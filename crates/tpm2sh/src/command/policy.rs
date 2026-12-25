@@ -349,7 +349,7 @@ pub(super) fn approve(
     let Some(PolicyArg::Signed(first)) = args.first() else {
         bail!("--approve requires a signed --policy")
     };
-    let public = Load::parse_public(key.public())?;
+    let public: Tpm2bPublic = Load::unmarshal_exact(key.public())?;
     ensure!(public.name_alg == alg, "object hash mismatch");
     let prefix = check_authority(&key)?.context("expected a signed policy")?;
     let authority = first.authority()?;

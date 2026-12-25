@@ -113,7 +113,7 @@ impl Task for Load {
             return self.load_kernel_key(tpm_key, name, writer, signer.as_ref());
         }
 
-        let public = Self::parse_public(tpm_key.public())?;
+        let public: Tpm2bPublic = Self::unmarshal_exact(tpm_key.public())?;
         let paths = tpm_key.auth_policy().unwrap_or_default();
         if !paths.is_empty() && signer.is_none() {
             let prefix = tpm_key.policy().first().context("missing PolicyOR")?;
@@ -227,7 +227,8 @@ impl Load {
             return Err(anyhow!("kernel trusted keys do not support RSA parents"));
         }
 
-        let public = Self::parse_public(tpm_key.public())?.inner;
+        let public: Tpm2bPublic = Self::unmarshal_exact(tpm_key.public())?;
+        let public = public.inner;
         let uses_auth = if tpm_key.policy().is_empty() {
             if !public
                 .object_attributes
@@ -275,11 +276,7 @@ impl Load {
         .map_err(Into::into)
     }
 
-    pub(super) fn parse_public(public: &[u8]) -> Result<Tpm2bPublic> {
-        Self::unmarshal_exact(public)
-    }
-
-    fn unmarshal_exact<T: TpmUnmarshal>(bytes: &[u8]) -> Result<T> {
+    pub(super) fn unmarshal_exact<T: TpmUnmarshal>(bytes: &[u8]) -> Result<T> {
         let (value, rest) = T::unmarshal(bytes)?;
         anyhow::ensure!(rest.is_empty(), "malformed data");
         Ok(value)
