@@ -177,7 +177,7 @@ impl TpmPolicyExpression {
                     current_branch.push(Self::CommandCode(cmd.code));
                 }
                 TpmCommand::PolicyPcr(cmd) => current_branch.push(Self::Pcr {
-                    selections: cmd.pcrs,
+                    selections: cmd.pcrs.clone(),
                     digest: Some(cmd.pcr_digest),
                 }),
                 TpmCommand::PolicySecret(cmd) => {
@@ -391,7 +391,7 @@ impl PolicyCompiler<'_> {
 
         let cmd = TpmPolicyPcrCommand {
             pcr_digest,
-            pcrs: *selections,
+            pcrs: selections.clone(),
             handles: [0.into()],
         };
 
@@ -455,9 +455,13 @@ impl PolicyCompiler<'_> {
             p_hash_list: digests,
             handles: [0.into()],
         };
-        for &end in &ends[..branches.len()] {
-            self.commands[end].0 = TpmCommand::PolicyOr(cmd);
+        self.session.policy_or(&cmd)?;
+        if let Some((&last, earlier)) = ends[..branches.len()].split_last() {
+            for &end in earlier {
+                self.commands[end].0 = TpmCommand::PolicyOr(cmd.clone());
+            }
+            self.commands[last].0 = TpmCommand::PolicyOr(cmd);
         }
-        self.session.policy_or(&cmd)
+        Ok(())
     }
 }
