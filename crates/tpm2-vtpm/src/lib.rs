@@ -661,23 +661,15 @@ impl VtpmCache {
 
     /// Finds the ancestor chain for a given VTPM handle.
     ///
-    /// Traverses up the parent hierarchy from the target `virtual_handle`, checking
-    /// both the cache and persistent TPM handles, until it finds the root. The
-    /// root can be a persistent physical handle or a non-persistent primary key
-    /// stored in the VTPM cache.
-    ///
-    /// Returns a list of [`TpmHandle`]s representing the path from the
-    /// root *down* to the target, ready for loading.
+    /// Returns handles from the root to `target_handle`, including both.
+    /// A root is either a persistent handle or a cached primary.
     ///
     /// # Errors
     ///
-    /// Returns [`Marshal`](crate::VtpmError::Marshal) when serializing a
-    /// public key fails.
-    /// Returns [`HandleNotFound`](crate::VtpmError::HandleNotFound) when the
-    /// `target_virtual_handle` does not exist in the cache.
-    /// Returns [`ParentNotFound`](crate::VtpmError::ParentNotFound) when an
-    /// intermediate parent cannot be found in the cache or as a persistent
-    /// handle, or when the cached parent links form a cycle.
+    /// Returns [`VtpmError::Crypto`] if computing a parent Name fails,
+    /// [`VtpmError::HandleNotFound`] if a required cache entry is missing, or
+    /// [`VtpmError::ParentNotFound`] if a parent cannot be resolved or the cache
+    /// contains a cycle.
     pub fn fetch_ancestors(&self, target_handle: TpmHandle) -> Result<Vec<TpmHandle>, VtpmError> {
         let mut current_virtual_handle = target_handle;
         let mut chain = Vec::new();
