@@ -4,12 +4,17 @@ pagination:
   data: manuals
   size: 1
   alias: doc
+eleventyComputed:
+  title: "{{ doc.title }}"
 permalink: "/{{ doc.name }}.1.html"
 eleventyExcludeFromCollections: true
 ---
-<h1>{{ doc.title }}</h1>
-{% manpage doc.name %}
-<footer class="site-footer">
-  <a href="{{ repo }}/blob/main/packages/{{ doc.name }}/man/man1/{{ doc.name }}.1">Manual source</a>
-  · <a href="{{ repo }}/blob/main/packages/{{ doc.name }}/LICENSE">License</a>
-</footer>
+{% set packageSource = repo ~ "/blob/main/packages/" ~ doc.name -%}
+<article class="manual-page">
+  <h1>{{ title }}</h1>
+  {% manpage doc.name %}
+  <footer>
+    <a href="{{ packageSource }}/man/man1/{{ doc.name }}.1">Manual source</a>
+    · <a href="{{ packageSource }}/LICENSE">License</a>
+  </footer>
+</article>

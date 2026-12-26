@@ -1,21 +1,20 @@
 # TPM 2.0 website
 
-This package builds <https://tcg-tpm.github.io/> with Eleventy from the
-sources in `src/`. The homepage, architecture diagram, stylesheet and `mandoc`
-rendered manuals share one layout and are written to `dist/`.
+Eleventy builds <https://tcg-tpm.github.io/> into `dist/`, using `mandoc` to
+render the tools' man pages. Edit `src/index.njk` to change the homepage.
+The site uses a local stylesheet and system fonts.
+
+Preview locally with Node.js 22 or newer, npm, `mandoc`, and Python 3.
+From the repository root:
 
 ```sh
+cd packages/tcg-tpm.github.io
 npm ci
-./packages/tcg-tpm.github.io/build.sh
-python3 -m http.server 8000 --bind 127.0.0.1 \
-  -d packages/tcg-tpm.github.io/dist
+./build.sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
-The site uses local assets only and the system font stack. No web fonts are
-loaded. Links to the source repository and releases need a connection.
-
-Edit the architecture diagram directly in `src/_includes/diagram.njk`. The
-inline SVG is part of the generated page and needs no build-time image tool.
+Open <http://127.0.0.1:8000/>.
 
 `.github/workflows/publish-site.yml` installs the site dependencies before
 building, then replaces `tcg-tpm/tcg-tpm.github.io` with `dist/`. The Pages
