@@ -204,6 +204,8 @@ pub struct TpmKeyFile {
     rsa_parent: bool,
 }
 
+type DecodedTpmKeyAsn1 = TpmKeyAsn1<Octets<Zeroizing<Vec<u8>>>, Octets<Vec<u8>>, String>;
+
 impl TpmKeyFile {
     /// Constructs a key from its TPM areas and optional encrypted import seed.
     ///
@@ -443,7 +445,7 @@ impl TpmKeyFile {
         Self::from_asn1(asn1)
     }
 
-    fn to_asn1(&self) -> TpmKeyAsn1<&EncodedField, Octets<&[u8]>, &str> {
+    fn to_asn1(&self) -> TpmKeyAsn1<Octets<&[u8]>, Octets<&[u8]>, &str> {
         let policy = (!self.policy.is_empty())
             .then(|| self.policy.iter().map(TpmKeyCommandAsn1::from).collect());
         let auth_policy = self
@@ -453,36 +455,33 @@ impl TpmKeyFile {
             key_type: self.kind.oid(),
             empty_auth: self.empty_auth.then_some(true),
             policy,
-            secret: self.secret.as_ref(),
+            secret: self.secret().map(Octets),
             auth_policy,
             description: self.description(),
             rsa_parent: self.rsa_parent.then_some(true),
             parent: self.parent.into(),
-            pubkey: &self.public,
-            privkey: &self.private,
+            pubkey: Octets(self.public()),
+            privkey: Octets(self.private()),
         }
     }
 
-    fn from_asn1(
-        asn1: TpmKeyAsn1<EncodedField, Octets<Vec<u8>>, String>,
-    ) -> Result<Self, TpmKeyError> {
-        let public_alg = Tpm2bPublicWire::cast(asn1.pubkey.bytes())
+    fn from_asn1(asn1: DecodedTpmKeyAsn1) -> Result<Self, TpmKeyError> {
+        let public_alg = Tpm2bPublicWire::cast(&asn1.pubkey.0)
             .and_then(Tpm2bPublicWire::inner)
             .map_err(TpmKeyError::Unmarshal)?
             .object_type;
-        Tpm2b::<MAX_PRIVATE_SIZE>::validate(asn1.privkey.bytes())
-            .map_err(TpmKeyError::Unmarshal)?;
+        Tpm2b::<MAX_PRIVATE_SIZE>::validate(&asn1.privkey.0).map_err(TpmKeyError::Unmarshal)?;
 
         let mut key = Self {
             kind: TpmKeyType::from_oid(asn1.key_type)?,
-            public: asn1.pubkey,
-            private: asn1.privkey,
+            public: EncodedField(asn1.pubkey.0),
+            private: EncodedField(asn1.privkey.0),
             public_alg,
             parent: TpmHandle::new(asn1.parent),
             empty_auth: asn1.empty_auth.unwrap_or_default(),
             policy: Vec::new(),
             auth_policy: None,
-            secret: asn1.secret,
+            secret: asn1.secret.map(|Octets(bytes)| EncodedField(bytes)),
             description: asn1.description,
             rsa_parent: asn1.rsa_parent.unwrap_or_default(),
         };

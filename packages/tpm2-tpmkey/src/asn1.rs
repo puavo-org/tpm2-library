@@ -2,59 +2,12 @@
 // Copyright (c) 2025 Opinsys Oy
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
-use crate::EncodedField;
 use rasn::{
     AsnType, Decode, Decoder, Encode, Encoder,
     types::{Constraints, Identifier, ObjectIdentifier, OctetString, Tag},
 };
-use zeroize::Zeroizing;
 
-// Give rasn's OCTET STRING codec zeroizing storage for the TPM blobs.
-impl AsnType for EncodedField {
-    const TAG: Tag = OctetString::TAG;
-    const IDENTIFIER: Identifier = OctetString::IDENTIFIER;
-}
-
-impl Decode for EncodedField {
-    fn decode_with_tag_and_constraints<D: Decoder>(
-        decoder: &mut D,
-        tag: Tag,
-        constraints: &Constraints,
-    ) -> Result<Self, D::Error> {
-        let Octets(bytes) = Octets::<Zeroizing<Vec<u8>>>::decode_with_tag_and_constraints(
-            decoder,
-            tag,
-            constraints,
-        )?;
-        Ok(Self(bytes))
-    }
-}
-
-impl Encode for EncodedField {
-    fn encode_with_tag_and_constraints<'b, E: Encoder<'b>>(
-        &self,
-        encoder: &mut E,
-        tag: Tag,
-        constraints: &Constraints,
-        identifier: Identifier,
-    ) -> Result<(), E::Error> {
-        Octets(self.bytes()).encode_with_tag_and_constraints(encoder, tag, constraints, identifier)
-    }
-}
-
-impl From<&[u8]> for EncodedField {
-    fn from(bytes: &[u8]) -> Self {
-        Self::from(bytes.to_vec())
-    }
-}
-
-impl From<Vec<u8>> for EncodedField {
-    fn from(bytes: Vec<u8>) -> Self {
-        Self(Zeroizing::new(bytes))
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub(crate) struct Octets<Bytes>(pub Bytes);
 
 impl<Bytes> AsnType for Octets<Bytes> {
@@ -93,7 +46,7 @@ impl<Bytes: AsRef<[u8]>> Encode for Octets<Bytes> {
 }
 
 /// A single policy command step, directly compatible with ASN.1.
-#[derive(AsnType, Decode, Encode, Clone, Debug, Eq, PartialEq)]
+#[derive(AsnType, Decode, Encode, Clone, Eq, PartialEq)]
 pub(crate) struct TpmKeyCommandAsn1<Body> {
     #[rasn(tag(explicit(context, 0)))]
     pub command_code: u32,
@@ -102,7 +55,7 @@ pub(crate) struct TpmKeyCommandAsn1<Body> {
 }
 
 /// A policy branch (`authPolicy` case) in ASN.1.
-#[derive(AsnType, Decode, Encode, Clone, Debug, Eq, PartialEq)]
+#[derive(AsnType, Decode, Encode, Clone, Eq, PartialEq)]
 pub(crate) struct TpmAuthPolicyAsn1<Body, Text> {
     #[rasn(tag(explicit(context, 0)))]
     pub name: Option<Text>,
@@ -111,7 +64,7 @@ pub(crate) struct TpmAuthPolicyAsn1<Body, Text> {
 }
 
 /// A TPM key struct directly compatible with ASN.1 DER encoding.
-#[derive(AsnType, Decode, Encode, Clone, Debug, Eq, PartialEq)]
+#[derive(AsnType, Decode, Encode, Clone, Eq, PartialEq)]
 pub(crate) struct TpmKeyAsn1<Blob, Body, Text> {
     pub key_type: ObjectIdentifier,
     #[rasn(tag(explicit(context, 0)))]
