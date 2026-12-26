@@ -471,8 +471,8 @@ impl ObjectStore {
     pub(super) fn read_public(
         &self,
         request: TpmReadPublicCommand,
-    ) -> Result<TpmReadPublicResponse, TpmRc> {
-        Ok(self.get(request.handles[0])?.public().clone())
+    ) -> Result<&TpmReadPublicResponse, TpmRc> {
+        Ok(self.get(request.handles[0])?.public())
     }
 
     pub(super) fn evict_control(

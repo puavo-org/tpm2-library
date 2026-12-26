@@ -89,11 +89,8 @@ impl ObjectStore {
     pub(in crate::service) fn nv_read_public(
         &self,
         request: TpmNvReadPublicCommand,
-    ) -> Result<TpmNvReadPublicResponse, TpmRc> {
-        Ok(self
-            .certificate(request.handles[0].value(), 1)?
-            .public
-            .clone())
+    ) -> Result<&TpmNvReadPublicResponse, TpmRc> {
+        Ok(&self.certificate(request.handles[0].value(), 1)?.public)
     }
 
     pub(in crate::service) fn nv_read(

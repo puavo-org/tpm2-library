@@ -5,20 +5,21 @@ use super::{
     Service, Session, SessionKind, SessionStore, auth_value::Proof, protection::Protection,
 };
 use tpm2_protocol::{
-    TpmUnmarshal,
+    TpmResult, TpmUnmarshal, TpmWriter,
     basic::TpmList,
     data::{
         Tpm2bAuth, TpmCc, TpmRc, TpmRcBase, TpmRcIndex, TpmRh, TpmSt, TpmaSession, TpmsAuthCommand,
         TpmsAuthResponse,
     },
-    frame::TpmCommand,
+    frame::{TpmCommand, TpmFrame, tpm_marshal_response},
 };
+use zeroize::Zeroize;
 
 const MAX_AUTHORIZATIONS: usize = 2;
 
 #[derive(Default)]
 pub(in crate::service) struct Authorization {
-    pub(in crate::service) responses: TpmList<TpmsAuthResponse, MAX_AUTHORIZATIONS>,
+    responses: TpmList<TpmsAuthResponse, MAX_AUTHORIZATIONS>,
     slots: [Option<usize>; MAX_AUTHORIZATIONS],
     protection: Option<(usize, Protection)>,
 }
@@ -194,6 +195,18 @@ impl Authorization {
             Some((_, protection)) => protection.command(cmd, buf),
             None => Ok(cmd),
         }
+    }
+
+    pub(in crate::service) fn marshal_response(
+        &self,
+        response: &impl TpmFrame,
+        buf: &mut [u8],
+    ) -> TpmResult<usize> {
+        buf.zeroize();
+        let mut writer = TpmWriter::new(buf);
+        let rc = TpmRc::Fmt0(TpmRcBase::Success);
+        tpm_marshal_response(response, rc, &self.responses, &mut writer)?;
+        Ok(writer.len())
     }
 
     pub(in crate::service) fn finish(

@@ -20,14 +20,14 @@ use self::{
 use openssl::{hash, rand};
 use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
-    TpmError, TpmWriter,
+    TpmError,
     data::{Tpm2bDigest, TpmAlgId, TpmCc, TpmRc, TpmRcBase, TpmRcFmt1, TpmRcIndex, TpmSu},
     frame::{
         TpmCommand, TpmCreateCommand, TpmCreatePrimaryCommand, TpmFlushContextCommand,
         TpmFlushContextResponse, TpmGetRandomCommand, TpmGetRandomResponse, TpmLoadCommand,
         TpmLoadExternalCommand, TpmResponseValue, TpmSelfTestCommand, TpmSelfTestResponse,
         TpmShutdownCommand, TpmShutdownResponse, TpmStartupCommand, TpmStartupResponse,
-        TpmUnmarshalBody, tpm_marshal_response,
+        TpmUnmarshalBody,
     },
 };
 use tpm2_service::{TpmEngine, TpmLocality, TpmOutcome};
@@ -150,23 +150,35 @@ impl Service {
         }
         let auth = Authorization::check(self, cmd, cc)?;
         let cmd = auth.command(cmd, buf)?;
-        let mut response = self.run_command(cmd, cc, locality)?;
-        buf.zeroize();
-        let mut writer = TpmWriter::new(buf);
-        let rc = TpmRc::Fmt0(TpmRcBase::Success);
-        let result = tpm_marshal_response(&response, rc, &auth.responses, &mut writer);
-        match &mut response {
-            TpmResponseValue::Unseal(reply) => reply.out_data.as_mut().zeroize(),
-            TpmResponseValue::ActivateCredential(reply) => reply.cert_info.as_mut().zeroize(),
-            TpmResponseValue::GetRandom(reply) => reply.random_bytes.as_mut().zeroize(),
-            TpmResponseValue::ContextSave(reply) => reply.context.context_blob.as_mut().zeroize(),
-            _ => {}
+        let len = match cc {
+            TpmCc::ReadPublic => {
+                let response = self.objects.read_public(Self::decode(cmd)?)?;
+                auth.marshal_response(response, buf)
+            }
+            TpmCc::NvReadPublic => {
+                let response = self.objects.nv_read_public(Self::decode(cmd)?)?;
+                auth.marshal_response(response, buf)
+            }
+            _ => {
+                let mut response = self.run_command(cmd, cc, locality)?;
+                let result = auth.marshal_response(&response, buf);
+                match &mut response {
+                    TpmResponseValue::ActivateCredential(reply) => {
+                        reply.cert_info.as_mut().zeroize();
+                    }
+                    TpmResponseValue::GetRandom(reply) => reply.random_bytes.as_mut().zeroize(),
+                    TpmResponseValue::ContextSave(reply) => {
+                        reply.context.context_blob.as_mut().zeroize();
+                    }
+                    _ => {}
+                }
+                result
+            }
         }
-        result.map_err(|err| {
+        .map_err(|err| {
             log::error!("cannot marshal TPM response: {err}");
             Self::FAILURE
         })?;
-        let len = writer.len();
         auth.finish(&mut self.sessions, cc, &mut buf[..len])?;
         Ok(len)
     }
@@ -365,18 +377,10 @@ impl Service {
                     .create_primary(&request, &self.pcrs, locality)
                     .map(TpmResponseValue::CreatePrimary)
             }
-            TpmCc::NvReadPublic => self
-                .objects
-                .nv_read_public(Self::decode(cmd)?)
-                .map(TpmResponseValue::NvReadPublic),
             TpmCc::NvRead => self
                 .objects
                 .nv_read(Self::decode(cmd)?)
                 .map(TpmResponseValue::NvRead),
-            TpmCc::ReadPublic => self
-                .objects
-                .read_public(Self::decode(cmd)?)
-                .map(TpmResponseValue::ReadPublic),
             TpmCc::EvictControl => self
                 .objects
                 .evict_control(&Self::decode(cmd)?)
