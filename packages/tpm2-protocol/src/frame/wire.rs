@@ -40,7 +40,7 @@ impl TpmCommand {
     ///
     /// Returns `Err(TpmError)` when the command envelope is malformed.
     pub fn handles(&self) -> TpmResult<&[u8]> {
-        let range = self.handle_area_range()?;
+        let range = Self::handle_area_range(&self.0, self.cc()?)?;
 
         Ok(&self.0[range])
     }
@@ -51,7 +51,7 @@ impl TpmCommand {
     ///
     /// Returns `Err(TpmError)` when the command envelope is malformed.
     pub fn handles_mut(&mut self) -> TpmResult<&mut [u8]> {
-        let range = self.handle_area_range()?;
+        let range = Self::handle_area_range(&self.0, self.cc()?)?;
 
         Ok(&mut self.0[range])
     }
@@ -108,8 +108,7 @@ impl TpmCommand {
     ///
     /// Returns `Err(TpmError)` when the frame is malformed or does not match `R`.
     pub fn unmarshal<R: super::TpmUnmarshalBody>(&self) -> TpmResult<R> {
-        self.validate()?;
-        let cc = self.cc()?;
+        let (cc, handles, parameters) = self.validated_body()?;
         if cc != R::CC {
             return Err(TpmError::InvalidCc {
                 offset: CODE_OFFSET,
@@ -117,7 +116,7 @@ impl TpmCommand {
             });
         }
 
-        R::unmarshal_body(self.handles()?, self.parameters()?)
+        R::unmarshal_body(handles, parameters)
     }
 
     /// Validates command frame structure without constructing an owned command body.
@@ -126,14 +125,18 @@ impl TpmCommand {
     ///
     /// Returns `Err(TpmError)` when the command frame is malformed.
     pub fn validate(&self) -> TpmResult<()> {
-        Self::validate_envelope(&self.0)?;
-        let auth_area = self.auth_area()?;
-
-        count_auth_entries(&self.0, auth_area, true).map(drop)
+        self.validated_body().map(drop)
     }
 
-    fn handle_area_range(&self) -> TpmResult<Range<usize>> {
-        let handle_area_size = handle_area_size(self.cc()?.command_handles(), HEADER_SIZE)?;
+    fn validated_body(&self) -> TpmResult<(TpmCc, &[u8], &[u8])> {
+        let (cc, handles, auth) = Self::validate_envelope(&self.0)?;
+        let parameters = &self.0[auth.end..];
+        count_auth_entries(&self.0, &self.0[auth], true)?;
+        Ok((cc, &self.0[handles], parameters))
+    }
+
+    fn handle_area_range(buf: &[u8], cc: TpmCc) -> TpmResult<Range<usize>> {
+        let handle_area_size = handle_area_size(cc.command_handles(), HEADER_SIZE)?;
         let handle_area_end =
             HEADER_SIZE
                 .checked_add(handle_area_size)
@@ -142,11 +145,11 @@ impl TpmCommand {
                     value: crate::tpm_value(handle_area_size),
                 })?;
 
-        if self.0.len() < handle_area_end {
+        if buf.len() < handle_area_end {
             return Err(TpmError::UnexpectedEnd {
                 offset: HEADER_SIZE,
                 needed: handle_area_size,
-                available: self.0.len().saturating_sub(HEADER_SIZE),
+                available: buf.len().saturating_sub(HEADER_SIZE),
             });
         }
 
@@ -154,57 +157,37 @@ impl TpmCommand {
     }
 
     fn session_and_parameter_ranges(&self) -> TpmResult<(Range<usize>, Range<usize>)> {
-        let handle_area = self.handle_area_range()?;
-        let tag = self.tag()?;
-        let after_handles_start = handle_area.end;
-
-        if tag != TpmSt::Sessions {
-            return Ok((
-                after_handles_start..after_handles_start,
-                after_handles_start..self.0.len(),
-            ));
-        }
-
-        let after_handles = &self.0[after_handles_start..];
-        let (auth, _) = split_u32_prefixed_section(after_handles, after_handles_start)?;
-        let auth_start = after_handles_start + size_of::<u32>();
-        let auth_end = auth_start + auth.len();
-
-        Ok((auth_start..auth_end, auth_end..self.0.len()))
+        let handles = Self::handle_area_range(&self.0, self.cc()?)?;
+        let auth = Self::auth_area_range(&self.0, handles.end, self.tag()?)?;
+        let parameters = auth.end..self.0.len();
+        Ok((auth, parameters))
     }
 
-    fn validate_envelope(buf: &[u8]) -> TpmResult<()> {
+    fn auth_area_range(buf: &[u8], offset: usize, tag: TpmSt) -> TpmResult<Range<usize>> {
+        if tag != TpmSt::Sessions {
+            return Ok(offset..offset);
+        }
+
+        let (auth, _) = split_u32_prefixed_section(&buf[offset..], offset)?;
+        let start = offset + size_of::<u32>();
+        Ok(start..start + auth.len())
+    }
+
+    fn validate_envelope(buf: &[u8]) -> TpmResult<(TpmCc, Range<usize>, Range<usize>)> {
         validate_frame_size(buf)?;
 
         let raw_tag = read_u16(buf, TAG_OFFSET);
-        let tag = TpmSt::try_from(raw_tag).map_err(|_| TpmError::InvalidTag {
-            offset: TAG_OFFSET,
-            value: u64::from(raw_tag),
-        })?;
-        if tag != TpmSt::NoSessions && tag != TpmSt::Sessions {
+        let Ok(tag @ (TpmSt::NoSessions | TpmSt::Sessions)) = TpmSt::try_from(raw_tag) else {
             return Err(TpmError::InvalidTag {
                 offset: TAG_OFFSET,
                 value: u64::from(raw_tag),
             });
-        }
+        };
 
-        let handle_area_size = handle_area_size(command_code(buf)?.command_handles(), HEADER_SIZE)?;
-        let body = &buf[HEADER_SIZE..];
-
-        if body.len() < handle_area_size {
-            return Err(TpmError::UnexpectedEnd {
-                offset: HEADER_SIZE,
-                needed: handle_area_size,
-                available: body.len(),
-            });
-        }
-
-        if tag == TpmSt::Sessions {
-            let after_handles = &body[handle_area_size..];
-            split_u32_prefixed_section(after_handles, HEADER_SIZE + handle_area_size)?;
-        }
-
-        Ok(())
+        let cc = command_code(buf)?;
+        let handles = Self::handle_area_range(buf, cc)?;
+        let auth = Self::auth_area_range(buf, handles.end, tag)?;
+        Ok((cc, handles, auth))
     }
 }
 
