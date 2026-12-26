@@ -145,20 +145,29 @@ macro_rules! tpm_cast_impls {
         }
     };
     (prefix { $($generics:tt)* } { $($ty:tt)* }) => {
-        $crate::tpm_cast_impls!(@casts prefix { $($generics)* } { $($ty)* });
+        $crate::tpm_cast_impls!(@casts { $($generics)* } { $($ty)* }
+            {
+                fn cast_prefix(buf: &[u8]) -> $crate::TpmResult<(&Self, &[u8])> {
+                    Self::cast_prefix(buf)
+                }
+            }
+            {
+                fn cast_prefix_mut(buf: &mut [u8]) -> $crate::TpmResult<(&mut Self, &mut [u8])> {
+                    Self::cast_prefix_mut(buf)
+                }
+            }
+        );
     };
     (noprefix { $($generics:tt)* } { $($ty:tt)* }) => {
-        $crate::tpm_cast_impls!(@casts { $($generics)* } { $($ty)* });
+        $crate::tpm_cast_impls!(@casts { $($generics)* } { $($ty)* } {} {});
     };
-    (@casts prefix { $($generics:tt)* } { $($ty:tt)* }) => {
+    (@casts { $($generics:tt)* } { $($ty:tt)* } { $($prefix:item)* } { $($prefix_mut:item)* }) => {
         impl $($generics)* $crate::TpmCast for $($ty)* {
             fn cast(buf: &[u8]) -> $crate::TpmResult<&Self> {
                 Self::cast(buf)
             }
 
-            fn cast_prefix(buf: &[u8]) -> $crate::TpmResult<(&Self, &[u8])> {
-                Self::cast_prefix(buf)
-            }
+            $($prefix)*
 
             unsafe fn cast_unchecked(buf: &[u8]) -> &Self {
                 // SAFETY: The caller upholds the unchecked cast contract.
@@ -171,32 +180,7 @@ macro_rules! tpm_cast_impls {
                 Self::cast_mut(buf)
             }
 
-            fn cast_prefix_mut(buf: &mut [u8]) -> $crate::TpmResult<(&mut Self, &mut [u8])> {
-                Self::cast_prefix_mut(buf)
-            }
-
-            unsafe fn cast_mut_unchecked(buf: &mut [u8]) -> &mut Self {
-                // SAFETY: The caller upholds the unchecked cast contract.
-                unsafe { Self::cast_mut_unchecked(buf) }
-            }
-        }
-    };
-    (@casts { $($generics:tt)* } { $($ty:tt)* }) => {
-        impl $($generics)* $crate::TpmCast for $($ty)* {
-            fn cast(buf: &[u8]) -> $crate::TpmResult<&Self> {
-                Self::cast(buf)
-            }
-
-            unsafe fn cast_unchecked(buf: &[u8]) -> &Self {
-                // SAFETY: The caller upholds the unchecked cast contract.
-                unsafe { Self::cast_unchecked(buf) }
-            }
-        }
-
-        impl $($generics)* $crate::TpmCastMut for $($ty)* {
-            fn cast_mut(buf: &mut [u8]) -> $crate::TpmResult<&mut Self> {
-                Self::cast_mut(buf)
-            }
+            $($prefix_mut)*
 
             unsafe fn cast_mut_unchecked(buf: &mut [u8]) -> &mut Self {
                 // SAFETY: The caller upholds the unchecked cast contract.
@@ -575,48 +559,7 @@ macro_rules! tpm_dispatch {
             )*
         }
 
-        impl $crate::TpmSized for TpmCommandValue {
-            const SIZE: usize = $crate::constant::TPM_MAX_COMMAND_SIZE;
-            fn len(&self) -> usize {
-                match self {
-                    $( Self::$variant(c) => $crate::TpmSized::len(c), )*
-                }
-            }
-        }
-
-        impl $crate::frame::TpmMarshalBody for TpmCommandValue {
-             fn marshal_handles(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
-                 match self {
-                     $( Self::$variant(c) => $crate::frame::TpmMarshalBody::marshal_handles(c, writer), )*
-                 }
-             }
-             fn marshal_parameters(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
-                 match self {
-                     $( Self::$variant(c) => $crate::frame::TpmMarshalBody::marshal_parameters(c, writer), )*
-                 }
-             }
-        }
-
-        impl $crate::TpmMarshal for TpmCommandValue {
-             fn marshal(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
-                 match self {
-                     $( Self::$variant(c) => $crate::TpmMarshal::marshal(c, writer), )*
-                 }
-             }
-        }
-
-        impl $crate::frame::TpmFrame for TpmCommandValue {
-            fn cc(&self) -> TpmCc {
-                match self {
-                    $(Self::$variant(_) => TpmCc::$variant,)*
-                }
-            }
-            fn handles(&self) -> usize {
-                match self {
-                    $( Self::$variant(c) => $crate::frame::TpmFrame::handles(c), )*
-                }
-            }
-        }
+        tpm_dispatch!(@owned_impls TpmCommandValue { $($variant),+ });
 
         impl TpmCommandValue {
             /// Marshals a command body into a writer.
@@ -696,48 +639,7 @@ macro_rules! tpm_dispatch {
             )*
         }
 
-        impl $crate::TpmSized for TpmResponseValue {
-            const SIZE: usize = $crate::constant::TPM_MAX_COMMAND_SIZE;
-            fn len(&self) -> usize {
-                match self {
-                    $( Self::$variant(r) => $crate::TpmSized::len(r), )*
-                }
-            }
-        }
-
-        impl $crate::frame::TpmMarshalBody for TpmResponseValue {
-             fn marshal_handles(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
-                 match self {
-                     $( Self::$variant(r) => $crate::frame::TpmMarshalBody::marshal_handles(r, writer), )*
-                 }
-             }
-             fn marshal_parameters(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
-                 match self {
-                     $( Self::$variant(r) => $crate::frame::TpmMarshalBody::marshal_parameters(r, writer), )*
-                 }
-             }
-        }
-
-        impl $crate::TpmMarshal for TpmResponseValue {
-             fn marshal(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
-                 match self {
-                     $( Self::$variant(r) => $crate::TpmMarshal::marshal(r, writer), )*
-                 }
-             }
-        }
-
-        impl $crate::frame::TpmFrame for TpmResponseValue {
-            fn cc(&self) -> TpmCc {
-                match self {
-                    $(Self::$variant(_) => TpmCc::$variant,)*
-                }
-            }
-            fn handles(&self) -> usize {
-                match self {
-                    $( Self::$variant(r) => $crate::frame::TpmFrame::handles(r), )*
-                }
-            }
-        }
+        tpm_dispatch!(@owned_impls TpmResponseValue { $($variant),+ });
 
         impl TpmResponseValue {
             /// Marshals a response body into a writer.
@@ -836,6 +738,51 @@ macro_rules! tpm_dispatch {
             pub fn cc(&self) -> TpmCc {
                 match self {
                     $(Self::$variant(_) => TpmCc::$variant,)*
+                }
+            }
+        }
+    };
+
+    (@owned_impls $value:ident { $($variant:ident),+ }) => {
+        impl $crate::TpmSized for $value {
+            const SIZE: usize = $crate::constant::TPM_MAX_COMMAND_SIZE;
+            fn len(&self) -> usize {
+                match self {
+                    $(Self::$variant(body) => $crate::TpmSized::len(body),)+
+                }
+            }
+        }
+
+        impl $crate::frame::TpmMarshalBody for $value {
+            fn marshal_handles(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
+                match self {
+                    $(Self::$variant(body) => $crate::frame::TpmMarshalBody::marshal_handles(body, writer),)+
+                }
+            }
+            fn marshal_parameters(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
+                match self {
+                    $(Self::$variant(body) => $crate::frame::TpmMarshalBody::marshal_parameters(body, writer),)+
+                }
+            }
+        }
+
+        impl $crate::TpmMarshal for $value {
+            fn marshal(&self, writer: &mut $crate::TpmWriter) -> $crate::TpmResult<()> {
+                match self {
+                    $(Self::$variant(body) => $crate::TpmMarshal::marshal(body, writer),)+
+                }
+            }
+        }
+
+        impl $crate::frame::TpmFrame for $value {
+            fn cc(&self) -> TpmCc {
+                match self {
+                    $(Self::$variant(_) => TpmCc::$variant,)+
+                }
+            }
+            fn handles(&self) -> usize {
+                match self {
+                    $(Self::$variant(body) => $crate::frame::TpmFrame::handles(body),)+
                 }
             }
         }
