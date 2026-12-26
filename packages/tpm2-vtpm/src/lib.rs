@@ -573,13 +573,14 @@ impl VtpmCache {
                 .or_default()
                 .insert(handle);
         }
+        let mut index = None;
         for handle in stale {
             log::debug!("dropping stale persistent entry {handle:08x}");
             let name = &self.contexts[&handle].name;
             if self.persistent_handles.contains_key(name) {
                 self.remove_record(handle)?;
             } else {
-                self.remove(handle)?;
+                self.remove_indexed(handle, &mut index)?;
             }
         }
         Ok(())

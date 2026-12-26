@@ -240,35 +240,34 @@ impl TaskState {
         let Some(cache) = &self.cache else {
             return Ok(());
         };
-        let handles: Vec<_> = cache
+        let mut handles: Vec<_> = cache
             .key_iter()
             .map(|(handle, _)| handle)
             .filter(|handle| TpmHt::from_handle(handle.value()) == Some(TpmHt::Transient))
             .collect();
         let mut first_error = None;
-        let mut handles_to_remove = Vec::new();
 
-        for vhandle in handles {
+        handles.retain(|&vhandle| {
             let Some(key) = self
                 .cache
                 .as_ref()
                 .and_then(|cache| cache.find_by_handle(vhandle))
             else {
-                continue;
+                return false;
             };
             match self.refresh_key(device, vhandle, key.context().clone()) {
-                Ok(true) => (),
-                Ok(false) => handles_to_remove.push(vhandle),
+                Ok(valid) => !valid,
                 Err(e) => {
                     log::warn!("{vhandle:08x}: {e:#}");
                     first_error.get_or_insert(e);
+                    false
                 }
             }
-        }
+        });
 
         if let Some(cache) = &mut self.cache {
-            for vhandle in handles_to_remove {
-                if let Err(e) = cache.remove(vhandle) {
+            for (vhandle, result) in cache.remove_many(handles) {
+                if let Err(e) = result {
                     log::error!("{vhandle:08x}: {e}");
                     first_error.get_or_insert_with(|| e.into());
                 }
