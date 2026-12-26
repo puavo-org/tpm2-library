@@ -91,7 +91,8 @@ fn coordinate(bytes: &[u8]) -> Result<[u8; 32]> {
 impl Key {
     pub fn read(path: &Path, certificate: &[Subkey]) -> Result<Self> {
         let file = File::open(path)?;
-        let mut bytes = Zeroizing::new(Vec::new());
+        // Keep the overflow probe in the same zeroizing allocation as the key.
+        let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_KEY_FILE_SIZE + 2));
         file.take(u64::try_from(MAX_KEY_FILE_SIZE)? + 1)
             .read_to_end(&mut bytes)?;
         ensure!(bytes.len() <= MAX_KEY_FILE_SIZE, "TPMKey exceeds 64 KiB");
