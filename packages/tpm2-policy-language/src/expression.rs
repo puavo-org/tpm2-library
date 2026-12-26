@@ -178,7 +178,7 @@ impl TpmPolicyExpression {
                 }
                 TpmCommand::PolicyPcr(cmd) => current_branch.push(Self::Pcr {
                     selections: cmd.pcrs.clone(),
-                    digest: Some(cmd.pcr_digest),
+                    digest: (!cmd.pcr_digest.is_empty()).then_some(cmd.pcr_digest),
                 }),
                 TpmCommand::PolicySecret(cmd) => {
                     if !cmd.nonce_tpm.is_empty()
