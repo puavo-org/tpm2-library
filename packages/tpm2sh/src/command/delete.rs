@@ -151,8 +151,8 @@ fn delete_vtpm_handles(
 
     let mut failed = false;
 
-    for vhandle in matched_handles {
-        match cache.remove(vhandle) {
+    for (vhandle, result) in cache.remove_many(matched_handles) {
+        match result {
             Ok(handles) => deleted.extend(handles),
             Err(e) => {
                 log::error!("{vhandle:08x}: {e}");

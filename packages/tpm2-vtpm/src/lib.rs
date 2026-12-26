@@ -364,6 +364,60 @@ impl CachedKey {
     }
 }
 
+struct ChildIndex {
+    by_parent: HashMap<Tpm2bName, Vec<TpmHandle>>,
+    skipped_root: Option<TpmHandle>,
+}
+
+impl ChildIndex {
+    fn new(cache: &VtpmCache, root: TpmHandle) -> Result<Self, VtpmError> {
+        let mut index = Self {
+            by_parent: HashMap::new(),
+            skipped_root: Some(root),
+        };
+        for (handle, key) in cache.key_iter() {
+            if handle != root
+                && let Some(siblings) = index.siblings_mut(key)?
+            {
+                siblings.push(handle);
+            }
+        }
+        for siblings in index.by_parent.values_mut() {
+            siblings.sort_unstable();
+        }
+        Ok(index)
+    }
+
+    fn include_skipped_root(
+        &mut self,
+        cache: &VtpmCache,
+        root: TpmHandle,
+    ) -> Result<(), VtpmError> {
+        // The original root needs a parent Name only if it can be a descendant.
+        let Some(skipped_root) = self.skipped_root.filter(|&handle| handle != root) else {
+            return Ok(());
+        };
+        if let Some(key) = cache.find_by_handle(skipped_root)
+            && let Some(siblings) = self.siblings_mut(key)?
+        {
+            let position = siblings.partition_point(|&child| child < skipped_root);
+            siblings.insert(position, skipped_root);
+        }
+        self.skipped_root = None;
+        Ok(())
+    }
+
+    fn siblings_mut(&mut self, key: &VtpmKey) -> Result<Option<&mut Vec<TpmHandle>>, VtpmError> {
+        if TpmHt::from_handle(key.handle.value()) != Some(TpmHt::Transient)
+            || key.parent.object_type == TpmAlgId::Null
+        {
+            return Ok(None);
+        }
+        let parent_name = tpm_make_name(&key.parent)?;
+        Ok(Some(self.by_parent.entry(parent_name).or_default()))
+    }
+}
+
 /// A directory of [`VtpmKey`] records indexed by virtual handle and Name.
 #[derive(Debug)]
 pub struct VtpmCache {
@@ -677,37 +731,57 @@ impl VtpmCache {
     /// Returns [`Io`](crate::VtpmError::Io) when removing a cache file fails.
     /// Returns [`VtpmError::Crypto`] if computing a parent Name fails.
     pub fn remove(&mut self, handle: TpmHandle) -> Result<Vec<TpmHandle>, VtpmError> {
+        self.remove_indexed(handle, &mut None)
+    }
+
+    /// Removes cached objects in the caller's order as the iterator is consumed.
+    ///
+    /// Each item pairs the requested handle with its [`Self::remove`] result.
+    /// A missing handle yields an empty list. A failed removal may have deleted
+    /// some descendants, but its result reports only the error. Iteration can
+    /// continue with the next handle after an error.
+    pub fn remove_many(
+        &mut self,
+        handles: impl IntoIterator<Item = TpmHandle>,
+    ) -> impl Iterator<Item = (TpmHandle, Result<Vec<TpmHandle>, VtpmError>)> {
+        let mut index = None;
+        handles
+            .into_iter()
+            .map(move |handle| (handle, self.remove_indexed(handle, &mut index)))
+    }
+
+    fn remove_indexed(
+        &mut self,
+        handle: TpmHandle,
+        index: &mut Option<ChildIndex>,
+    ) -> Result<Vec<TpmHandle>, VtpmError> {
         if !self.contexts.contains_key(&handle) {
             return Ok(Vec::new());
         }
 
-        let mut children = HashMap::<Tpm2bName, Vec<TpmHandle>>::new();
-        for (child, key) in self.key_iter() {
-            if child != handle
-                && TpmHt::from_handle(child.value()) == Some(TpmHt::Transient)
-                && key.parent.object_type != TpmAlgId::Null
-            {
+        let children = match index {
+            Some(children) => {
+                children.include_skipped_root(self, handle)?;
                 children
-                    .entry(tpm_make_name(&key.parent)?)
-                    .or_default()
-                    .push(child);
             }
-        }
-        for siblings in children.values_mut() {
-            siblings.sort_unstable();
-        }
+            None => index.insert(ChildIndex::new(self, handle)?),
+        };
 
         // Use the Name to find candidates and compare public areas before deletion.
         let mut handles = vec![handle];
-        let mut index = 0;
-        while let Some(&next) = handles.get(index) {
+        let mut visited = HashSet::from([handle]);
+        let mut cursor = 0;
+        while let Some(&next) = handles.get(cursor) {
             let record = &self.contexts[&next];
-            if let Some(candidates) = children.get_mut(&record.name) {
-                handles.extend(candidates.extract_if(.., |child| {
-                    self.contexts[child].key.parent == record.key.public
+            if let Some(candidates) = children.by_parent.get(&record.name) {
+                handles.extend(candidates.iter().copied().filter(|child| {
+                    self.contexts
+                        .get(child)
+                        .is_some_and(|candidate| candidate.key.parent == record.key.public)
+                        && visited.insert(*child)
                 }));
             }
-            index += 1;
+            cursor += 1;
         }
 
         for &next in handles.iter().rev() {
