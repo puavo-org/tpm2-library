@@ -64,23 +64,15 @@ impl Teardown {
 pub static TEARDOWN: Teardown = Teardown::new();
 
 /// An invalid command-line invocation.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, thiserror::Error)]
+#[error("{0}")]
 pub struct UsageError(pub &'static str);
 
-impl std::fmt::Display for UsageError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
-    }
-}
-
-impl std::error::Error for UsageError {}
-
-fn program_name(program: &std::ffi::OsStr) -> String {
+fn program_name(program: &std::ffi::OsStr) -> std::borrow::Cow<'_, str> {
     Path::new(program)
         .file_name()
         .unwrap_or(program)
         .to_string_lossy()
-        .into_owned()
 }
 
 /// Report a command failure and map it to an exit status.
@@ -90,9 +82,10 @@ fn program_name(program: &std::ffi::OsStr) -> String {
 pub fn report_error(err: &anyhow::Error) -> process::ExitCode {
     if err.is::<UsageError>() {
         eprintln!("{err:#}");
-        let name = std::env::args_os()
-            .next()
-            .map_or_else(|| "tpm2".to_owned(), |program| program_name(&program));
+        let program = std::env::args_os().next();
+        let name = program
+            .as_deref()
+            .map_or_else(|| "tpm2".into(), program_name);
         eprintln!("Try '{name} --help'.");
         process::ExitCode::from(2)
     } else {
