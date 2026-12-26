@@ -48,6 +48,7 @@ jobs:
         with:
           name: site
           path: ${{ env.SITE }}/dist/
+          include-hidden-files: true
           if-no-files-found: error
 
   publish:
@@ -69,6 +70,7 @@ jobs:
           GH_TOKEN: ${{ secrets.SITE_TOKEN }}
         run: |
           set -euo pipefail
+          test -f dist/.nojekyll
           : "${GH_TOKEN:?Set SITE_TOKEN for the site repository}"
           gh auth setup-git --hostname github.com
           git clone --depth 1 https://github.com/tcg-tpm/tcg-tpm.github.io.git site
