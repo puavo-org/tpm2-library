@@ -131,37 +131,34 @@ impl Task for Load {
         let (parent_handle, parent_public, mut auth) =
             task_state.resolve_parent(device, self.parent, command, Clone::clone)?;
 
-        let object_private = if let Some(secret) = tpm_key.secret() {
+        let cmd = if let Some(secret) = tpm_key.secret() {
             let (in_sym_seed, rest) = Tpm2bEncryptedSecret::unmarshal(secret)
                 .map_err(|_| anyhow!("invalid TPM2B_ENCRYPTED_SECRET in secret field"))?;
             if !rest.is_empty() {
                 return Err(anyhow!("trailing data in secret field"));
             }
 
-            task_state.import_key(
+            let load = task_state.import_key(
                 device,
                 parent_handle,
-                &public,
-                &private,
+                public,
+                private,
                 &in_sym_seed,
                 &auth,
-            )?
+            )?;
+            if let Auth::Policy(session) = auth {
+                task_state.remove_session(device, session)?;
+                auth = task_state
+                    .resolve_auth(device, self.parent.handle(), TpmCc::Load)?
+                    .2;
+            }
+            load
         } else {
-            private
-        };
-        if tpm_key.secret().is_some()
-            && let Auth::Policy(session) = auth
-        {
-            task_state.remove_session(device, session)?;
-            auth = task_state
-                .resolve_auth(device, self.parent.handle(), TpmCc::Load)?
-                .2;
-        }
-
-        let cmd = TpmLoadCommand {
-            in_private: object_private,
-            in_public: public,
-            handles: [parent_handle],
+            TpmLoadCommand {
+                in_private: private,
+                in_public: public,
+                handles: [parent_handle],
+            }
         };
         let response = task_state.execute(device, &cmd, Some(&auth))?;
         let object_handle = response.unmarshal::<TpmLoadResponse>()?.handles[0];

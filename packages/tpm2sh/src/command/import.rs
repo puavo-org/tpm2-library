@@ -184,15 +184,21 @@ impl Task for PreparedImport<'_> {
             Import::build_import_blob(&parent_public, &self.sensitive, &object_name)?;
         let public = Tpm2bPublic { inner: public };
         let file = if options.loadable {
-            let private = task_state.import_key(
+            let load = task_state.import_key(
                 device,
                 parent_handle,
-                &public,
-                &duplicate,
+                public,
+                duplicate,
                 &in_sym_seed,
                 &auth,
             )?;
-            TpmKeyFile::from_parts(TpmKeyType::Loadable, parent, &public, &private, None)?
+            TpmKeyFile::from_parts(
+                TpmKeyType::Loadable,
+                parent,
+                &load.in_public,
+                &load.in_private,
+                None,
+            )?
         } else {
             TpmKeyFile::from_parts(
                 TpmKeyType::Importable,

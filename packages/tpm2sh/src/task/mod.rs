@@ -33,7 +33,7 @@ use tpm2_protocol::{
     },
     frame::{
         TpmAuthCommands, TpmCreatePrimaryResponse, TpmEvictControlCommand, TpmEvictControlResponse,
-        TpmFrame, TpmImportCommand, TpmImportResponse, TpmNvReadPublicCommand,
+        TpmFrame, TpmImportCommand, TpmImportResponse, TpmLoadCommand, TpmNvReadPublicCommand,
         TpmNvReadPublicResponse, TpmPolicySecretCommand, TpmPolicySecretResponse, TpmResponse,
     },
 };
@@ -381,33 +381,31 @@ impl TaskState {
         Ok((phys_handle, prepared, Auth::default()))
     }
 
-    /// Runs the `TPM2_Import` command to load a duplicate blob into the TPM.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the TPM transaction fails or the response is invalid.
-    pub fn import_key(
+    /// Import a duplicate and pair the resulting private area with its public area.
+    pub(crate) fn import_key(
         &mut self,
         device: &mut TpmDevice,
         parent_handle: TpmHandle,
-        public: &Tpm2bPublic,
-        duplicate: &Tpm2bPrivate,
+        object_public: Tpm2bPublic,
+        duplicate: Tpm2bPrivate,
         in_sym_seed: &Tpm2bEncryptedSecret,
         auth: &Auth,
-    ) -> Result<Tpm2bPrivate> {
+    ) -> Result<TpmLoadCommand> {
         let import_cmd = TpmImportCommand {
             encryption_key: Tpm2bData::default(),
-            object_public: public.clone(),
-            duplicate: duplicate.clone(),
+            object_public,
+            duplicate,
             in_sym_seed: *in_sym_seed,
             symmetric_alg: TpmtSymDefObject::default(),
-            handles: [parent_handle.value().into()],
+            handles: [parent_handle],
         };
 
-        let resp = self.execute(device, &import_cmd, Some(auth))?;
-        let import_resp = resp.unmarshal::<TpmImportResponse>()?;
-
-        Ok(import_resp.out_private)
+        let response = self.execute(device, &import_cmd, Some(auth))?;
+        Ok(TpmLoadCommand {
+            handles: import_cmd.handles,
+            in_public: import_cmd.object_public,
+            in_private: response.unmarshal::<TpmImportResponse>()?.out_private,
+        })
     }
 
     /// Loads a TPM context from a handle.
