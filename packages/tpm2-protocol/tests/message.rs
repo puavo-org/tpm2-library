@@ -499,7 +499,7 @@ fn command_resized(rng: &mut Rng, table: &[Command]) {
     }
 
     let size = rng.below(full);
-    let mut resized = frame.bytes.clone();
+    let mut resized = frame.bytes;
     write_size(&mut resized, size);
     let expected = if size < HEADER {
         TpmError::UnexpectedEnd {
@@ -530,7 +530,7 @@ fn command_bad_header(rng: &mut Rng, table: &[Command]) {
     expect_err(TpmCommandView::cast_frame(&bytes), expected, &bytes);
 
     let cc = invalid_cc(rng, table);
-    let mut bytes = frame.bytes.clone();
+    let mut bytes = frame.bytes;
     bytes[6..10].copy_from_slice(&cc.to_be_bytes());
     let expected = TpmError::InvalidCc {
         offset: 6,
