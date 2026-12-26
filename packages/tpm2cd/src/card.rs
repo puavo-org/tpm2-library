@@ -36,7 +36,13 @@ impl ApduResponse {
     }
 
     pub fn success(data: &[u8]) -> Self {
-        Self::with_status(Zeroizing::new(data.to_vec()))
+        if data.is_empty() {
+            return Self::status(SUCCESS);
+        }
+        let mut response =
+            Zeroizing::new(Vec::with_capacity(data.len() + SUCCESS.to_be_bytes().len()));
+        response.extend_from_slice(data);
+        Self::with_status(response)
     }
 
     fn public_success(data: Vec<u8>) -> Self {
