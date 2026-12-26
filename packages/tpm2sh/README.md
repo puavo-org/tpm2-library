@@ -53,10 +53,9 @@ See [tpm2sh(1)] for the command reference and examples.
 
 ### Import an OpenPGP signing subkey
 
-Build with `cargo build --locked -p tpm2sh --features openpgp`. This feature
-requires the OpenSSL backend and is off by default. Export the secret signing
-subkey using its full fingerprint, then import it under an existing TPM
-storage parent:
+Run `cargo build --locked -p tpm2sh --features openpgp` (OpenSSL only). Set
+`subkey` to the full fingerprint and `parent` to an existing TPM storage
+parent:
 
 ```sh
 gpg --armor --export-secret-subkeys "${subkey}!" > signing.asc
@@ -64,8 +63,7 @@ target/debug/tpm2sh import "$parent" --subkey "$subkey" --loadable \
     --lock --prompt-password -I signing.asc -O signing.tpm
 ```
 
-See `import` in [tpm2sh(1)] for accepted backup formats, eligible subkeys,
-and the separate prompts for the backup passphrase and TPM authorization.
+See `import` in [tpm2sh(1)] for supported backups and password prompts.
 For `tpm2cd`, use `--loadable` and `--lock` with a 6–32 byte PIN under the
 card's storage parent.
 

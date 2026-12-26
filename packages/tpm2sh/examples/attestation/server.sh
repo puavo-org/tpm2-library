@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (c) 2026 Jarkko Sakkinen
 
-# Usage: server.sh CA_DIR BASELINE [ADDRESS [PORT]]
-# See README.md for setup and defaults. Messages are single lines of base64.
+# See README.md for setup and defaults.
 # Test only: The connection is unauthenticated and unencrypted.
 
 set -euo pipefail
