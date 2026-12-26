@@ -7,7 +7,6 @@ pub(super) mod policy;
 use crate::command::common::SealedPassword;
 use crate::{
     cli::Task,
-    command::common::create_storage_primary,
     handle::Parent,
     io::read_key_input,
     task::{Auth, TaskContext},
@@ -17,7 +16,7 @@ use argh::FromArgs;
 use std::path::PathBuf;
 use tpm2_protocol::{
     TpmUnmarshal,
-    data::{Tpm2bEncryptedSecret, Tpm2bPrivate, Tpm2bPublic, TpmAlgId, TpmCc, TpmtPublic},
+    data::{Tpm2bEncryptedSecret, Tpm2bPrivate, Tpm2bPublic, TpmAlgId, TpmCc},
     frame::{TpmLoadCommand, TpmLoadResponse},
 };
 use tpm2_tpmkey::{TpmKeyAuthPolicy, TpmKeyFile, TpmKeyPolicyCommand};
@@ -124,23 +123,13 @@ impl Task for Load {
         let private: Tpm2bPrivate = Self::unmarshal_exact(tpm_key.private())?;
 
         let (device, task_state) = context.parts()?;
-        let (parent_handle, parent_public, mut auth) = match self.parent {
-            Parent::Hierarchy(hierarchy) => {
-                // A generated hierarchy parent has no cache entry.
-                let handle = create_storage_primary(task_state, device, hierarchy)?;
-                (handle, TpmtPublic::default(), Auth::default())
-            }
-            Parent::Object(parent) => {
-                let command = if tpm_key.secret().is_none() {
-                    TpmCc::Load
-                } else {
-                    TpmCc::Import
-                };
-                task_state.resolve_auth_with(device, parent.into(), command, |public| {
-                    Ok(public.clone())
-                })?
-            }
+        let command = if tpm_key.secret().is_none() {
+            TpmCc::Load
+        } else {
+            TpmCc::Import
         };
+        let (parent_handle, parent_public, mut auth) =
+            task_state.resolve_parent(device, self.parent, command, Clone::clone)?;
 
         let object_private = if let Some(secret) = tpm_key.secret() {
             let (in_sym_seed, rest) = Tpm2bEncryptedSecret::unmarshal(secret)

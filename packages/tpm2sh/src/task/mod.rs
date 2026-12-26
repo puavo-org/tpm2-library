@@ -10,9 +10,14 @@ use std::{
     path::Path,
 };
 
-use crate::{command::common::fetch_device_names, error::device_err, handle::persistent_hierarchy};
+use crate::{
+    command::common::fetch_device_names,
+    error::device_err,
+    handle::{Parent, persistent_hierarchy},
+};
 
 use anyhow::{Result, anyhow};
+use tpm2_cli::storage_primary_command;
 use tpm2_crypto::tpm_make_name;
 use tpm2_device::{
     TpmDevice, TpmDeviceError, TpmHmacAuth, TpmHmacSession, TpmPassword, TpmPolicySession,
@@ -27,9 +32,9 @@ use tpm2_protocol::{
         TpmsContext, TpmtPublic, TpmtSymDefObject,
     },
     frame::{
-        TpmAuthCommands, TpmEvictControlCommand, TpmEvictControlResponse, TpmFrame,
-        TpmImportCommand, TpmImportResponse, TpmNvReadPublicCommand, TpmNvReadPublicResponse,
-        TpmPolicySecretCommand, TpmPolicySecretResponse, TpmResponse,
+        TpmAuthCommands, TpmCreatePrimaryResponse, TpmEvictControlCommand, TpmEvictControlResponse,
+        TpmFrame, TpmImportCommand, TpmImportResponse, TpmNvReadPublicCommand,
+        TpmNvReadPublicResponse, TpmPolicySecretCommand, TpmPolicySecretResponse, TpmResponse,
     },
 };
 use tpm2_vtpm::{VtpmCache, VtpmPolicyCommand, VtpmPolicySecretCommand};
@@ -271,6 +276,30 @@ impl TaskState {
         }
 
         first_error.map_or(Ok(()), Err)
+    }
+
+    pub(crate) fn resolve_parent<T: Default>(
+        &mut self,
+        device: &mut TpmDevice,
+        parent: Parent,
+        command: TpmCc,
+        prepare: impl FnOnce(&TpmtPublic) -> T,
+    ) -> Result<(TpmHandle, T, Auth)> {
+        match parent {
+            Parent::Hierarchy(hierarchy) => {
+                let hierarchy_handle = parent.handle();
+                let cmd = storage_primary_command(hierarchy);
+                let auth = self.auth_for(hierarchy_handle);
+                let resp = self.execute(device, &cmd, Some(&auth))?;
+                let [handle] = resp.unmarshal::<TpmCreatePrimaryResponse>()?.handles;
+                self.track(device, handle)?;
+                // A generated hierarchy parent has no cache entry.
+                Ok((handle, T::default(), Auth::default()))
+            }
+            Parent::Object(handle) => {
+                self.resolve_auth_with(device, handle.into(), command, |public| Ok(prepare(public)))
+            }
+        }
     }
 
     /// Resolves authorization for a given object.

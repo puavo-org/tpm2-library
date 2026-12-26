@@ -29,7 +29,7 @@ use tpm2_protocol::{
         Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bPublic, Tpm2bSensitiveCreate, TpmHt,
         TpmRh, TpmaObject, TpmlPcrSelection, TpmsSensitiveCreate, TpmtPublic, TpmtSymDefObject,
     },
-    frame::{TpmCreateCommand, TpmCreatePrimaryResponse, TpmCreateResponse},
+    frame::{TpmCreateCommand, TpmCreateResponse},
 };
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
 use zeroize::{Zeroize, Zeroizing};
@@ -271,29 +271,7 @@ pub(super) fn policy_context(
     TpmPolicyContext::new(names, read_all_pcrs(device)?).context("policy")
 }
 
-pub use tpm2_cli::{default_symmetric, storage_primary_command, storage_primary_template};
-
-/// Creates the storage primary of a TPMKey hierarchy parent.
-///
-/// The handle is tracked, and flushed when the task finishes.
-///
-/// # Errors
-///
-/// Returns an error if `TPM2_CreatePrimary` fails or the handle is already
-/// tracked.
-pub fn create_storage_primary(
-    task_state: &mut TaskState,
-    device: &mut TpmDevice,
-    hierarchy: TpmRh,
-) -> Result<TpmHandle> {
-    let hierarchy_handle = TpmHandle::new(hierarchy.value());
-    let cmd = storage_primary_command(hierarchy);
-    let auth = task_state.auth_for(hierarchy_handle);
-    let resp = task_state.execute(device, &cmd, Some(&auth))?;
-    let [handle] = resp.unmarshal::<TpmCreatePrimaryResponse>()?.handles;
-    task_state.track(device, handle)?;
-    Ok(handle)
-}
+pub use tpm2_cli::{default_symmetric, storage_primary_template};
 
 pub(crate) fn clear_sensitive(input: &mut Tpm2bSensitiveCreate) {
     input.inner.user_auth.zeroize();

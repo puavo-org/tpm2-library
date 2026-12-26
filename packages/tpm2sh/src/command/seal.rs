@@ -6,15 +6,12 @@ use crate::{
     cli::Task,
     command::{
         Load,
-        common::{
-            ChildParent, SealedPassword, create_child, create_storage_primary,
-            parse_auth_attributes,
-        },
+        common::{ChildParent, SealedPassword, create_child, parse_auth_attributes},
         policy::{self, ObjectPolicy, PolicyArg},
     },
     handle::Parent,
     io::{read_file_input, write_key_data},
-    task::{Auth, TaskContext, TaskState},
+    task::{TaskContext, TaskState},
 };
 use anyhow::{Result, ensure};
 use argh::FromArgs;
@@ -203,17 +200,8 @@ impl Seal {
         writer: &mut dyn std::io::Write,
         device: &mut TpmDevice,
     ) -> Result<()> {
-        let (parent_phys_handle, auth) = match self.parent {
-            Parent::Hierarchy(hierarchy) => {
-                let handle = create_storage_primary(task_state, device, hierarchy)?;
-                (handle, Auth::default())
-            }
-            Parent::Object(parent) => {
-                let (handle, _, auth) =
-                    task_state.resolve_auth(device, parent.into(), TpmCc::Create)?;
-                (handle, auth)
-            }
-        };
+        let (parent_phys_handle, (), auth) =
+            task_state.resolve_parent(device, self.parent, TpmCc::Create, |_| ())?;
 
         let (sensitive, public, policy) = self.prepare_child(task_state, device)?;
 
