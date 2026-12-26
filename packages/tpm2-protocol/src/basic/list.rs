@@ -305,10 +305,8 @@ pub struct TpmList<T, const CAPACITY: usize> {
 
 impl<T, const CAPACITY: usize> Drop for TpmList<T, CAPACITY> {
     fn drop(&mut self) {
-        for item in &mut self.items[..self.len] {
-            // SAFETY: `len` tracks the initialized prefix.
-            unsafe { item.assume_init_drop() };
-        }
+        // SAFETY: `len` tracks the initialized prefix.
+        unsafe { self.items[..self.len].assume_init_drop() };
     }
 }
 
