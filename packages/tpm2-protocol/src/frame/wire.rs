@@ -325,7 +325,8 @@ impl TpmResponse {
     /// Returns `Err(TpmError)` when the response is an error, is malformed or
     /// does not match `R`.
     pub fn unmarshal<R: super::TpmUnmarshalBody>(&self) -> TpmResult<R> {
-        self.validate(R::CC)?;
+        let (handles, parameters, auth) = self.body_parts_for(R::CC)?;
+        count_auth_entries(&self.0, auth, false)?;
         let rc = self.rc()?;
         if rc != TpmRc::Fmt0(TpmRcBase::Success) {
             return Err(TpmError::InvalidRc {
@@ -333,13 +334,7 @@ impl TpmResponse {
                 value: u64::from(rc.value()),
             });
         }
-        let (handles, parameters) = self.body_parts::<R>()?;
         R::unmarshal_body(handles, parameters)
-    }
-
-    fn body_parts<R: super::TpmHeader>(&self) -> TpmResult<(&[u8], &[u8])> {
-        let (handles, parameters, _) = self.body_parts_for(R::CC)?;
-        Ok((handles, parameters))
     }
 
     fn validate_envelope(buf: &[u8]) -> TpmResult<(TpmSt, TpmRc)> {
