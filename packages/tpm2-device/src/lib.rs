@@ -241,17 +241,6 @@ impl std::fmt::Debug for TpmDevice {
     }
 }
 
-// A password session carries the plaintext password in the HMAC field.
-struct PreparedAuth<const N: usize>([TpmsAuthCommand; N]);
-
-impl<const N: usize> Drop for PreparedAuth<N> {
-    fn drop(&mut self) {
-        for auth in &mut self.0 {
-            auth.hmac.as_mut().zeroize();
-        }
-    }
-}
-
 impl TpmDevice {
     const NO_SESSIONS: &'static [TpmsAuthCommand] = &[];
 
@@ -317,11 +306,10 @@ impl TpmDevice {
         authorization: &mut impl TpmAuthorization<A>,
         input: &A,
     ) -> Result<&TpmResponse, TpmDeviceError> {
-        let prepared = PreparedAuth([authorization
+        let sessions = [authorization
             .prepare(command, input)
-            .inspect_err(|_| self.frame.zeroize())?]);
-        let sessions = &prepared.0;
-        self.exchange(command, sessions, |response| {
+            .inspect_err(|_| self.frame.zeroize())?];
+        self.exchange(command, &sessions, |response| {
             let reply = TpmAuthorizationResponse::new(command.cc(), response, &sessions[0].nonce)?;
             authorization.finish(&reply, input)
         })
@@ -338,17 +326,15 @@ impl TpmDevice {
         input: &A,
         policy: &mut TpmPolicySession,
     ) -> Result<&TpmResponse, TpmDeviceError> {
-        let mut prepared = PreparedAuth([
+        let sessions = [
             first
                 .prepare(command, input)
                 .inspect_err(|_| self.frame.zeroize())?,
-            TpmsAuthCommand::default(),
-        ]);
-        prepared.0[1] = policy
-            .prepare(command, &())
-            .inspect_err(|_| self.frame.zeroize())?;
-        let sessions = &prepared.0;
-        self.exchange(command, sessions, |response| {
+            policy
+                .prepare(command, &())
+                .inspect_err(|_| self.frame.zeroize())?,
+        ];
+        self.exchange(command, &sessions, |response| {
             let (first_reply, policy_reply) = TpmAuthorizationResponse::new_two(
                 command.cc(),
                 response,
