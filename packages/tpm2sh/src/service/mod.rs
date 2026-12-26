@@ -16,7 +16,6 @@ use self::{
     pcr::Pcrs,
     session::{Authorization, SessionStore},
 };
-use crate::command::clear_sensitive;
 
 use openssl::{hash, rand};
 use tpm2_crypto::TpmHash;
@@ -322,12 +321,10 @@ impl Service {
             }
             TpmCc::Create => {
                 let mut request = Self::decode::<TpmCreateCommand>(cmd)?;
-                let result = self
-                    .profile
-                    .check_public(&request.in_public)
-                    .and_then(|()| self.objects.create(&mut request, &self.pcrs, locality));
-                clear_sensitive(&mut request.in_sensitive);
-                result.map(TpmResponseValue::Create)
+                self.profile.check_public(&request.in_public)?;
+                self.objects
+                    .create(&mut request, &self.pcrs, locality)
+                    .map(TpmResponseValue::Create)
             }
             TpmCc::Load => {
                 let request = Self::decode::<TpmLoadCommand>(cmd)?;
@@ -362,13 +359,11 @@ impl Service {
                 .verify_signature(&Self::decode(cmd)?, &self.profile)
                 .map(TpmResponseValue::VerifySignature),
             TpmCc::CreatePrimary => {
-                let mut request = Self::decode::<TpmCreatePrimaryCommand>(cmd)?;
-                let result = self
-                    .profile
-                    .check_public(&request.in_public)
-                    .and_then(|()| self.objects.create_primary(&request, &self.pcrs, locality));
-                clear_sensitive(&mut request.in_sensitive);
-                result.map(TpmResponseValue::CreatePrimary)
+                let request = Self::decode::<TpmCreatePrimaryCommand>(cmd)?;
+                self.profile.check_public(&request.in_public)?;
+                self.objects
+                    .create_primary(&request, &self.pcrs, locality)
+                    .map(TpmResponseValue::CreatePrimary)
             }
             TpmCc::NvReadPublic => self
                 .objects
