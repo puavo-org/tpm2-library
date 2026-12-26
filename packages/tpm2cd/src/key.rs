@@ -58,6 +58,13 @@ pub struct Key {
     load: TpmLoadCommand,
 }
 
+fn flush_after<T>(device: &mut TpmDevice, handle: TpmHandle, result: Result<T>) -> Result<T> {
+    let flush = device.flush_context(handle);
+    let value = result?;
+    flush?;
+    Ok(value)
+}
+
 fn load_and_execute<T>(
     device: &mut TpmDevice,
     load: &TpmLoadCommand,
@@ -67,16 +74,8 @@ fn load_and_execute<T>(
         .transmit_authorized(load, &mut TpmPassword(&[]))?
         .unmarshal::<TpmLoadResponse>()?
         .handles;
-    match operation(device, handle) {
-        Ok(value) => {
-            device.flush_context(handle)?;
-            Ok(value)
-        }
-        Err(err) => {
-            let _ = device.flush_context(handle);
-            Err(err)
-        }
-    }
+    let result = operation(device, handle);
+    flush_after(device, handle, result)
 }
 
 fn coordinate(bytes: &[u8]) -> Result<[u8; 32]> {
@@ -265,19 +264,11 @@ impl Key {
         if let Some(handle) = primary_handle {
             load.handles[0] = handle;
         }
-        match load_and_execute(device, &load, operation) {
-            Ok(value) => {
-                if let Some(handle) = primary_handle {
-                    device.flush_context(handle)?;
-                }
-                Ok(value)
-            }
-            Err(err) => {
-                if let Some(handle) = primary_handle {
-                    let _ = device.flush_context(handle);
-                }
-                Err(err)
-            }
+        let result = load_and_execute(device, &load, operation);
+        if let Some(handle) = primary_handle {
+            flush_after(device, handle, result)
+        } else {
+            result
         }
     }
 
