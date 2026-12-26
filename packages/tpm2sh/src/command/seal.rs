@@ -6,7 +6,7 @@ use crate::{
     cli::Task,
     command::{
         Load,
-        common::{ChildParent, SealedPassword, create_child, parse_auth_attributes},
+        common::{ChildParent, PreparedChild, SealedPassword, parse_auth_attributes},
         policy::{self, ObjectPolicy, PolicyArg},
     },
     handle::Parent,
@@ -20,7 +20,7 @@ use tpm2_crypto::{TpmHash, TpmPublicTemplate};
 use tpm2_device::TpmDevice;
 use tpm2_protocol::{
     constant::MAX_SENSITIVE_DATA,
-    data::{Tpm2bAuth, Tpm2bSensitiveData, TpmCc, TpmaObject, TpmsSensitiveCreate, TpmtPublic},
+    data::{Tpm2bAuth, Tpm2bSensitiveData, TpmaObject, TpmsSensitiveCreate},
 };
 use tpm2_tpmkey::TpmKeyType;
 
@@ -127,7 +127,12 @@ impl Task for Seal {
         }
 
         let (device, task_state) = context.parts()?;
-        self.create_sealed_object(task_state, writer, device)
+        let parent = ChildParent::resolve(task_state, device, self.parent)?;
+        let child = self.prepare_child(task_state, device)?;
+        let key = parent
+            .create(task_state, device, child)?
+            .with_description(self.description.clone());
+        write_key_data(writer, &key, self.output.as_deref())
     }
 }
 
@@ -146,7 +151,7 @@ impl Seal {
         &self,
         task_state: &TaskState,
         device: &mut TpmDevice,
-    ) -> Result<(TpmsSensitiveCreate, TpmtPublic, ObjectPolicy)> {
+    ) -> Result<PreparedChild> {
         let policy =
             ObjectPolicy::compile(&self.policy, task_state, device, self.hash_algorithm.into())?;
         let auth_value = policy.auth_value();
@@ -191,36 +196,11 @@ impl Seal {
             user_auth,
             data: sensitive_data,
         };
-        Ok((sensitive, (&template).try_into()?, policy))
-    }
-
-    fn create_sealed_object(
-        &self,
-        task_state: &mut TaskState,
-        writer: &mut dyn std::io::Write,
-        device: &mut TpmDevice,
-    ) -> Result<()> {
-        let (parent_phys_handle, (), auth) =
-            task_state.resolve_parent(device, self.parent, TpmCc::Create, |_| ())?;
-
-        let (sensitive, public, policy) = self.prepare_child(task_state, device)?;
-
-        let tpm_key = create_child(
-            task_state,
-            device,
-            ChildParent {
-                logical_handle: self.parent.handle(),
-                physical_handle: parent_phys_handle,
-                auth: &auth,
-            },
-            TpmKeyType::SealedData,
+        Ok(PreparedChild {
+            kind: TpmKeyType::SealedData,
             sensitive,
-            public,
-        )?
-        .with_policy(policy.common)
-        .with_auth_policy(policy.paths)
-        .with_description(self.description.clone());
-
-        write_key_data(writer, &tpm_key, self.output.as_deref())
+            public: (&template).try_into()?,
+            policy,
+        })
     }
 }

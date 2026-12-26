@@ -5,7 +5,7 @@
 use crate::{
     cli::{Hierarchy, Task},
     command::{
-        common::{Password, clear_sensitive, parse_creation_attributes, resolve_public_template},
+        common::{Password, parse_creation_attributes, resolve_public_template},
         ek::EndorsementKey,
         load::replay_policy,
         policy::{self, ObjectPolicy, PolicyArg},
@@ -24,6 +24,7 @@ use tpm2_protocol::{
     },
     frame::{TpmCreatePrimaryCommand, TpmCreatePrimaryResponse},
 };
+use zeroize::Zeroize;
 
 /// Create a primary key.
 #[derive(FromArgs, Debug)]
@@ -173,7 +174,7 @@ impl CreatePrimary {
         cmd.in_sensitive.inner.user_auth =
             Tpm2bAuth::try_from(self.password.as_deref().unwrap_or_default())?;
         let result = task_state.execute(device, &cmd, Some(&auth));
-        clear_sensitive(&mut cmd.in_sensitive);
+        cmd.in_sensitive.inner.user_auth.zeroize();
         let resp = result?.unmarshal::<TpmCreatePrimaryResponse>()?;
 
         let object_handle = resp.handles[0];

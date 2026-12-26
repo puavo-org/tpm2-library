@@ -7,12 +7,13 @@
 use crate::{
     cli::Task,
     command::common::{
-        ChildParent, Password, create_child, parse_creation_attributes, resolve_public_template,
+        ChildParent, Password, PreparedChild, parse_creation_attributes, resolve_public_template,
     },
     command::credential::{AttestationKey, Enrollment},
     command::ek::EndorsementKey,
     command::policy::{self, ObjectPolicy, PolicyArg},
     error::device_err,
+    handle::Parent,
     io::{KeyOutput, check_new_file, encode_key, write_binary, write_key_data},
     task::{TaskContext, TaskState},
 };
@@ -24,7 +25,7 @@ use tpm2_crypto::TpmPublicTemplate;
 use tpm2_device::TpmDevice;
 use tpm2_protocol::{
     basic::TpmHandle,
-    data::{Tpm2bAuth, TpmCc, TpmaObject, TpmsSensitiveCreate, TpmtPublic},
+    data::{Tpm2bAuth, TpmaObject, TpmsSensitiveCreate},
 };
 use tpm2_tpmkey::TpmKeyType;
 
@@ -123,7 +124,7 @@ impl Create {
         &self,
         task_state: &TaskState,
         device: &mut TpmDevice,
-    ) -> Result<(TpmsSensitiveCreate, TpmtPublic, ObjectPolicy)> {
+    ) -> Result<PreparedChild> {
         let mut object_attributes = parse_creation_attributes(
             self.password.is_some(),
             !self.policy.is_empty(),
@@ -143,7 +144,12 @@ impl Create {
             user_auth: Tpm2bAuth::try_from(self.password.as_deref().unwrap_or_default())?,
             ..Default::default()
         };
-        Ok((sensitive, public_area, policy))
+        Ok(PreparedChild {
+            kind: TpmKeyType::Loadable,
+            sensitive,
+            public: public_area,
+            policy,
+        })
     }
 
     fn create_object(
@@ -152,33 +158,19 @@ impl Create {
         writer: &mut dyn std::io::Write,
         device: &mut TpmDevice,
     ) -> Result<()> {
-        let (parent_phys_handle, _, auth) =
-            task_state.resolve_auth(device, self.parent.into(), TpmCc::Create)?;
+        let parent = ChildParent::resolve(task_state, device, Parent::Object(self.parent))?;
         let enrollment = match &self.enrollment {
             Some(path) => Some((
                 path,
-                Self::ek_certificate(task_state, device, parent_phys_handle)?,
+                Self::ek_certificate(task_state, device, parent.physical_handle)?,
             )),
             None => None,
         };
 
-        let (sensitive, public, policy) = self.prepare_child(task_state, device)?;
-
-        let tpm_key = create_child(
-            task_state,
-            device,
-            ChildParent {
-                logical_handle: self.parent.into(),
-                physical_handle: parent_phys_handle,
-                auth: &auth,
-            },
-            TpmKeyType::Loadable,
-            sensitive,
-            public,
-        )?
-        .with_description(self.description.clone())
-        .with_policy(policy.common)
-        .with_auth_policy(policy.paths);
+        let child = self.prepare_child(task_state, device)?;
+        let tpm_key = parent
+            .create(task_state, device, child)?
+            .with_description(self.description.clone());
 
         let output = self.output.as_deref();
         if let Some((path, certificate)) = enrollment {

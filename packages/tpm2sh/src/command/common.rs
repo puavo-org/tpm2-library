@@ -3,9 +3,12 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
 use crate::{
-    command::load::{KERNEL_BLOBAUTH_HEX_SIZE, KERNEL_BLOBAUTH_MAX_SIZE, fits_kernel_blobauth},
+    command::{
+        load::{KERNEL_BLOBAUTH_HEX_SIZE, KERNEL_BLOBAUTH_MAX_SIZE, fits_kernel_blobauth},
+        policy::ObjectPolicy,
+    },
     error::device_err,
-    handle::{NamedHierarchy, parse_handle},
+    handle::{NamedHierarchy, Parent, parse_handle},
     io::read_bounded,
     pcr::read_all_pcrs,
     task::{Auth, TaskState},
@@ -26,13 +29,14 @@ use tpm2_protocol::{
     basic::TpmHandle,
     constant::MAX_DIGEST_SIZE,
     data::{
-        Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bPublic, Tpm2bSensitiveCreate, TpmHt,
-        TpmRh, TpmaObject, TpmlPcrSelection, TpmsSensitiveCreate, TpmtPublic, TpmtSymDefObject,
+        Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bPublic, Tpm2bSensitiveCreate, TpmCc,
+        TpmHt, TpmRh, TpmaObject, TpmlPcrSelection, TpmsSensitiveCreate, TpmtPublic,
+        TpmtSymDefObject,
     },
     frame::{TpmCreateCommand, TpmCreateResponse},
 };
 use tpm2_tpmkey::{TpmKeyFile, TpmKeyType};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 pub(super) fn check_digest_size(digest: &[u8], hash: TpmHash) -> Result<()> {
     let size = hash.size();
@@ -273,46 +277,64 @@ pub(super) fn policy_context(
 
 pub use tpm2_cli::{default_symmetric, storage_primary_template};
 
-pub(crate) fn clear_sensitive(input: &mut Tpm2bSensitiveCreate) {
-    input.inner.user_auth.zeroize();
-    input.inner.data.zeroize();
+pub(super) struct PreparedChild {
+    pub kind: TpmKeyType,
+    pub sensitive: TpmsSensitiveCreate,
+    pub public: TpmtPublic,
+    pub policy: ObjectPolicy,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct ChildParent<'a> {
-    pub(super) logical_handle: TpmHandle,
-    pub(super) physical_handle: TpmHandle,
-    pub(super) auth: &'a Auth,
+/// The TPM uses the physical handle; the key file records the requested parent.
+pub(super) struct ChildParent {
+    logical_handle: TpmHandle,
+    pub physical_handle: TpmHandle,
+    auth: Auth,
 }
 
-/// Record the requested parent, not the physical handle used by the command.
-pub(super) fn create_child(
-    state: &mut TaskState,
-    device: &mut TpmDevice,
-    parent: ChildParent<'_>,
-    kind: TpmKeyType,
-    sensitive: TpmsSensitiveCreate,
-    public: TpmtPublic,
-) -> Result<TpmKeyFile> {
-    let mut command = TpmCreateCommand {
-        in_sensitive: Tpm2bSensitiveCreate { inner: sensitive },
-        in_public: Tpm2bPublic { inner: public },
-        outside_info: Tpm2bData::default(),
-        creation_pcr: TpmlPcrSelection::default(),
-        handles: [parent.physical_handle],
-    };
-    let empty_auth = command.in_sensitive.user_auth.is_empty();
-    let result = state.execute(device, &command, Some(parent.auth));
-    clear_sensitive(&mut command.in_sensitive);
-    let response = result?.unmarshal::<TpmCreateResponse>()?;
-    Ok(TpmKeyFile::from_parts(
-        kind,
-        parent.logical_handle,
-        &response.out_public,
-        &response.out_private,
-        None,
-    )?
-    .with_empty_auth(empty_auth))
+impl ChildParent {
+    pub fn resolve(state: &mut TaskState, device: &mut TpmDevice, parent: Parent) -> Result<Self> {
+        let (physical_handle, (), auth) =
+            state.resolve_parent(device, parent, TpmCc::Create, |_| ())?;
+        Ok(Self {
+            logical_handle: parent.handle(),
+            physical_handle,
+            auth,
+        })
+    }
+
+    pub fn create(
+        &self,
+        state: &mut TaskState,
+        device: &mut TpmDevice,
+        child: PreparedChild,
+    ) -> Result<TpmKeyFile> {
+        let empty_auth = child.sensitive.user_auth.is_empty();
+        let response = {
+            let command = TpmCreateCommand {
+                handles: [self.physical_handle],
+                in_sensitive: Tpm2bSensitiveCreate {
+                    inner: child.sensitive,
+                },
+                in_public: Tpm2bPublic {
+                    inner: child.public,
+                },
+                outside_info: Tpm2bData::default(),
+                creation_pcr: TpmlPcrSelection::default(),
+            };
+            state.execute(device, &command, Some(&self.auth))?
+        };
+        let response = response.unmarshal::<TpmCreateResponse>()?;
+        Ok(TpmKeyFile::from_parts(
+            child.kind,
+            self.logical_handle,
+            &response.out_public,
+            &response.out_private,
+            None,
+        )?
+        .with_empty_auth(empty_auth)
+        .with_policy(child.policy.common)
+        .with_auth_policy(child.policy.paths))
+    }
 }
 
 /// Applies attributes, policy and wrapping defaults to a public template.
