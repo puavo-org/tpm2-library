@@ -82,10 +82,12 @@ test -f "$site_out/.nojekyll" || die "site: missing .nojekyll"
 for file in index.html styles.css tpm2cd.1.html tpm2sh.1.html; do
 	test -s "$site_out/$file" || die "site: missing or empty output: $file"
 done
-grep -Fq 'tree/main/packages/tpm2sh' "$site_out/index.html" \
-	|| die "site: missing tpm2sh source link"
-grep -Fq 'blob/main/packages/tpm2cd/man/man1/tpm2cd.1' "$site_out/tpm2cd.1.html" \
-	|| die "site: missing tpm2cd manual source link"
+for tool in tpm2cd tpm2sh; do
+	grep -Fq "href=\"$tool.1.html\"" "$site_out/index.html" \
+		|| die "site: missing $tool manual link"
+	grep -Fq "blob/main/packages/$tool/man/man1/$tool.1" "$site_out/$tool.1.html" \
+		|| die "site: missing $tool manual source link"
+done
 selftest_dir=$(mktemp -d "$ci_target_dir/selftest.XXXXXXXX")
 trap 'rm -rf "$site_out" "$selftest_dir"' EXIT
 for backend in aws-lc aws-lc-fips openssl; do
