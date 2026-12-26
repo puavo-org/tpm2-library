@@ -6,17 +6,20 @@ use super::{
 };
 use tpm2_protocol::{
     TpmUnmarshal,
+    basic::TpmList,
     data::{
         Tpm2bAuth, TpmCc, TpmRc, TpmRcBase, TpmRcIndex, TpmRh, TpmSt, TpmaSession, TpmsAuthCommand,
         TpmsAuthResponse,
     },
-    frame::{TpmAuthResponses, TpmCommand},
+    frame::TpmCommand,
 };
+
+const MAX_AUTHORIZATIONS: usize = 2;
 
 #[derive(Default)]
 pub(in crate::service) struct Authorization {
-    pub(in crate::service) responses: TpmAuthResponses,
-    slots: [Option<usize>; 2],
+    pub(in crate::service) responses: TpmList<TpmsAuthResponse, MAX_AUTHORIZATIONS>,
+    slots: [Option<usize>; MAX_AUTHORIZATIONS],
     protection: Option<(usize, Protection)>,
 }
 
