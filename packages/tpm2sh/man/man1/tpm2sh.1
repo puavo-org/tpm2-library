@@ -3,11 +3,7 @@
 tpm2sh \- manage TPM 2.0 objects and measurements or serve a software TPM
 .SH SYNOPSIS
 .SY tpm2sh
-.OP \-d device
-.OP \-\-pipe name
-.OP \-\-vtpm directory
-.RB [ \-A
-.IR auth ]...
+.RI [ options ]
 .I command
 .RI [ argument ...]
 .YS
@@ -23,10 +19,10 @@ tpm2sh \- manage TPM 2.0 objects and measurements or serve a software TPM
 .YS
 .SY tpm2sh
 .RI [ command ]
-.B \-\-help
+.RB ( \-h " | " \-\-help " | " help )
 .YS
 .SY tpm2sh
-.B \-\-version
+.RB ( \-V " | " \-\-version )
 .YS
 .SH DESCRIPTION
 .B tpm2sh
@@ -35,13 +31,11 @@ manages TPM 2.0 keys, signs messages, seals data and verifies attestations.
 Global options precede the command.
 .TP
 .BI "\-d, \-\-device " device
-On Unix, open the TPM character device at
-.IR device .
-This option overrides
+On Unix, open this TPM character device instead of the path in
 .BR TPM2SH_DEVICE .
 Linux defaults to
-.IR /dev/tpmrm0 ;
-on other Unix systems, including macOS, specify a compatible character device.
+.IR /dev/tpmrm0 .
+On other Unix systems, set the option or the environment variable.
 .TP
 .BI "\-\-pipe " name
 On Windows, connect to the local software TPM pipe instead of opening a TPM 2.0
@@ -76,9 +70,9 @@ The last entry for a handle takes precedence.
 An explicit entry selects that authorization method in preference to a
 cached policy for the handle.
 .TP
-.BR \-h , " \-\-help"
+.BR \-h , " \-\-help", " help"
 Print usage information and exit.
-After a command, print the options for that command.
+Put the help argument before or after a command to show help for that command.
 .TP
 .BR \-V , " \-\-version"
 Print the version and exit.
@@ -524,19 +518,38 @@ terminates the command.
 Reset the dictionary attack lockout counter.
 .TP
 .B selftest \fR[\fB\-\-seed\fI n\fR] [\fB\-\-cases\fI n\fR] [\fB\-\-steps\fI n\fR]
-Run shell tests on an isolated internal software TPM (Linux builds with the
+Run shell tests on an isolated software TPM without using the host TPM
+or kernel keyring. Available only on Linux with the
 .B selftest
-feature only). The host TPM and kernel keyring are not used.
-The default is 8 cases of 16 steps each. Both counts must be positive.
-Supply a decimal or hexadecimal seed to replay a run; otherwise the seed
-is random. The command ignores device and environment settings and rejects
-.B \-\-vtpm
+Cargo feature.
+.B \-\-cases
+sets the number of cases (default: 8).
+.B \-\-steps
+sets the number of steps per case (default: 16). Both counts must be positive.
+To replay a run, pass its seed in decimal or
+.BR 0x \-prefixed
+hexadecimal to
+.BR \-\-seed .
+The seed is random if omitted.
+Rejects the global options
+.BR \-\-device ,
+.BR \-\-vtpm ,
 and
-.BR \-A .
+.BR \-\-auth .
 .TP
 .B serve
-Run the internal software TPM without opening the host TPM. Choose one
-endpoint supported by the host; see the synopsis for syntax.
+Run the software TPM on Linux, macOS, or Windows without opening a host TPM.
+Choose one endpoint supported by the host; see
+.BR SYNOPSIS .
+Rejects the global options
+.BR \-\-vtpm ,
+.BR \-\-auth ,
+and the platform's device selector:
+.B \-\-device
+on Linux and macOS or
+.B \-\-pipe
+on Windows.
+.IP
 Read a KDL profile of up to 16 KiB, such as
 .IR packages/tpm2sh/examples/finineon/profile.kdl .
 The profile requires three blocks named after TPM2_GetCapability categories:
@@ -617,11 +630,6 @@ The server creates and locks the state directory. Use a private path
 with no permissions or ACLs that let other users modify it or read its
 contents. On Windows, let the server create the directory on a drive
 with persistent ACLs, such as NTFS.
-.B serve
-rejects
-.B \-\-vtpm
-and
-.BR \-A .
 The server updates
 .I tpm.state
 atomically and rejects corrupt state at startup.
@@ -629,7 +637,7 @@ Protect the file and backups: they contain unencrypted hierarchy keys.
 Use a new directory when changing the profile or state format. Whitespace,
 comments and node order do not affect profile identity.
 .IP
-On Linux and macOS, use
+For a QEMU endpoint on Linux or macOS, use
 .BR \-s " or " \-\-socket
 with an unused Unix socket path in a private directory.
 On macOS, the socket's parent directory must belong to the current user
@@ -649,18 +657,14 @@ requires the Linux tpm_vtpm_proxy driver, access to
 and CAP_SYS_ADMIN.
 The server prints the assigned /dev/tpmN path to standard output.
 Registration is asynchronous. Wait for /dev/tpmrmN to appear before use.
-The kernel starts the TPM, so
-.B \-\-startup\-clear
-is valid only with
-.BR \-\-socket .
-Stopping the server removes both device nodes.
+The kernel starts the TPM. Stopping the server removes both device nodes.
 .IP
-On Windows, use
+On Windows,
 .BI "\-\-pipe " name
-with a local pipe name, without a path prefix. Only the server owner can
-connect. The TPM starts when the server starts, and the server accepts
-successive clients until stopped. This endpoint is not a QEMU backend and
-does not register with TBS.
+creates a local named pipe. Give the name without a path prefix.
+Only the server owner can connect. The TPM starts with the server, which
+accepts successive clients until stopped. The pipe is not a QEMU backend
+and does not register with TBS.
 .IP
 On Linux, with
 .BR \-\-daemon ,
@@ -992,7 +996,9 @@ Interrupted by SIGINT, SIGTERM or SIGHUP.
 .B serve
 exits with status 0 when a signal stops it.
 .SH ENVIRONMENT
-Commands that run without a TPM ignore
+.BR selftest ,
+.BR serve ,
+and other commands that do not open a client TPM ignore
 .BR TPM2SH_AUTH ,
 .BR TPM2SH_DEVICE ,
 and
@@ -1015,8 +1021,9 @@ TPM character device path on Unix. Ignored if empty or if
 is set.
 .TP
 .B TPM2SH_VTPM
-Context directory to use when the command line omits
-.BR \-\-vtpm .
+Default context directory. Ignored if empty or if
+.B \-\-vtpm
+is set.
 .SH FILES
 .TP
 .I /dev/tpmrm0
