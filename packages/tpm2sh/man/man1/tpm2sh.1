@@ -29,6 +29,15 @@ tpm2sh \- manage TPM 2.0 objects and measurements or serve a software TPM
 manages TPM 2.0 keys, signs messages, seals data and verifies attestations.
 .SH OPTIONS
 Global options precede the command.
+.BR selftest " and " serve
+reject the global options
+.BR \-\-vtpm ,
+.BR \-\-auth
+and the platform's device selector
+.RB ( \-\-device
+on Linux and macOS or
+.B \-\-pipe
+on Windows).
 .TP
 .BI "\-d, \-\-device " device
 On Unix, open this TPM character device instead of the path in
@@ -55,20 +64,16 @@ if another instance is using the cache. Do not remove or replace the
 file while the cache may be in use.
 .TP
 .BI "\-A, \-\-auth " auth
-Authorize an existing handle.
-Specify
+Authorize an existing handle with
 .IB handle : hex
-for password authorization or
+for a password or
 .IB handle :hmac: hex
 for an unsalted SHA-256 HMAC session.
-Both forms take the authorization value in hexadecimal.
-The HMAC form requires a nonzero value.
+Specify the authorization value in hexadecimal. HMAC requires a nonzero value.
 .IP
 Repeat the option for each handle, for example
 .BR "\-A owner:abcd \-A 80000000:hmac:1234" .
-The last entry for a handle takes precedence.
-An explicit entry selects that authorization method in preference to a
-cached policy for the handle.
+The last entry for a handle overrides earlier entries and any cached policy.
 .TP
 .BR \-h , " \-\-help", " help"
 Print usage information and exit.
@@ -99,9 +104,8 @@ Use the same parent to seal and load an object.
 List the algorithms supported by the TPM.
 .TP
 .B read \fR[\fB\-\-no\-cache\fR | \fIhandle\fR]
-Read memory and non-volatile storage.
-Without a handle, list objects, sessions, and NV indices.
-Listing NV indices reads only their public metadata, not their contents.
+Without a handle, list objects, sessions and non-volatile (NV) indices.
+The listing includes NV metadata but not the contents of NV indices.
 With an object handle, show its properties.
 With an NV index, print its contents in hexadecimal or, for an X.509
 certificate, in PEM format.
@@ -116,11 +120,11 @@ Use PEM by default or
 for binary DER.
 .TP
 .B read \-\-pcrs \fIselection\fR [\fB\-O\fI file\fR]
-Write unsigned PCR values to standard output or a new file in the same
-format as
-.BR "quote \-\-pcr\-values" .
+Write unsigned PCR values to standard output or a new file.
 Use the PCR selection syntax of
-.BR quote .
+.B quote
+and the output format of
+.BR "quote \-\-pcr\-values" .
 A change in the PCR update counter between reads aborts the command.
 .TP
 .BI "return\-code " code
@@ -322,10 +326,10 @@ and writes a new request file for
 .BR challenge :
 a TSS2 PUBLIC KEY PEM block containing the AK TPM2B_PUBLIC, followed by
 a CERTIFICATE block containing the EK certificate.
+Before creating the AK, the command checks that
 .I parent
-must be a TCG low-range EK whose public key matches the certificate at
+is a TCG low-range EK whose public key matches the certificate at
 NV index 01c00002 (RSA) or 01c0000a (ECC).
-The command checks this before it creates the key.
 With
 .BR \-O ,
 the request and key must use separate new files.
@@ -436,9 +440,7 @@ Write raw bytes for RSA or a DER sequence of two integers for ECDSA.
 Print the unsealed data as hexadecimal digits followed by a newline.
 With
 .BR \-O ,
-write the original bytes to a new file.
-On Unix, the creation mode is 0600.
-On Windows, the file has an owner-only access control list (ACL).
+write the original bytes to a new private file.
 .SS Object management
 .TP
 .BI "evict " "transient persistent"
@@ -490,9 +492,7 @@ Specify an index from 0 to 31 in decimal or in hexadecimal prefixed with
 Read 1 to 65535 bytes from the TPM and print them in hexadecimal.
 With
 .BR \-O ,
-write binary data to a new file.
-On Linux the mode is 0600, subject to the umask.
-On Windows the file has an owner-only ACL. For example, in PowerShell
+write binary data to a new private file. For example, in PowerShell
 from the extracted directory, run:
 .EX
 \&.\etpm2sh.exe random 32 \-O seed.bin
@@ -531,24 +531,11 @@ To replay a run, pass its seed in decimal or
 hexadecimal to
 .BR \-\-seed .
 The seed is random if omitted.
-Rejects the global options
-.BR \-\-device ,
-.BR \-\-vtpm ,
-and
-.BR \-\-auth .
 .TP
 .B serve
 Run the software TPM on Linux, macOS, or Windows without opening a host TPM.
 Choose one endpoint supported by the host; see
 .BR SYNOPSIS .
-Rejects the global options
-.BR \-\-vtpm ,
-.BR \-\-auth ,
-and the platform's device selector:
-.B \-\-device
-on Linux and macOS or
-.B \-\-pipe
-on Windows.
 .IP
 Read a KDL profile of up to 16 KiB, such as
 .IR packages/tpm2sh/examples/finineon/profile.kdl .
@@ -752,14 +739,12 @@ Binary OpenPGP input to
 .B import
 is not trimmed.
 For other inputs, use a file to preserve every byte.
-The input limits are 256 bytes for
+Limits: 256 bytes for
 .BR seal ,
 1024 bytes for
 .BR pcr\-event ,
-and 64 KiB per private key, signing key or TPMKey file.
-The same 64 KiB limit applies to TPMKey output.
-For commands that trim standard input, the shell accepts up to two extra
-bytes before trimming to allow a final CRLF.
+and 64 KiB per private key, signing key or TPMKey file, including TPMKey output.
+Commands that trim standard input allow two extra bytes for a final CRLF.
 .TP
 .BI "\-\-data " hex
 Supply hexadecimal input to
@@ -1050,13 +1035,16 @@ weak passwords.
 Other processes may have access to command arguments and environment
 variables.
 Restrict access to password files, signing keys, secrets and unsealed data.
-On Windows, use a volume that supports persistent ACLs, such as NTFS, for
+.P
 .BR "challenge \-\-state" ,
 .BR "enroll \-O" ,
 .BR "activate \-O" ,
 .BR "random \-O" ,
 and
-.BR "unseal \-O" .
+.B unseal \-O
+create private files. On Unix, the creation mode is 0600, subject to the umask.
+On Windows, the files have owner-only access control lists (ACLs) and require
+a volume with persistent ACLs, such as NTFS.
 .SH EXAMPLES
 .SS Enroll an attestation key and capture a baseline
 .B Client:

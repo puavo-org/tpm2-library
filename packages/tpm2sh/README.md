@@ -49,8 +49,6 @@ Expand-Archive $zip -DestinationPath .
 
 ## Usage
 
-See [tpm2sh(1)] for the command reference and examples.
-
 ### Import an OpenPGP signing subkey
 
 Run `cargo build --locked -p tpm2sh --features openpgp` (OpenSSL only). Set
@@ -63,9 +61,8 @@ target/debug/tpm2sh import "$parent" --subkey "$subkey" --loadable \
     --lock --prompt-password -I signing.asc -O signing.tpm
 ```
 
-See `import` in [tpm2sh(1)] for supported backups and password prompts.
-For `tpm2cd`, use `--loadable` and `--lock` with a 6–32 byte PIN under the
-card's storage parent.
+For `tpm2cd`, use the card's storage parent, `--loadable`, `--lock` and a
+6–32 byte PIN. See `import` in [tpm2sh(1)] for supported backups and prompts.
 
 ## Examples
 
