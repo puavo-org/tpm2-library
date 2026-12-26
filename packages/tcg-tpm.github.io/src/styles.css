@@ -20,38 +20,15 @@
 body {
   max-width: 62rem;
   margin: 0 auto;
-  padding: 0 clamp(1.25rem, 5vw, 3rem) 2rem;
+  padding: 2rem clamp(1.25rem, 5vw, 3rem);
   overflow-wrap: anywhere;
 }
 
 a { color: var(--link); text-underline-offset: 0.16em; }
 a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 
-.site-header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.5rem 1rem;
-  padding: 0.875rem 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.brand {
-  color: var(--heading);
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.site-header nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-  font-size: 0.9375rem;
-}
-
 .intro {
-  padding: clamp(1.75rem, 5vw, 3.25rem) 0;
+  padding-bottom: 1.75rem;
   border-bottom: 1px solid var(--line);
 }
 
@@ -86,13 +63,6 @@ a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .manual-page .foot { width: 100%; font-size: 0.875rem; color: var(--muted); }
 .manual-page .foot-date { margin: 0 1rem; }
 pre, code, kbd, samp { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9rem; }
-
-.site-footer {
-  margin-top: 3rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--line);
-  font-size: 0.875rem;
-}
 
 @media (max-width: 46rem) {
   .home-grid { grid-template-columns: minmax(0, 1fr); }

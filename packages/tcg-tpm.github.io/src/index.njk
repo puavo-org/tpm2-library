@@ -1,32 +1,31 @@
 ---
 layout: page.njk
-title: TCG TPM
+title: TPM 2.0 Library
+description: Defining Trusted Computing Group's (TCG) specifications in software.
 ---
 <header class="intro">
-  <h1>Trusted Platform Module 2.0</h1>
-  <p>Rust tools and libraries for working with a TPM on Linux, macOS and Windows.</p>
+  <h1>{{ title }}</h1>
+  <p>{{ description }}</p>
 </header>
 <div class="home-grid">
   <section id="tools">
     <h2>Tools</h2>
     <h3><a href="tpm2sh.1.html">tpm2sh(1)</a></h3>
-    <p>Manage TPM keys, seal data, verify attestations, or serve a software TPM.</p>
-    <p><a href="{{ repo }}/tree/main/packages/tpm2sh">Installation and examples</a></p>
+    <p>TPM 2.0 command-line interface</p>
     <h3><a href="tpm2cd.1.html">tpm2cd(1)</a></h3>
-    <p>Present TPM-backed keys to GnuPG as a read-only OpenPGP card.</p>
-    <p><a href="{{ repo }}/tree/main/packages/tpm2cd">Requirements and setup</a></p>
+    <p>TPM-backed virtual OpenPGP card</p>
   </section>
   <section id="libraries">
     <h2>Libraries</h2>
     <ul class="library-list">
-      <li><strong>tpm2-protocol</strong> — Wire types and framing</li>
-      <li><strong>tpm2-device</strong> — Transports, commands and sessions</li>
-      <li><strong>tpm2-service</strong> — Command dispatch and host reset</li>
-      <li><strong>tpm2-crypto</strong> — Names, hashes, HMACs and key derivation</li>
-      <li><strong>tpm2-policy-language</strong> — Policy compiler</li>
-      <li><strong>tpm2-tpmkey</strong> — PEM and DER TPMKey files</li>
-      <li><strong>tpm2-vtpm</strong> — Saved object contexts</li>
-      <li><strong>tpm2_cli</strong> — Shared application support</li>
+      <li><strong>tpm2-protocol</strong> — TPM 2.0 marshaler/unmarshaler</li>
+      <li><strong>tpm2-device</strong> — TPM 2.0 device interface</li>
+      <li><strong>tpm2-service</strong> — TPM 2.0 command services and host interfaces</li>
+      <li><strong>tpm2-crypto</strong> — TPM 2.0 cryptographic routines</li>
+      <li><strong>tpm2-policy-language</strong> — TPM 2.0 policy language interpreter</li>
+      <li><strong>tpm2-tpmkey</strong> — TPM 2.0 key ASN.1 file reader and writer</li>
+      <li><strong>tpm2-vtpm</strong> — TPM 2.0 virtual TPM context cache</li>
+      <li><strong>tpm2_cli</strong> — Shared application support for TPM 2.0 command-line tools</li>
     </ul>
   </section>
 </div>

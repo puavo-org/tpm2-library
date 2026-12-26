@@ -3,23 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Rust tools and libraries for the Trusted Platform Module (TPM) 2.0.">
+  {% if description %}<meta name="description" content="{{ description | escape }}">{% endif %}
   <title>{{ title }}</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="site-header">
-    <a class="brand" href="index.html">TCG TPM</a>
-    <nav aria-label="Site">
-      <a href="index.html#tools">Tools</a>
-      <a href="index.html#libraries">Libraries</a>
-      <a href="{{ repo }}">Source</a>
-      <a href="{{ repo }}/releases">Releases</a>
-    </nav>
-  </header>
+  {% if doc %}<a href="index.html">TPM 2.0 Library</a>{% endif %}
   <main>{{ content | safe }}</main>
-  <footer class="site-footer">
-    <a href="{{ repo }}#license">Project licensing</a>
-  </footer>
 </body>
 </html>
