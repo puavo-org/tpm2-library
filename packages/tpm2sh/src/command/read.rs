@@ -137,7 +137,7 @@ impl Task for Read {
 
 impl Read {
     fn hierarchy_name(rh: TpmRh) -> &'static str {
-        NamedHierarchy::try_from(rh).map_or("unknown", NamedHierarchy::as_str)
+        NamedHierarchy::try_from(rh).map_or("unknown", Into::into)
     }
 
     fn resolve_hierarchy_str(rh: Option<TpmRh>, handle: TpmHandle) -> &'static str {

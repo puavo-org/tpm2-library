@@ -5,7 +5,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use hex::FromHex;
 use std::{fmt, str::FromStr};
-use strum::{Display, EnumString};
+use strum::{Display, EnumString, IntoStaticStr};
 use tpm2_protocol::{
     basic::TpmHandle,
     data::{TpmHt, TpmRh},
@@ -107,7 +107,7 @@ impl FromStr for ReadHandle {
 }
 
 /// A named TPM hierarchy accepted on the command line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Display, EnumString)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display, EnumString, IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
 pub(crate) enum NamedHierarchy {
     Owner,
@@ -115,18 +115,6 @@ pub(crate) enum NamedHierarchy {
     Endorsement,
     Null,
     Lockout,
-}
-
-impl NamedHierarchy {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Owner => "owner",
-            Self::Platform => "platform",
-            Self::Endorsement => "endorsement",
-            Self::Null => "null",
-            Self::Lockout => "lockout",
-        }
-    }
 }
 
 impl From<NamedHierarchy> for TpmRh {
