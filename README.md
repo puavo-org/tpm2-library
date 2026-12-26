@@ -55,11 +55,10 @@ To use AWS-LC instead of OpenSSL for TPM operations on Linux, run:
 cargo build --locked -p tpm2sh --no-default-features --features aws-lc
 ```
 
-Use `aws-lc-fips` for TPM operations in FIPS mode. In this build, HTTPS on
-Linux requires libcurl 8.14 or later with OpenSSL 3 and a configured FIPS
-provider. `tpm2sh` requests `fips=yes` and rejects HTTPS if libcurl cannot
-use the provider. On Debian 13, install `openssl-provider-fips` and configure
-OpenSSL to load it.
+Use `aws-lc-fips` for FIPS mode. In this build, HTTPS on Linux requires
+libcurl 8.14 or later with OpenSSL 3 and a configured FIPS provider. `tpm2sh`
+requests `fips=yes` and rejects HTTPS if libcurl cannot use the provider. On
+Debian 13, install `openssl-provider-fips` and configure OpenSSL to load it.
 
 Neither AWS-LC build supports SM2, SM3, P-192 or Brainpool. FIPS mode does
 not certify the application.
@@ -78,8 +77,8 @@ mold and bundles shared OpenSSL and libgcc. Only `tpm2sh` needs libcurl.
 AppImages require glibc 2.36 or later. To run without FUSE, set
 `APPIMAGE_EXTRACT_AND_RUN=1`.
 
-Linux ships separate AppImages for `tpm2sh` and `tpm2cd`, each with its own
-manual. The macOS and Windows archives contain both programs and manuals.
+Each AppImage contains `tpm2sh` or `tpm2cd` and its manual. The macOS and
+Windows archives contain both programs and manuals.
 
 By default, `make publish` requires all seven packages. To publish from
 Linux, copy the macOS archive and its `.sha256` and `.commit` files from the
