@@ -23,32 +23,44 @@ use std::{
 use tpm2_cli::TEARDOWN;
 use zeroize::{Zeroize, Zeroizing};
 
-/// Present one to three loadable `TPMKey` files as a virtual smartcard.
-/// Each key option must match the subkey usage in the certificate.
 #[derive(FromArgs)]
 #[argh(
-    usage = "[options] <certificate> ((-s <key> | -e <key> | -a <key>)... | <key>...) | -V",
+    description = "Present TPM-backed OpenPGP subkeys as a virtual smartcard.",
+    usage = "[options] <certificate> [<key>...] | -V",
+    note = "Pass one to three loadable TPMKeys as arguments or with -s, -e or -a.",
     help_triggers("-h", "--help", "help")
 )]
 struct Options {
-    /// exported public certificate (binary or ASCII armor), followed by
-    /// one to three key files only if no key options are used
-    #[argh(positional, arg_name = "file")]
+    #[argh(
+        positional,
+        arg_name = "certificate",
+        description = "public OpenPGP certificate (binary or ASCII armor)"
+    )]
     files: Vec<PathBuf>,
-    /// `TPMKey` file for a signing subkey
-    #[argh(option, short = 's', arg_name = "key")]
+    #[argh(option, short = 's', arg_name = "key", description = "TPMKey")]
     sign: Option<PathBuf>,
-    /// `TPMKey` file for an encryption subkey (card decryption slot)
-    #[argh(option, short = 'e', arg_name = "key")]
+    #[argh(option, short = 'e', arg_name = "key", description = "TPMKey")]
     encrypt: Option<PathBuf>,
-    /// `TPMKey` file for an authentication subkey
-    #[argh(option, short = 'a', arg_name = "key")]
+    #[argh(
+        option,
+        short = 'a',
+        long = "auth",
+        arg_name = "key",
+        description = "TPMKey"
+    )]
     authenticate: Option<PathBuf>,
     /// local vpcd port (experimental; default: 35963)
     #[argh(option, default = "35963")]
     port: u16,
     #[cfg(unix)]
-    /// TPM device path (default: `TPM2CD_DEVICE` or /dev/tpmrm0 on Linux)
+    #[cfg_attr(
+        target_os = "linux",
+        argh(description = "TPM device path (default: TPM2CD_DEVICE or /dev/tpmrm0)")
+    )]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        argh(description = "TPM device path (default: TPM2CD_DEVICE)")
+    )]
     #[argh(
         option,
         short = 'd',

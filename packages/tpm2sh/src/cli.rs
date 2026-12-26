@@ -62,7 +62,14 @@ fn parse_path(value: &str) -> Result<PathBuf, String> {
 )]
 pub struct TopLevel {
     #[cfg(unix)]
-    /// TPM device path (default: `TPM2SH_DEVICE` or /dev/tpmrm0 on Linux)
+    #[cfg_attr(
+        target_os = "linux",
+        argh(description = "TPM device path (default: TPM2SH_DEVICE or /dev/tpmrm0)")
+    )]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        argh(description = "TPM device path (default: TPM2SH_DEVICE)")
+    )]
     #[argh(
         option,
         short = 'd',

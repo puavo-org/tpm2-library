@@ -91,7 +91,7 @@ Linux hosts, use the [isolated reader setup][reader]: stock `vpcd` listens on
 all IPv4 interfaces even though `tpm2cd` connects over loopback.
 
 ```sh
-tpm2cd card.pgp --sign sign.tpm --encrypt decrypt.tpm --authenticate auth.tpm
+tpm2cd card.pgp --sign sign.tpm --encrypt decrypt.tpm --auth auth.tpm
 ```
 
 In another terminal with the same `GNUPGHOME`, check the fingerprints and
@@ -124,12 +124,12 @@ accepts only signing subkeys.
 With a private virtual reader running, present only the authentication key:
 
 ```sh
-tpm2cd ssh-card.pgp --authenticate auth.tpm
+tpm2cd ssh-card.pgp --auth auth.tpm
 ```
 
 On a shared host, use the [isolated reader setup][reader]. Substitute the
-SSH certificate, authentication key and `--authenticate` in its signing
-example and let systemd start the daemon.
+SSH certificate, authentication key and `--auth` in its signing example and
+let systemd start the daemon.
 
 In another terminal, create a private GnuPG home and enable SSH support
 for older GnuPG versions. If setup fails, stop; do not use your default home:

@@ -52,7 +52,7 @@ TPMKey file for the signing subkey.
 .BI "\-e, \-\-encrypt " key
 TPMKey file for the encryption subkey in the card's decryption slot.
 .TP
-.BI "\-a, \-\-authenticate " key
+.BI "\-a, \-\-auth " key
 TPMKey file for the authentication subkey.
 .TP
 .BI "\-\-port " port
@@ -101,7 +101,7 @@ gpg \-\-card\-status
 With a private virtual reader running, present an authentication-only P-256
 subkey and its public certificate:
 .EX
-tpm2cd ssh-card.pgp \-\-authenticate auth.tpm
+tpm2cd ssh-card.pgp \-\-auth auth.tpm
 .EE
 .P
 In a separate
