@@ -314,8 +314,7 @@ impl<T: Clone, const CAPACITY: usize> Clone for TpmList<T, CAPACITY> {
     fn clone(&self) -> Self {
         let mut list = Self::new();
         for item in self.iter() {
-            list.items[list.len].write(item.clone());
-            list.len += 1;
+            list.push_prechecked(item.clone());
         }
         list
     }
@@ -347,21 +346,8 @@ impl<T, const CAPACITY: usize> TpmList<T, CAPACITY> {
     /// Returns [`TooManyItems`](crate::TpmError::TooManyItems) if the list is at
     /// full capacity.
     pub fn try_push(&mut self, item: T) -> Result<(), TpmError> {
-        let new_len = self.len.checked_add(1).ok_or(TpmError::TooManyItems {
-            offset: 0,
-            limit: CAPACITY,
-            actual: usize::MAX,
-        })?;
-        if new_len > CAPACITY {
-            return Err(TpmError::TooManyItems {
-                offset: 0,
-                limit: CAPACITY,
-                actual: new_len,
-            });
-        }
-
-        self.items[self.len].write(item);
-        self.len = new_len;
+        self.check_capacity(1)?;
+        self.push_prechecked(item);
         Ok(())
     }
 
@@ -375,27 +361,27 @@ impl<T, const CAPACITY: usize> TpmList<T, CAPACITY> {
     where
         T: Clone,
     {
-        let new_len = self
-            .len
-            .checked_add(slice.len())
-            .ok_or(TpmError::TooManyItems {
-                offset: 0,
-                limit: CAPACITY,
-                actual: usize::MAX,
-            })?;
+        self.check_capacity(slice.len())?;
+        for item in slice {
+            self.push_prechecked(item.clone());
+        }
+        Ok(())
+    }
 
-        if new_len > CAPACITY {
+    fn check_capacity(&self, additional: usize) -> TpmResult<()> {
+        if additional > CAPACITY - self.len {
             return Err(TpmError::TooManyItems {
                 offset: 0,
                 limit: CAPACITY,
-                actual: new_len,
+                actual: self.len.saturating_add(additional),
             });
         }
-
-        for item in slice {
-            self.try_push(item.clone())?;
-        }
         Ok(())
+    }
+
+    fn push_prechecked(&mut self, item: T) {
+        self.items[self.len].write(item);
+        self.len += 1;
     }
 }
 
@@ -466,11 +452,10 @@ impl<T: TpmUnmarshal, const CAPACITY: usize> TpmUnmarshal for TpmList<T, CAPACIT
 
         let mut list = Self::new();
 
-        for index in 0..count {
+        for _ in 0..count {
             let (item, tail) = T::unmarshal(cursor)
                 .map_err(|e| e.rebase(buffer.len().saturating_sub(cursor.len())))?;
-            list.items[index].write(item);
-            list.len = index + 1;
+            list.push_prechecked(item);
             cursor = tail;
         }
 
