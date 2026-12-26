@@ -26,7 +26,11 @@ ref=refs/tags/$version
 git verify-tag "$ref"
 tag=$(git rev-parse "$ref")
 commit=$(git rev-parse "$ref^{commit}")
-[[ $commit == "$(git rev-parse HEAD)" ]] || die "Check out tag $version first."
+git merge-base --is-ancestor "$commit" HEAD || die "HEAD must contain tag $version."
+
+require_tagged_head() {
+	[[ $commit == "$(git rev-parse HEAD)" ]] || die "Check out tag $version first."
+}
 
 source scripts/platforms.sh publish
 # Preserve already inspected packages and draft assets when resuming an upload.
@@ -53,6 +57,7 @@ for platform in "${platforms[@]}"; do
 	fi
 done
 if ((${#missing_platforms[@]})); then
+	require_tagged_head
 	PLATFORMS="${missing_platforms[*]}" ./scripts/package.sh
 fi
 work=$(mktemp -d "$PWD/target/publish.XXXXXXXX")
@@ -89,21 +94,74 @@ release_id() {
 	"$GH" release view "$version" --repo "$GH_REPO" --json databaseId --jq .databaseId
 }
 
-check_draft() {
-	"$GH" api "repos/$GH_REPO/releases/$id" | jq -er \
-		--arg version "$version" --slurpfile expected "$work/expected.json" '
-		if .tag_name != $version or .draft != true or .prerelease != false then
-			error("expected a draft for " + $version)
-		elif any(.assets[]; .state != "uploaded" or .digest == null or
-												.digest != $expected[0][.name]) then
+check_release() {
+	"$GH" api "repos/$GH_REPO/releases/$id" | jq -e \
+		--arg version "$version" --arg mode "$1" --slurpfile expected "$work/expected.json" '
+		($expected[0] | keys) as $names |
+		if .tag_name != $version or .prerelease != false then
+			error("expected a non-prerelease for " + $version)
+		elif (.assets | type) != "array" or any(.assets[];
+			.state != "uploaded" or .digest == null or .digest != $expected[0][.name]) then
 			error("unexpected, incomplete or mismatched release asset")
-		else ($expected[0] | keys) - [.assets[].name] end
-	' > "$work/missing.json"
+		elif .draft == true then {draft, missing: ($names - [.assets[].name])}
+		elif .draft != false or $mode != "existing" then
+			error("expected a draft for " + $version)
+		elif ([.assets[].name] | sort) != $names then
+			error("public release assets do not match the local packages")
+		else {draft} end
+	' > "$work/release.json"
+}
+
+check_latest() {
+	local latest
+	latest=$("$GH" api "repos/$GH_REPO/releases/latest" --jq .id)
+	[[ $latest == "$id" ]] || die "Release $version is not the latest stable release."
+}
+
+publish_site() {
+	local site=tcg-tpm/tcg-tpm.github.io run result file
+	local files=(.nojekyll index.html styles.css tpm2cd.1.html tpm2sh.1.html)
+	[[ $GH_REPO == puavo-org/tpm2-library ]] || die "Cannot publish the TPM site from $GH_REPO."
+	check_latest
+	run=$("$GH" run list --repo "$GH_REPO" --workflow publish-site.yml --event release \
+		--branch "$version" --commit "$commit" --limit 1 --json databaseId,conclusion \
+		--jq '.[0] | "\(.databaseId) \(.conclusion)"')
+	read -r run result <<< "$run"
+	[[ $run =~ ^[0-9]+$ ]] || die "No site workflow found for $version."
+	case $result in
+		success) printf 'Site already published for %s.\n' "$version"; return ;;
+		failure) ;;
+		*) die "Check https://github.com/$GH_REPO/actions/runs/$run before retrying." ;;
+	esac
+	"$GH" run view "$run" --repo "$GH_REPO" --json jobs | jq -e '
+		any(.jobs[]; .name == "build" and .conclusion == "success") and
+		any(.jobs[]; .name == "publish" and .conclusion == "failure")
+	' >/dev/null || die "No successful site build with a failed deployment for $version."
+
+	printf 'Recovering %s from run %s using local Git access to %s.\n' "$version" "$run" "$site"
+	"$GH" run download "$run" --repo "$GH_REPO" --name site --dir "$work/dist"
+	for file in "${files[@]}"; do
+		[[ -f $work/dist/$file && ! -L $work/dist/$file ]] || die "Invalid site file: $file"
+		[[ $file == .nojekyll || -s $work/dist/$file ]] || die "Empty site file: $file"
+	done
+	"$GH" repo clone "$site" "$work/site" -- --depth 1 --branch main
+	git -C "$work/site" rm -q --ignore-unmatch -- "${files[@]}"
+	cp "${files[@]/#/$work/dist/}" "$work/site/"
+	git -C "$work/site" add -- "${files[@]}"
+	if ! git -C "$work/site" diff --cached --quiet; then
+		git -C "$work/site" commit -s -m "site: Publish TPM 2.0 tools $version"
+		check_tag
+		check_latest
+		git -C "$work/site" push origin HEAD:refs/heads/main
+	fi
 }
 
 check_tag
+mode=existing
 if ! id=$(release_id 2> "$work/error"); then
 	[[ $(<"$work/error") == 'release not found' ]] || die "$(<"$work/error")"
+	require_tagged_head
+	mode=draft
 	git for-each-ref --format='%(contents:subject)%0a%0a%(contents:body)' \
 		"$ref" > "$work/notes"
 	"$GH" release create "$version" --repo "$GH_REPO" --verify-tag --draft \
@@ -111,14 +169,21 @@ if ! id=$(release_id 2> "$work/error"); then
 	id=$(release_id)
 fi
 [[ $id =~ ^[0-9]+$ ]] || die 'Invalid GitHub release ID.'
-check_draft
-missing=$(jq -r '.[]' "$work/missing.json")
+check_release "$mode"
+if jq -e '.draft == false' "$work/release.json" >/dev/null; then
+	publish_site
+	exit 0
+fi
+
+require_tagged_head
+missing=$(jq -r '.missing[]' "$work/release.json")
 if [[ -n $missing ]]; then
 	upload=()
 	while IFS= read -r name; do upload+=("$work/$name"); done <<< "$missing"
 	"$GH" release upload "$version" --repo "$GH_REPO" "${upload[@]}"
-	check_draft
-	jq -e 'length == 0' "$work/missing.json" >/dev/null || die 'Incomplete draft; rerun make publish.'
+	check_release draft
+	jq -e '.missing | length == 0' "$work/release.json" >/dev/null || die 'Incomplete draft; rerun make publish.'
 fi
 check_tag
+require_tagged_head
 "$GH" api --method PATCH "repos/$GH_REPO/releases/$id" -F draft=false --jq .html_url

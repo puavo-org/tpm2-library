@@ -16,6 +16,14 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 
 Open <http://127.0.0.1:8000/>.
 
-`.github/workflows/publish-site.yml` installs the site dependencies before
-building, then replaces `tcg-tpm/tcg-tpm.github.io` with `dist/`. The Pages
-repository deploys `main` from `/`; `.nojekyll` disables Jekyll.
+## Publishing
+
+`make publish` makes the release public. GitHub Actions builds the site from
+its signed tag. Only the latest stable release updates the site. The workflow
+needs `SITE_TOKEN` with Contents read and write access to the Pages repository,
+`tcg-tpm/tcg-tpm.github.io`. Pages serves `main` from `/`.
+
+If the build succeeded but deployment failed, rerun `make publish` with the
+original packages in `target/artifacts/`. It verifies the public release and
+uses local Git access to publish the saved `site` artifact. It does not
+change the release or upload packages again.
