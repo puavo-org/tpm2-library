@@ -102,29 +102,20 @@ impl TpmService {
         Ok(())
     }
 
-    pub(crate) fn locality_for(&self, len: usize) -> Result<TpmLocality, TpmRcBase> {
-        if !(TPM_HEADER_SIZE as usize..=TPM_MAX_COMMAND_SIZE).contains(&len) {
+    pub(crate) fn parse_request<'a>(
+        &self,
+        frame: &'a [u8],
+    ) -> Result<(TpmLocality, &'a TpmCommand, TpmCc), TpmRcBase> {
+        if !(TPM_HEADER_SIZE as usize..=TPM_MAX_COMMAND_SIZE).contains(&frame.len()) {
             return Err(TpmRcBase::CommandSize);
         }
-        self.locality.ok_or(TpmRcBase::Initialize)
-    }
-
-    pub(crate) fn command(frame: &[u8]) -> Result<(&TpmCommand, TpmCc), TpmRcBase> {
+        let locality = self.locality.ok_or(TpmRcBase::Initialize)?;
         let command = TpmCommand::cast(frame).map_err(|err| match err {
             TpmError::InvalidTag { .. } => TpmRcBase::BadTag,
             TpmError::InvalidCc { .. } => TpmRcBase::CommandCode,
             _ => TpmRcBase::CommandSize,
         })?;
         let cc = command.cc().map_err(|_| TpmRcBase::CommandCode)?;
-        Ok((command, cc))
-    }
-
-    pub(crate) fn parse_request<'a>(
-        &self,
-        frame: &'a [u8],
-    ) -> Result<(TpmLocality, &'a TpmCommand, TpmCc), TpmRcBase> {
-        let locality = self.locality_for(frame.len())?;
-        let (command, cc) = Self::command(frame)?;
         Ok((locality, command, cc))
     }
 
