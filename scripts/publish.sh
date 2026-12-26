@@ -7,7 +7,8 @@ set -euo pipefail
 source "$(dirname -- "$0")/common.sh"
 
 GH=${GH:-gh}
-GH_REPO=${GH_REPO:-puavo-org/tpm2-library}
+canonical_repo=puavo-org/tpm2-library
+GH_REPO=${GH_REPO:-$canonical_repo}
 export GH_HOST=github.com
 CARGO=${CARGO:-cargo}
 
@@ -119,15 +120,23 @@ check_latest() {
 }
 
 publish_site() {
-	local site=tcg-tpm/tcg-tpm.github.io run result file
+	local site=tcg-tpm/tcg-tpm.github.io run result file retries=60
 	local files=(.nojekyll index.html styles.css tpm2cd.1.html tpm2sh.1.html)
-	[[ $GH_REPO == puavo-org/tpm2-library ]] || die "Cannot publish the TPM site from $GH_REPO."
+	[[ $GH_REPO == "$canonical_repo" ]] || die "Cannot publish the TPM site from $GH_REPO."
 	check_latest
-	run=$("$GH" run list --repo "$GH_REPO" --workflow publish-site.yml --event release \
-		--branch "$version" --commit "$commit" --limit 1 --json databaseId,conclusion \
-		--jq '.[0] | "\(.databaseId) \(.conclusion)"')
-	read -r run result <<< "$run"
-	[[ $run =~ ^[0-9]+$ ]] || die "No site workflow found for $version."
+	printf 'Waiting for the site workflow for %s.\n' "$version"
+	while :; do
+		run=$("$GH" run list --repo "$GH_REPO" --workflow publish-site.yml --event release \
+			--branch "$version" --commit "$commit" --limit 1 --json databaseId,conclusion \
+			--jq '.[] | [.databaseId, .conclusion // ""] | @tsv')
+		read -r run result <<< "$run"
+		if [[ -n $run ]]; then
+			[[ $run =~ ^[0-9]+$ ]] || die 'Invalid site workflow run ID.'
+			[[ -n $result ]] && break
+		fi
+		((retries--)) || die "Timed out waiting for the site workflow for $version."
+		sleep 10
+	done
 	case $result in
 		success) printf 'Site already published for %s.\n' "$version"; return ;;
 		failure) ;;
@@ -187,3 +196,9 @@ fi
 check_tag
 require_tagged_head
 "$GH" api --method PATCH "repos/$GH_REPO/releases/$id" -F draft=false --jq .html_url
+
+if [[ $GH_REPO == "$canonical_repo" ]]; then
+	check_release existing
+	jq -e '.draft == false' "$work/release.json" >/dev/null || die "Release $version is still a draft."
+	publish_site
+fi
