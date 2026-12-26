@@ -33,32 +33,30 @@ This does not certify the card, reader or GnuPG.
 ## Prepare the subkeys
 
 Export one public certificate with `gpg --export "$PRIMARY_FPR" > card.pgp`.
-Supply a loadable TPMKey for each matching version 4 subkey, up to one each
-for signing, encryption and authentication. The certificate's subkey usage
-selects the card slot. See [tpm2cd(1)] for supported algorithms; Ed25519 and
-Curve25519 are not supported. The daemon neither creates subkey bindings nor
-reads OpenPGP secret backups. A public certificate cannot transfer a private
-key from a hardware token. Keep the original offline backup.
+The certificate's subkey usage selects the card slot. Choose at most one
+version 4 subkey each for signing, encryption and authentication. See
+[tpm2cd(1)] for supported algorithms; Ed25519 and Curve25519 are not supported.
+The daemon neither creates subkey bindings nor reads OpenPGP secret backups.
+A public certificate cannot transfer a private key from a hardware token.
+Keep the original offline backup.
 
-Run `tpm2sh import --loadable` on the target TPM with the original private
-keys; the daemon cannot load importable transfer files. For a transient
-parent handle or the owner hierarchy, the daemon recreates the TCG H-2
-ECC NIST P-256 storage primary in the owner hierarchy. A persistent ECC
-storage parent must be available at its recorded handle. The parent
-authorization must be empty, as must the owner hierarchy authorization if
-the daemon recreates the primary.
+Run `tpm2sh import --loadable --lock` on the target TPM to create a loadable
+TPMKey for each matching private key. Use one 6–32 byte PIN for all slots.
+The daemon rejects importable transfer files, policy-bound keys and keys
+without dictionary attack protection.
 
-Use the same 6–32 byte PIN for all slots. Policy-bound and
-dictionary-attack-exempt keys are not supported; use `--lock` when importing.
+The ECC storage parent must have empty authorization. A persistent parent
+must be available at its recorded handle. For a transient handle or the owner
+hierarchy, the daemon recreates the TCG H-2 ECC NIST P-256 storage primary
+in the owner hierarchy, which must also have empty authorization.
+
 For a GnuPG secret signing subkey backup, see “Import an OpenPGP signing
 subkey” in the [tpm2sh README][shell].
 
-If you have the matching private subkeys in PEM format, provision them on a
-trusted machine with `tpm2sh`. `PIN_HEX` is the PIN's hex encoding, not the
-PIN typed at the GnuPG prompt. The `--password` argument may be visible to
-local processes during provisioning. `TPM2SH_VTPM` caches the parent context
-across `tpm2sh` commands; it does not emulate the TPM. For example, for two
-RSA-2048 keys and a P-256 encryption key:
+For PEM keys, run these commands on a trusted machine. `PIN_HEX` is the hex
+encoding of the PIN you type at the GnuPG prompt. The `--password` argument
+may be visible to local processes during provisioning. `TPM2SH_VTPM` caches
+the parent context across commands; it does not emulate the TPM.
 
 ```sh
 export TPM2SH_VTPM=$(mktemp -d)
@@ -123,8 +121,7 @@ TPMKey. Use `ecc-nist-p256:sha256:ecdsa` with the PEM import in
 [Prepare the subkeys](#prepare-the-subkeys); the OpenPGP `--subkey` import
 accepts only signing subkeys.
 
-Start a private virtual reader, then run `tpm2cd` with the authentication
-key only:
+With a private virtual reader running, present only the authentication key:
 
 ```sh
 tpm2cd ssh-card.pgp --authenticate auth.tpm

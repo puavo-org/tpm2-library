@@ -28,13 +28,13 @@ The daemon runs
 .B gpg \-\-show\-keys
 from
 .B PATH
-without importing the certificate. Each TPMKey must match a version 4
-public subkey with exactly one of the signing, encryption or authentication
-usages. Supply at most one key per slot.
+without importing the certificate.
 .P
-Each key option must match the subkey usage in the certificate. The daemon
-checks this before opening the TPM. Alternatively, pass the TPMKey files in
-any order after the certificate, without key options.
+Each TPMKey must match a version 4 public subkey with exactly one of the
+signing, encryption or authentication usages. Supply at most one key per slot.
+Before opening the TPM, the daemon checks each key option against that usage.
+Alternatively, omit the key options and pass the TPMKey files in any order
+after the certificate.
 .P
 The keys must be unrestricted, use password authorization with dictionary
 attack protection, and have an ECC storage parent with empty authorization.
@@ -47,17 +47,17 @@ with RSASSA or ECDSA; decryption uses RSAES or ECDH.
 .SH OPTIONS
 .TP
 .BI "\-s, \-\-sign " key
-Use this TPMKey file for the signing subkey.
+TPMKey file for the signing subkey.
 .TP
 .BI "\-e, \-\-encrypt " key
-Use this TPMKey file for the encryption subkey in the card's decryption slot.
+TPMKey file for the encryption subkey in the card's decryption slot.
 .TP
 .BI "\-a, \-\-authenticate " key
-Use this TPMKey file for the authentication subkey.
+TPMKey file for the authentication subkey.
 .TP
 .BI "\-\-port " port
-Connect to the experimental vpcd interface at 127.0.0.1 on this TCP port.
-The default is 35963.
+Connect to the experimental vpcd interface at 127.0.0.1 on this TCP port
+(default: 35963).
 .TP
 .BI "\-d, \-\-device " device
 On Unix, open this TPM character device instead of the path in
@@ -86,8 +86,7 @@ is set.
 Log filter. The default level is
 .BR info .
 .SH EXAMPLES
-With the virtual reader running and GnuPG configured to use it, present the
-prepared keys:
+With the virtual reader running, present the prepared keys:
 .EX
 tpm2cd card.pgp \-s sign.tpm \-e decrypt.tpm \-a auth.tpm
 .EE
@@ -99,18 +98,18 @@ gpg \-\-import card.pgp
 gpg \-\-card\-status
 .EE
 .SS SSH authentication on Linux
-With a private virtual reader running, start the daemon with a loadable
-TPMKey for an authentication-only P-256 subkey and its public certificate:
+With a private virtual reader running, present an authentication-only P-256
+subkey and its public certificate:
 .EX
 tpm2cd ssh-card.pgp \-\-authenticate auth.tpm
 .EE
 .P
 In a separate
-.BR GNUPGHOME ,
+.B GNUPGHOME
 configured for the virtual reader, import only the public certificate.
-Verify that the card shows the expected authentication fingerprint with
-.BR "gpg \-\-card\-status" .
-Export that subkey with
+Verify the card's authentication fingerprint with
+.B gpg \-\-card\-status
+before exporting that subkey with
 .BR "gpg \-\-export\-ssh\-key" .
 Use the socket from
 .B "gpgconf \-\-list\-dirs agent-ssh-socket"
