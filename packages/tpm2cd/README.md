@@ -114,6 +114,80 @@ GnuPG reports a blocked PIN without sending the private command. The signature
 counter resets when the daemon exits. Restart after a reader disconnect or
 certificate change.
 
+## Authenticate to SSH on Linux
+
+Give automation a dedicated SSH identity instead of access to your personal
+YubiKey. Use a public OpenPGP certificate with a version 4 P-256 ECDSA
+subkey marked for authentication only (`[A]`) and a matching loadable
+TPMKey. Use `ecc-nist-p256:sha256:ecdsa` with the PEM import in
+[Prepare the subkeys](#prepare-the-subkeys); the OpenPGP `--subkey` import
+accepts only signing subkeys.
+
+Start a private virtual reader, then run `tpm2cd` with the authentication
+key only:
+
+```sh
+tpm2cd ssh-card.pgp --authenticate auth.tpm
+```
+
+On a shared host, use the [isolated reader setup][reader]. Substitute the
+SSH certificate, authentication key and `--authenticate` in its signing
+example and let systemd start the daemon.
+
+In another terminal, create a private GnuPG home and enable SSH support
+for older GnuPG versions. If setup fails, stop; do not use your default home:
+
+```sh
+GNUPGHOME=$(mktemp -d) && export GNUPGHOME &&
+    printf '%s\n' enable-ssh-support > "$GNUPGHOME/gpg-agent.conf"
+```
+
+Use the `scdaemon.conf` settings from [Use the card](#use-the-card) to select
+the virtual reader, not your personal token. For the isolated reader, also
+add its `scdaemon-program` setting to `gpg-agent.conf`. Import only the
+public certificate and check the card:
+
+```sh
+gpg --import ssh-card.pgp
+gpg --card-status
+```
+
+Continue only if the card shows the expected `Authentication key`
+fingerprint. Set `AUTH_FPR` to that full fingerprint without spaces and
+export only that subkey's public SSH key:
+
+```sh
+gpg --export-ssh-key "${AUTH_FPR}!" > "$GNUPGHOME/auth.pub"
+agent_sock=$(gpgconf --list-dirs agent-ssh-socket)
+```
+
+On an SSH server you own, add only the key in `auth.pub` to `authorized_keys`
+for a dedicated, minimally privileged test account. Prefix the key line with
+`restrict,expiry-time="YYYYMMDDHHMMSSZ"`, using a short UTC deadline. Add
+`command="…"` if the workflow permits a forced command. Verify the server's
+host key through a trusted channel and record it in `known_hosts` before
+connecting.
+
+If pinentry needs the current terminal, set and export `GPG_TTY=$(tty)` and
+run `gpg-connect-agent updatestartuptty /bye` in this `GNUPGHOME`. Run SSH
+with the dedicated socket and public identity file. This command ignores
+existing SSH configuration and leaves `SSH_AUTH_SOCK` unchanged:
+
+```sh
+ssh -F /dev/null -o IdentityAgent="$agent_sock" -i "$GNUPGHOME/auth.pub" \
+    -o IdentitiesOnly=yes -o ForwardAgent=no -o StrictHostKeyChecking=yes \
+    -o PreferredAuthentications=publickey ssh-test@ssh.example.com true
+```
+
+Anyone who can reach the agent socket can request signatures, and a cached
+PIN can let them sign without another prompt. A separate `GNUPGHOME` does
+not isolate processes running as your user. Use a separate OS user or a
+sandbox, and do not share or forward your personal agent socket.
+
+To revoke access, remove the public key from the server's `authorized_keys`
+and end any existing sessions. Stop the dedicated agent and `tpm2cd` when
+finished. Deleting the local TPMKey does not revoke SSH access.
+
 [tpm2cd(1)]: man/man1/tpm2cd.1
 [shell]: https://github.com/puavo-org/tpm2-library/tree/main/packages/tpm2sh
 [reader]:

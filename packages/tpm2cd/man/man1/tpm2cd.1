@@ -98,6 +98,34 @@ that uses the virtual reader, then check the card:
 gpg \-\-import card.pgp
 gpg \-\-card\-status
 .EE
+.SS SSH authentication on Linux
+With a private virtual reader running, start the daemon with a loadable
+TPMKey for an authentication-only P-256 subkey and its public certificate:
+.EX
+tpm2cd ssh-card.pgp \-\-authenticate auth.tpm
+.EE
+.P
+In a separate
+.BR GNUPGHOME ,
+configured for the virtual reader, import only the public certificate.
+Verify that the card shows the expected authentication fingerprint with
+.BR "gpg \-\-card\-status" .
+Export that subkey with
+.BR "gpg \-\-export\-ssh\-key" .
+Use the socket from
+.B "gpgconf \-\-list\-dirs agent-ssh-socket"
+as the SSH
+.B IdentityAgent
+and the exported public key as the
+.BR IdentityFile .
+Keep the socket private. Revoke access by removing the public key from the
+server's
+.IR authorized_keys .
+See the
+.UR https://github.com/puavo-org/tpm2-library/tree/main/packages/tpm2cd#authenticate-to-ssh-on-linux
+README
+.UE
+for the full example.
 .SH SECURITY NOTES
 The vpcd protocol carries PINs and decrypted data in cleartext.
 Although the daemon connects over loopback, stock vpcd listens on all IPv4
