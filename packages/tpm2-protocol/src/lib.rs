@@ -40,16 +40,15 @@
 //! # Read a stream of frames
 //!
 //! [`frame::TpmCommand::cast_prefix`] returns the first frame and the remaining
-//! bytes. Unmarshal retained fields into owned values before reusing the input
-//! buffer. The `tpm2-device` crate reads and writes frames on blocking streams.
+//! bytes. Before reusing the input buffer, decode fields you want to keep
+//! into owned values with [`TpmUnmarshal`]. The `tpm2-device` crate reads and
+//! writes frames on blocking streams.
 //!
 //! # Encode a value
 //!
-//! [`TpmSized::SIZE`] is an upper bound for every value of a type and
-//! [`TpmSized::len`] the encoded length of one value, including its length and
-//! count fields. Wrap a slice of that size in a [`TpmWriter`], call
-//! [`TpmMarshal::marshal`] and send [`TpmWriter::as_bytes`]. [`TpmUnmarshal`]
-//! decodes an owned value.
+//! Use [`TpmSized::len`] bytes for one value or [`TpmSized::SIZE`] bytes
+//! for any value of its type. Wrap the slice in a [`TpmWriter`], call
+//! [`TpmMarshal::marshal`] and send [`TpmWriter::as_bytes`].
 
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -74,25 +73,25 @@ mod registry;
 
 pub use self::error::{TpmError, TpmResult, tpm_offset, tpm_value};
 
-/// A byte-backed TPM wire view.
+/// A wire view that accepts any byte slice.
 #[repr(transparent)]
 pub struct TpmWire([u8]);
 
 impl TpmWire {
-    /// Casts a byte slice into a TPM wire view.
+    /// Borrows all of `buf`.
     #[must_use]
     pub fn cast(buf: &[u8]) -> &Self {
         // SAFETY: `TpmWire` accepts any byte slice as its backing storage.
         unsafe { Self::cast_unchecked(buf) }
     }
 
-    /// Casts a byte slice into a TPM wire view and returns no remainder.
+    /// Returns a view of all of `buf` and an empty remainder.
     #[must_use]
     pub fn cast_prefix(buf: &[u8]) -> (&Self, &[u8]) {
         (Self::cast(buf), &buf[buf.len()..])
     }
 
-    /// Casts a mutable byte slice into a mutable TPM wire view.
+    /// Borrows all of `buf` mutably.
     #[must_use]
     pub fn cast_mut(buf: &mut [u8]) -> &mut Self {
         // SAFETY: `TpmWire` accepts any mutable byte slice as its backing
@@ -100,7 +99,7 @@ impl TpmWire {
         unsafe { Self::cast_mut_unchecked(buf) }
     }
 
-    /// Casts a mutable byte slice into a mutable TPM wire view and returns no remainder.
+    /// Returns a mutable view of all of `buf` and an empty remainder.
     #[must_use]
     pub fn cast_prefix_mut(buf: &mut [u8]) -> (&mut Self, &mut [u8]) {
         let len = buf.len();
@@ -136,19 +135,16 @@ impl TpmWire {
 
 crate::tpm_byte_view!(TpmWire);
 
-/// A byte-backed TPM wire view with a fixed byte length.
+/// A wire view of exactly `N` bytes.
 #[repr(transparent)]
 pub struct TpmWireBytes<const N: usize>([u8; N]);
 
 impl<const N: usize> TpmWireBytes<N> {
-    /// Casts a byte slice into a fixed-size TPM wire view.
+    /// Borrows `buf` as exactly `N` bytes.
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is smaller than `N` bytes.
-    /// Returns [`TrailingData`](crate::TpmError::TrailingData) when
-    /// `buf` is larger than `N` bytes.
+    /// Propagates length errors from [`Self::validate`].
     pub fn cast(buf: &[u8]) -> TpmResult<&Self> {
         Self::validate(buf)?;
 
@@ -157,14 +153,12 @@ impl<const N: usize> TpmWireBytes<N> {
         Ok(unsafe { Self::cast_unchecked(buf) })
     }
 
-    /// Validates an exact fixed-size TPM wire view.
+    /// Checks that `buf` contains exactly `N` bytes.
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is smaller than `N` bytes.
-    /// Returns [`TrailingData`](crate::TpmError::TrailingData) when
-    /// `buf` is larger than `N` bytes.
+    /// Returns [`TpmError::UnexpectedEnd`] at offset 0 for short input or
+    /// [`TpmError::TrailingData`] at offset `N` for extra bytes.
     pub fn validate(buf: &[u8]) -> TpmResult<()> {
         Self::validate_prefix(buf)?;
 
@@ -178,12 +172,11 @@ impl<const N: usize> TpmWireBytes<N> {
         Ok(())
     }
 
-    /// Validates that `buf` starts with a fixed-size TPM wire view.
+    /// Checks that `buf` contains at least `N` bytes.
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is smaller than `N` bytes.
+    /// Returns [`TpmError::UnexpectedEnd`] at offset 0 for short input.
     pub fn validate_prefix(buf: &[u8]) -> TpmResult<()> {
         if buf.len() < N {
             return Err(TpmError::UnexpectedEnd {
@@ -196,12 +189,11 @@ impl<const N: usize> TpmWireBytes<N> {
         Ok(())
     }
 
-    /// Casts the first `N` bytes into a fixed-size TPM wire view.
+    /// Borrows the first `N` bytes and returns the remainder.
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is smaller than `N` bytes.
+    /// Propagates length errors from [`Self::validate_prefix`].
     pub fn cast_prefix(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
         Self::validate_prefix(buf)?;
 
@@ -212,14 +204,11 @@ impl<const N: usize> TpmWireBytes<N> {
         Ok((unsafe { Self::cast_unchecked(head) }, tail))
     }
 
-    /// Casts a mutable byte slice into a fixed-size mutable TPM wire view.
+    /// Borrows `buf` as exactly `N` mutable bytes.
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is smaller than `N` bytes.
-    /// Returns [`TrailingData`](crate::TpmError::TrailingData) when
-    /// `buf` is larger than `N` bytes.
+    /// Propagates length errors from [`Self::validate`].
     pub fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self> {
         Self::validate(buf)?;
 
@@ -229,12 +218,11 @@ impl<const N: usize> TpmWireBytes<N> {
         Ok(unsafe { Self::cast_mut_unchecked(buf) })
     }
 
-    /// Casts the first `N` mutable bytes into a fixed-size TPM wire view.
+    /// Borrows the first `N` bytes and the remainder mutably.
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is smaller than `N` bytes.
+    /// Propagates length errors from [`Self::validate_prefix`].
     pub fn cast_prefix_mut(buf: &mut [u8]) -> TpmResult<(&mut Self, &mut [u8])> {
         Self::validate_prefix(buf)?;
 
@@ -257,13 +245,13 @@ impl<const N: usize> TpmWireBytes<N> {
         &mut self.0
     }
 
-    /// Returns the number of backing bytes.
+    /// Returns `N`.
     #[must_use]
     pub const fn len(&self) -> usize {
         N
     }
 
-    /// Returns `true` when the backing byte array is empty.
+    /// Returns `true` if `N` is zero.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         N == 0
@@ -286,26 +274,27 @@ impl<const N: usize> AsMut<[u8]> for TpmWireBytes<N> {
 
 /// Casts caller-owned bytes into a TPM wire view.
 pub trait TpmCast {
-    /// Casts `buf` into `Self` after validating the wire-view invariants.
+    /// Validates and borrows all of `buf` as one wire value.
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when `buf` does not satisfy the
-    /// invariants for `Self`.
+    /// Fails if `buf` is not exactly one valid `Self`.
     fn cast(buf: &[u8]) -> TpmResult<&Self>;
 
-    /// Casts the first wire value in `buf` into `Self` and returns the remainder.
+    /// Borrows the first wire value and returns the remaining bytes.
+    ///
+    /// The default calls [`Self::cast`] and leaves no remainder.
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when `buf` does not start with a valid `Self`.
+    /// Fails if the first value is invalid or incomplete.
     fn cast_prefix(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
         let value = Self::cast(buf)?;
 
         Ok((value, &buf[buf.len()..]))
     }
 
-    /// Casts `buf` into `Self` without validating the wire-view invariants.
+    /// Borrows all of `buf` as one wire value without validation.
     ///
     /// # Safety
     ///
@@ -314,21 +303,22 @@ pub trait TpmCast {
     unsafe fn cast_unchecked(buf: &[u8]) -> &Self;
 }
 
-/// Casts caller-owned mutable bytes into a mutable TPM wire view.
+/// Mutable access to a TPM wire view.
 pub trait TpmCastMut: TpmCast {
-    /// Casts `buf` into mutable `Self` after validating the wire-view invariants.
+    /// Validates and borrows all of `buf` as one mutable wire value.
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when `buf` does not satisfy the
-    /// invariants for `Self`.
+    /// Fails if `buf` is not exactly one valid `Self`.
     fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self>;
 
-    /// Casts the first mutable wire value in `buf` into `Self` and returns the remainder.
+    /// Borrows the first wire value and the remaining bytes mutably.
+    ///
+    /// The default calls [`Self::cast_mut`] and leaves no remainder.
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when `buf` does not start with a valid `Self`.
+    /// Fails if the first value is invalid or incomplete.
     fn cast_prefix_mut(buf: &mut [u8]) -> TpmResult<(&mut Self, &mut [u8])> {
         let len = buf.len();
         let (head, tail) = buf.split_at_mut(len);
@@ -337,7 +327,7 @@ pub trait TpmCastMut: TpmCast {
         Ok((value, tail))
     }
 
-    /// Casts `buf` into mutable `Self` without validating the wire-view invariants.
+    /// Borrows all of `buf` as one mutable wire value without validation.
     ///
     /// # Safety
     ///
@@ -356,11 +346,11 @@ pub trait TpmField<'a> {
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when `buf` does not start with a valid field.
+    /// Fails if the first field is invalid or incomplete.
     fn cast_prefix_field(buf: &'a [u8]) -> TpmResult<(Self::View, &'a [u8])>;
 }
 
-/// Reads a union field selected by a previously-read tag.
+/// Reads a union field selected by an earlier tag.
 pub trait TpmTaggedField<'a, Tag> {
     /// The decoded union variant.
     type View;
@@ -369,8 +359,7 @@ pub trait TpmTaggedField<'a, Tag> {
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when `tag` does not select a valid variant or
-    /// `buf` does not start with a valid selected field.
+    /// Fails if `tag` selects no variant or the field is invalid or incomplete.
     fn cast_tagged_prefix_field(tag: Tag, buf: &'a [u8]) -> TpmResult<(Self::View, &'a [u8])>;
 }
 
@@ -385,14 +374,14 @@ impl<'a, T: TpmCast + ?Sized + 'a> TpmField<'a> for T {
 crate::tpm_cast_impls!(whole { } { TpmWire });
 crate::tpm_cast_impls!(prefix { <const N: usize> } { TpmWireBytes<N> });
 
-/// Builds TPM wire bytes into a caller-provided mutable byte slice.
+/// Writes TPM wire bytes into a caller-supplied slice.
 pub struct TpmWriter<'a> {
     buffer: &'a mut [u8],
     cursor: usize,
 }
 
 impl<'a> TpmWriter<'a> {
-    /// Creates a new writer for the given buffer.
+    /// Starts writing at the beginning of `buffer`.
     #[must_use]
     pub fn new(buffer: &'a mut [u8]) -> Self {
         Self { buffer, cursor: 0 }
@@ -416,12 +405,12 @@ impl<'a> TpmWriter<'a> {
         &self.buffer[..self.cursor]
     }
 
-    /// Appends a slice of bytes to the writer.
+    /// Appends `bytes`.
     ///
     /// # Errors
     ///
-    /// Returns [`BufferOverflow`](crate::TpmError::BufferOverflow) when the
-    /// capacity of the buffer is exceeded.
+    /// Returns [`TpmError::BufferOverflow`] at the current write offset
+    /// if `bytes` do not fit.
     pub fn write_bytes(&mut self, bytes: &[u8]) -> TpmResult<()> {
         let end = self
             .cursor
@@ -445,16 +434,15 @@ impl<'a> TpmWriter<'a> {
     }
 }
 
-/// Provides the maximum and actual encoded sizes of a TPM value.
+/// Encoded sizes in bytes, including any length or count fields.
 pub trait TpmSized {
-    /// The estimated size of the object in its serialized form evaluated at
-    /// compile-time (always larger than the realized length).
+    /// An upper bound on [`Self::len`] for all values of this type.
     const SIZE: usize;
 
-    /// Returns the exact serialized size of the object.
+    /// Returns the exact encoded size of this value.
     fn len(&self) -> usize;
 
-    /// Returns `true` if the object has a serialized length of zero.
+    /// Returns `true` if the encoding occupies zero bytes.
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -462,31 +450,30 @@ pub trait TpmSized {
 
 /// Encodes a value in TPM wire format.
 pub trait TpmMarshal {
-    /// Marshals the object into the given writer.
+    /// Appends the encoded value to `writer`.
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` on a marshal failure.
+    /// Fails if the value cannot be encoded or the output does not fit.
     fn marshal(&self, writer: &mut TpmWriter) -> TpmResult<()>;
 }
 
 /// Reconstructs an owned TPM value from wire bytes.
 pub trait TpmUnmarshal: Sized {
-    /// Reads one owned value from the start of `buffer`.
+    /// Decodes the first value and returns the remaining bytes.
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when `buffer` does not start with a valid value.
+    /// Fails if the first value is invalid or incomplete.
     fn unmarshal(buffer: &[u8]) -> TpmResult<(Self, &[u8])>;
 }
 
-/// Reconstructs an owned tagged union payload selected by a previously-read tag.
+/// Decodes an owned union payload selected by an earlier tag.
 pub trait TpmUnmarshalTagged<Tag>: Sized {
-    /// Reads one owned tagged value from the start of `buffer`.
+    /// Reads the selected payload and returns the remaining bytes.
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when `tag` does not select a valid variant or
-    /// `buffer` does not start with a valid selected payload.
+    /// Fails if `tag` selects no variant or the payload is malformed.
     fn unmarshal_tagged(tag: Tag, buffer: &[u8]) -> TpmResult<(Self, &[u8])>;
 }

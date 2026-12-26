@@ -14,21 +14,17 @@ use zeroize::Zeroize;
 
 const TPM2B_SIZE_LEN: usize = size_of::<TpmUint16>();
 
-/// A zero-copy TPM2B wire view over caller-owned bytes.
+/// A borrowed TPM2B: a two-byte big-endian size followed by up to
+/// `CAPACITY` payload bytes.
 #[repr(transparent)]
 pub struct Tpm2b<const CAPACITY: usize>([u8]);
 
 impl<const CAPACITY: usize> Tpm2b<CAPACITY> {
-    /// Casts a byte slice into a TPM2B wire view.
+    /// Borrows `buf` as exactly one TPM2B.
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is shorter than the TPM2B header or declared payload size.
-    /// Returns [`TrailingData`](crate::TpmError::TrailingData) when
-    /// `buf` contains bytes after the declared payload.
-    /// Returns [`TooManyBytes`](crate::TpmError::TooManyBytes) when
-    /// the declared payload exceeds `CAPACITY`.
+    /// Propagates errors from [`Self::validate`].
     pub fn cast(buf: &[u8]) -> TpmResult<&Self> {
         Self::validate(buf)?;
 
@@ -37,11 +33,11 @@ impl<const CAPACITY: usize> Tpm2b<CAPACITY> {
         Ok(unsafe { Self::cast_unchecked(buf) })
     }
 
-    /// Casts the first TPM2B value in a byte slice into a wire view.
+    /// Borrows the first TPM2B and returns the remaining bytes.
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when the first TPM2B value is malformed.
+    /// Propagates errors from [`Self::validate_prefix`].
     pub fn cast_prefix(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
         let wire_len = Self::validate_prefix(buf)?;
         let (head, tail) = buf.split_at(wire_len);
@@ -51,16 +47,11 @@ impl<const CAPACITY: usize> Tpm2b<CAPACITY> {
         Ok((unsafe { Self::cast_unchecked(head) }, tail))
     }
 
-    /// Casts a mutable byte slice into a mutable TPM2B wire view.
+    /// Borrows `buf` as exactly one mutable TPM2B.
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is shorter than the TPM2B header or declared payload size.
-    /// Returns [`TrailingData`](crate::TpmError::TrailingData) when
-    /// `buf` contains bytes after the declared payload.
-    /// Returns [`TooManyBytes`](crate::TpmError::TooManyBytes) when
-    /// the declared payload exceeds `CAPACITY`.
+    /// Propagates errors from [`Self::validate`].
     pub fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self> {
         Self::validate(buf)?;
 
@@ -70,11 +61,11 @@ impl<const CAPACITY: usize> Tpm2b<CAPACITY> {
         Ok(unsafe { Self::cast_mut_unchecked(buf) })
     }
 
-    /// Casts the first mutable TPM2B value in a byte slice into a wire view.
+    /// Borrows the first TPM2B and the remaining bytes mutably.
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when the first TPM2B value is malformed.
+    /// Propagates errors from [`Self::validate_prefix`].
     pub fn cast_prefix_mut(buf: &mut [u8]) -> TpmResult<(&mut Self, &mut [u8])> {
         let wire_len = Self::validate_prefix(buf)?;
         let (head, tail) = buf.split_at_mut(wire_len);
@@ -84,19 +75,19 @@ impl<const CAPACITY: usize> Tpm2b<CAPACITY> {
         Ok((unsafe { Self::cast_mut_unchecked(head) }, tail))
     }
 
-    /// Returns the complete TPM2B byte representation.
+    /// Returns the size field and payload.
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8] {
         &self.0
     }
 
-    /// Returns the complete mutable TPM2B byte representation.
+    /// Borrows the size field and payload mutably.
     #[must_use]
     pub fn as_bytes_mut(&mut self) -> &mut [u8] {
         &mut self.0
     }
 
-    /// Returns the declared payload size.
+    /// Returns the declared payload length in bytes.
     #[must_use]
     pub fn size(&self) -> usize {
         Self::read_size(&self.0)
@@ -114,24 +105,25 @@ impl<const CAPACITY: usize> Tpm2b<CAPACITY> {
         &mut self.0[TPM2B_SIZE_LEN..]
     }
 
-    /// Returns the complete TPM2B wire length.
+    /// Returns the byte length of the view, including the size field.
     #[must_use]
     pub const fn len(&self) -> usize {
         self.0.len()
     }
 
-    /// Returns `true` when the TPM2B payload is empty.
+    /// Returns `true` if the declared payload size is zero.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.size() == 0
     }
 
-    /// Validates an exact TPM2B wire value.
+    /// Checks that `buf` contains exactly one TPM2B.
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when the TPM2B value is malformed or has
-    /// trailing data.
+    /// Propagates errors from [`Self::validate_prefix`] and returns
+    /// [`TpmError::TrailingData`] at the first byte after the payload
+    /// if any bytes remain.
     pub fn validate(buf: &[u8]) -> TpmResult<()> {
         let wire_len = Self::validate_prefix(buf)?;
 
@@ -145,11 +137,17 @@ impl<const CAPACITY: usize> Tpm2b<CAPACITY> {
         Ok(())
     }
 
-    /// Validates the first TPM2B wire value and returns its wire length.
+    /// Checks the first TPM2B and returns its length in bytes, including
+    /// the size field.
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when the first TPM2B value is malformed.
+    /// - [`TpmError::UnexpectedEnd`] at offset 0 for a short size field
+    ///   or offset 2 for a short payload.
+    /// - [`TpmError::TooManyBytes`] at offset 0 if the declared payload
+    ///   exceeds `CAPACITY`.
+    /// - [`TpmError::IntegerTooLarge`] at offset 0 if the total length
+    ///   overflows `usize`.
     pub fn validate_prefix(buf: &[u8]) -> TpmResult<usize> {
         if buf.len() < TPM2B_SIZE_LEN {
             return Err(TpmError::UnexpectedEnd {
@@ -204,10 +202,8 @@ impl<'a, const CAPACITY: usize> crate::TpmField<'a> for TpmBuffer<CAPACITY> {
 
 crate::tpm_byte_view!(Tpm2b<const CAPACITY: usize>);
 
-/// A buffer in the TPM2B wire format.
-///
-/// The `size` field is stored in native endian and converted to big-endian
-/// only during marshaling.
+/// An owned TPM2B buffer. Marshaling converts its native `u16` size to
+/// big-endian and writes it before the payload.
 #[derive(Clone, Copy)]
 pub struct TpmBuffer<const CAPACITY: usize> {
     size: u16,
@@ -215,7 +211,7 @@ pub struct TpmBuffer<const CAPACITY: usize> {
 }
 
 impl<const CAPACITY: usize> TpmBuffer<CAPACITY> {
-    /// Creates a new, empty `TpmBuffer`.
+    /// Creates an empty buffer.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -224,22 +220,22 @@ impl<const CAPACITY: usize> TpmBuffer<CAPACITY> {
         }
     }
 
-    /// Appends a byte to the buffer.
+    /// Appends one byte.
     ///
     /// # Errors
     ///
-    /// Returns [`BufferOverflow`](crate::TpmError::BufferOverflow) when the
-    /// buffer is full or the size exceeds `u16::MAX`.
+    /// Returns [`TpmError::BufferOverflow`] if the payload has reached
+    /// `CAPACITY` or `u16::MAX` bytes.
     pub fn try_push(&mut self, byte: u8) -> TpmResult<()> {
         self.try_extend_from_slice(&[byte])
     }
 
-    /// Appends a slice of bytes to the buffer.
+    /// Appends `slice`.
     ///
     /// # Errors
     ///
-    /// Returns [`BufferOverflow`](crate::TpmError::BufferOverflow) when the
-    /// resulting size exceeds the buffer capacity or `u16::MAX`.
+    /// Returns [`TpmError::BufferOverflow`] at the current payload length
+    /// if the result would exceed `CAPACITY` or `u16::MAX` bytes.
     pub fn try_extend_from_slice(&mut self, slice: &[u8]) -> TpmResult<()> {
         let start = usize::from(self.size);
         let size = start
@@ -359,28 +355,26 @@ impl<const CAPACITY: usize> Drop for TpmSensitiveBuffer<CAPACITY> {
 }
 
 impl<const CAPACITY: usize> TpmSensitiveBuffer<CAPACITY> {
-    /// Creates a new, empty sensitive buffer.
+    /// Creates an empty sensitive buffer.
     #[must_use]
     pub const fn new() -> Self {
         Self(TpmBuffer::new())
     }
 
-    /// Appends a byte to the buffer.
+    /// Appends one byte.
     ///
     /// # Errors
     ///
-    /// Returns [`BufferOverflow`](crate::TpmError::BufferOverflow) when the
-    /// buffer is full or the size exceeds `u16::MAX`.
+    /// Propagates errors from [`TpmBuffer::try_push`].
     pub fn try_push(&mut self, byte: u8) -> TpmResult<()> {
         self.0.try_push(byte)
     }
 
-    /// Appends a slice of bytes to the buffer.
+    /// Appends `slice`.
     ///
     /// # Errors
     ///
-    /// Returns [`BufferOverflow`](crate::TpmError::BufferOverflow) when the
-    /// resulting size exceeds the buffer capacity or `u16::MAX`.
+    /// Propagates errors from [`TpmBuffer::try_extend_from_slice`].
     pub fn try_extend_from_slice(&mut self, slice: &[u8]) -> TpmResult<()> {
         self.0.try_extend_from_slice(slice)
     }

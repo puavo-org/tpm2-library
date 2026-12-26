@@ -30,7 +30,7 @@ impl<T, const N: usize> Clone for TpmInt<T, N> {
 }
 
 impl<T, const N: usize> TpmInt<T, N> {
-    /// Constructs an integer from its big-endian wire representation.
+    /// Constructs an integer from big-endian bytes.
     #[must_use]
     pub const fn from_be_bytes(bytes: [u8; N]) -> Self {
         Self(bytes, PhantomData)
@@ -54,14 +54,11 @@ impl<T, const N: usize> TpmInt<T, N> {
         self.0
     }
 
-    /// Casts a byte slice into a TPM integer wire view.
+    /// Borrows `buf` as exactly one `N`-byte integer.
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is smaller than this integer's wire size.
-    /// Returns [`TrailingData`](crate::TpmError::TrailingData) when
-    /// `buf` is larger than this integer's wire size.
+    /// Propagates length errors from [`Self::validate`].
     pub fn cast(buf: &[u8]) -> TpmResult<&Self> {
         Self::validate(buf)?;
 
@@ -70,34 +67,32 @@ impl<T, const N: usize> TpmInt<T, N> {
         Ok(unsafe { Self::cast_unchecked(buf) })
     }
 
-    /// Validates an exact TPM integer wire view.
+    /// Checks that `buf` contains exactly `N` bytes.
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is smaller than this integer's wire size.
-    /// Returns [`TrailingData`](crate::TpmError::TrailingData) when
-    /// `buf` is larger than this integer's wire size.
+    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) at offset 0
+    /// for short input or [`TrailingData`](crate::TpmError::TrailingData) at
+    /// offset `N` for extra bytes.
     pub fn validate(buf: &[u8]) -> TpmResult<()> {
         TpmWireBytes::<N>::validate(buf)
     }
 
-    /// Validates that `buf` starts with a TPM integer wire view.
+    /// Checks that `buf` contains at least `N` bytes.
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is smaller than this integer's wire size.
+    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) at offset 0
+    /// for short input.
     pub fn validate_prefix(buf: &[u8]) -> TpmResult<()> {
         TpmWireBytes::<N>::validate_prefix(buf)
     }
 
-    /// Casts the first bytes in a slice into a TPM integer wire view.
+    /// Borrows the first `N` bytes as an integer and returns the remainder.
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is smaller than this integer's wire size.
+    /// Propagates length errors from [`Self::validate_prefix`].
     pub fn cast_prefix(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
         Self::validate_prefix(buf)?;
         let (head, tail) = buf.split_at(N);
@@ -107,14 +102,11 @@ impl<T, const N: usize> TpmInt<T, N> {
         Ok((unsafe { Self::cast_unchecked(head) }, tail))
     }
 
-    /// Casts a mutable byte slice into a mutable TPM integer wire view.
+    /// Borrows `buf` as exactly one mutable `N`-byte integer.
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is smaller than this integer's wire size.
-    /// Returns [`TrailingData`](crate::TpmError::TrailingData) when
-    /// `buf` is larger than this integer's wire size.
+    /// Propagates length errors from [`Self::validate`].
     pub fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self> {
         Self::validate(buf)?;
 
@@ -123,12 +115,11 @@ impl<T, const N: usize> TpmInt<T, N> {
         Ok(unsafe { Self::cast_mut_unchecked(buf) })
     }
 
-    /// Casts the first mutable bytes in a slice into a TPM integer wire view.
+    /// Borrows the first `N`-byte integer and the remainder mutably.
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is smaller than this integer's wire size.
+    /// Propagates length errors from [`Self::validate_prefix`].
     pub fn cast_prefix_mut(buf: &mut [u8]) -> TpmResult<(&mut Self, &mut [u8])> {
         Self::validate_prefix(buf)?;
         let (head, tail) = buf.split_at_mut(N);
@@ -241,7 +232,7 @@ where
 
 macro_rules! tpm_int {
     ($name:ident, $raw:ty, $n:literal) => {
-        #[doc = concat!("A big-endian `", stringify!($raw), "` as it appears on the wire.")]
+        #[doc = concat!("A big-endian `", stringify!($raw), "`.")]
         pub type $name = TpmInt<$raw, $n>;
 
         impl TpmIntBytes<$n> for $raw {
@@ -267,7 +258,7 @@ macro_rules! tpm_int {
                 <$raw>::from_be_bytes(self.to_be_bytes())
             }
 
-            /// Replaces the wire bytes with the big-endian encoding of `value`.
+            /// Stores `value` in big-endian order.
             pub const fn set(&mut self, value: $raw) {
                 *self = Self::new(value);
             }
