@@ -97,13 +97,16 @@ fn stage_private(
     } else {
         dir
     };
-    let (mut file, staged) = tempfile::Builder::new()
+    let (file, staged) = tempfile::Builder::new()
         .make_in(dir, create_private)?
         .into_parts();
     // On Windows, close the exclusive handle before TempPath tries to unlink it.
-    #[cfg(windows)]
-    crate::host::io::check_private_volume(&file)?;
-    write(&mut file)?;
+    {
+        let mut file = file;
+        #[cfg(windows)]
+        crate::host::io::check_private_volume(&file)?;
+        write(&mut file)?;
+    }
     Ok(staged)
 }
 
