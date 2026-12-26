@@ -229,13 +229,19 @@ impl Key {
     ) -> Result<T> {
         let parent = self.load.handles[0].value();
         let parent_type = TpmHt::from_handle(parent);
-        let primary = parent_type == Some(TpmHt::Transient) || parent == TpmRh::Owner.value();
-        let primary_handle = if primary {
+        if parent_type == Some(TpmHt::Persistent) {
+            return load_and_execute(device, &self.load, operation);
+        }
+        ensure!(
+            parent_type == Some(TpmHt::Transient) || parent == TpmRh::Owner.value(),
+            "unsupported TPMKey parent"
+        );
+
+        let primary_handle = {
             let command = tpm2_cli::storage_primary_command(TpmRh::Owner);
             let response = device.transmit_authorized(&command, &mut TpmPassword(&[]))?;
-            let unmarshaled = response.unmarshal::<TpmCreatePrimaryResponse>();
-            match unmarshaled {
-                Ok(response) => Some(response.handles[0]),
+            match response.unmarshal::<TpmCreatePrimaryResponse>() {
+                Ok(response) => response.handles[0],
                 Err(err) => {
                     let handle = response
                         .rc()
@@ -254,23 +260,11 @@ impl Key {
                     return Err(err.into());
                 }
             }
-        } else {
-            ensure!(
-                parent_type == Some(TpmHt::Persistent),
-                "unsupported TPMKey parent"
-            );
-            None
         };
         let mut load = self.load.clone();
-        if let Some(handle) = primary_handle {
-            load.handles[0] = handle;
-        }
+        load.handles[0] = primary_handle;
         let result = load_and_execute(device, &load, operation);
-        if let Some(handle) = primary_handle {
-            flush_after(device, handle, result)
-        } else {
-            result
-        }
+        flush_after(device, primary_handle, result)
     }
 
     pub fn execute(&self, device: &mut TpmDevice, pin: &[u8], data: &[u8]) -> Result<ApduResponse> {
