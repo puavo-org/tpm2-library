@@ -11,8 +11,8 @@ use tpm2_protocol::{
     basic::Tpm2b,
     constant::MAX_DIGEST_SIZE,
     data::{
-        Tpm2bAuth, TpmAlgId, TpmCc, TpmRh, TpmSe, TpmSt, TpmaSession, TpmtSymDefObject,
-        TpmuSymKeyBits, TpmuSymMode,
+        Tpm2bAuth, TpmAlgId, TpmCc, TpmRh, TpmSe, TpmaSession, TpmtSymDefObject, TpmuSymKeyBits,
+        TpmuSymMode,
     },
     frame::TpmGetRandomCommand,
 };
@@ -153,9 +153,6 @@ impl TpmDevice {
                 decrypted.as_slice()
             } else {
                 let response = self.transmit(&command, Self::NO_SESSIONS)?;
-                if response.tag().map_err(TpmDeviceError::Unmarshal)? != TpmSt::NoSessions {
-                    return Err(TpmDeviceError::InvalidAuthorization(TpmCc::GetRandom));
-                }
                 Tpm2b::<MAX_DIGEST_SIZE>::cast(response.body())
                     .map_err(TpmDeviceError::Unmarshal)?
                     .data()
