@@ -49,10 +49,17 @@ pub enum Action<'a> {
     },
 }
 
+#[derive(Clone, Copy)]
+struct CommandInfo {
+    locality: TpmLocality,
+    cc: TpmCc,
+    len: usize,
+}
+
 enum Phase {
     Idle,
-    Command { locality: TpmLocality, cc: TpmCc },
-    Execute { locality: TpmLocality, cc: TpmCc },
+    Command(CommandInfo),
+    Execute(CommandInfo),
     Reset,
     WriteReply(Range<usize>),
 }
@@ -74,7 +81,6 @@ pub struct TpmDispatcher {
     phase: Phase,
     id: OperationId,
     command: [u8; TPM_MAX_COMMAND_SIZE],
-    command_len: usize,
     reply: [u8; TPM_MAX_COMMAND_SIZE],
 }
 
@@ -100,7 +106,6 @@ impl TpmDispatcher {
             phase: Phase::Idle,
             id: OperationId(0),
             command: [0; TPM_MAX_COMMAND_SIZE],
-            command_len: 0,
             reply: [0; TPM_MAX_COMMAND_SIZE],
         }
     }
@@ -192,8 +197,11 @@ impl TpmDispatcher {
         match request {
             Ok((locality, _, cc)) => {
                 self.command[..frame.len()].copy_from_slice(frame);
-                self.command_len = frame.len();
-                self.phase = Phase::Command { locality, cc };
+                self.phase = Phase::Command(CommandInfo {
+                    locality,
+                    cc,
+                    len: frame.len(),
+                });
             }
             Err(rc) => {
                 self.phase.reject(&mut self.reply, rc);
@@ -230,13 +238,13 @@ impl TpmDispatcher {
                 id,
                 bytes: &self.reply[pending.clone()],
             },
-            Phase::Command { locality, cc } | Phase::Execute { locality, cc } => {
-                self.phase = Phase::Execute { locality, cc };
-                let command = TpmCommand::cast(&self.command[..self.command_len])
+            Phase::Command(info) | Phase::Execute(info) => {
+                self.phase = Phase::Execute(info);
+                let command = TpmCommand::cast(&self.command[..info.len])
                     .expect("command envelope validated at submission");
                 Action::Execute {
                     id,
-                    locality,
+                    locality: info.locality,
                     command,
                     response: &mut self.reply,
                 }
@@ -256,10 +264,10 @@ impl TpmDispatcher {
         outcome: TpmOutcome,
     ) -> Result<(), TpmDispatcherError> {
         self.ensure_current(id)?;
-        let Phase::Execute { cc, .. } = self.phase else {
+        let Phase::Execute(info) = self.phase else {
             return Err(TpmDispatcherError::UnexpectedAction);
         };
-        let len = outcome.finish(&mut self.reply, cc).map_err(|err| {
+        let len = outcome.finish(&mut self.reply, info.cc).map_err(|err| {
             self.clear_operation();
             TpmDispatcherError::InvalidReply(err)
         })?;
@@ -329,16 +337,17 @@ impl TpmDispatcher {
     fn clear_operation(&mut self) {
         self.clear_command();
         match &self.phase {
-            Phase::Execute { .. } => self.reply.zeroize(),
+            Phase::Execute(_) => self.reply.zeroize(),
             Phase::WriteReply(pending) => self.reply[pending.clone()].zeroize(),
-            Phase::Idle | Phase::Command { .. } | Phase::Reset => {}
+            Phase::Idle | Phase::Command(_) | Phase::Reset => {}
         }
         self.phase = Phase::Idle;
     }
 
     fn clear_command(&mut self) {
-        self.command[..self.command_len].zeroize();
-        self.command_len = 0;
+        if let Phase::Command(info) | Phase::Execute(info) = self.phase {
+            self.command[..info.len].zeroize();
+        }
     }
 }
 
