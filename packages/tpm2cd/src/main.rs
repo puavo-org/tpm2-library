@@ -12,7 +12,7 @@ mod key;
 use anyhow::{Context, Result, ensure};
 use argh::FromArgs;
 use card::Card;
-use key::Key;
+use key::{Key, Slot};
 use std::{
     io::{ErrorKind, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpStream},
@@ -23,17 +23,27 @@ use std::{
 use tpm2_cli::TEARDOWN;
 use zeroize::{Zeroize, Zeroizing};
 
-/// Present up to three loadable `TPMKey` files as a virtual smartcard.
+/// Present one to three loadable `TPMKey` files as a virtual smartcard.
+/// Each key option must match the subkey usage in the certificate.
 #[derive(FromArgs)]
 #[argh(
-    usage = "[options] <certificate> <key>... | -V",
+    usage = "[options] <certificate> ((-s <key> | -e <key> | -a <key>)... | <key>...) | -V",
     help_triggers("-h", "--help", "help")
 )]
 struct Options {
-    /// exported public certificate (binary or ASCII armor), then one to
-    /// three key files
+    /// exported public certificate (binary or ASCII armor), followed by
+    /// one to three key files only if no key options are used
     #[argh(positional, arg_name = "file")]
     files: Vec<PathBuf>,
+    /// `TPMKey` file for a signing subkey
+    #[argh(option, short = 's', arg_name = "key")]
+    sign: Option<PathBuf>,
+    /// `TPMKey` file for an encryption subkey (card decryption slot)
+    #[argh(option, short = 'e', arg_name = "key")]
+    encrypt: Option<PathBuf>,
+    /// `TPMKey` file for an authentication subkey
+    #[argh(option, short = 'a', arg_name = "key")]
+    authenticate: Option<PathBuf>,
     /// local vpcd port (experimental; default: 35963)
     #[argh(option, default = "35963")]
     port: u16,
@@ -60,6 +70,53 @@ struct Options {
     version: bool,
 }
 
+impl Options {
+    fn read_keys(&self) -> Result<[Option<Key>; 3]> {
+        let [certificate, paths @ ..] = self.files.as_slice() else {
+            return Err(tpm2_cli::UsageError("specify the certificate and the TPMKeys").into());
+        };
+        let mut named = [
+            (Slot::Sign, self.sign.as_ref()),
+            (Slot::Decrypt, self.encrypt.as_ref()),
+            (Slot::Authenticate, self.authenticate.as_ref()),
+        ]
+        .into_iter()
+        .filter_map(|(slot, path)| path.map(|path| (path, Some(slot))))
+        .peekable();
+        if named.peek().is_some() {
+            ensure!(
+                paths.is_empty(),
+                tpm2_cli::UsageError("do not mix positional TPMKeys with key options")
+            );
+        } else {
+            ensure!(
+                (1..=3).contains(&paths.len()),
+                tpm2_cli::UsageError("specify one to three TPMKeys")
+            );
+        }
+        let certificate = certificate::read(certificate)?;
+        let mut keys: [Option<Key>; 3] = Default::default();
+        let positional = paths.iter().map(|path| (path, None));
+        for (path, expected) in positional.chain(named) {
+            let key = Key::read(path, &certificate).with_context(|| path.display().to_string())?;
+            let slot = key.slot;
+            if let Some(expected) = expected {
+                ensure!(
+                    slot == expected,
+                    "{}: expected {expected} key, found {slot} key",
+                    path.display()
+                );
+            }
+            ensure!(
+                keys[slot as usize].replace(key).is_none(),
+                "{}: more than one {slot} key",
+                path.display()
+            );
+        }
+        Ok(keys)
+    }
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -76,24 +133,7 @@ fn run() -> Result<()> {
     tpm2_cli::check_backend()?;
     tpm2_cli::log_builder().try_init()?;
     TEARDOWN.install()?;
-    let [certificate, paths @ ..] = opts.files.as_slice() else {
-        return Err(tpm2_cli::UsageError("specify the certificate and the TPMKeys").into());
-    };
-    ensure!(
-        (1..=3).contains(&paths.len()),
-        tpm2_cli::UsageError("specify one to three TPMKeys")
-    );
-    let certificate = certificate::read(certificate)?;
-    let mut keys: [Option<Key>; 3] = Default::default();
-    for path in paths {
-        let key = Key::read(path, &certificate).with_context(|| path.display().to_string())?;
-        let slot = key.slot;
-        ensure!(
-            keys[slot as usize].replace(key).is_none(),
-            "{}: more than one {slot} key",
-            path.display()
-        );
-    }
+    let keys = opts.read_keys()?;
     #[cfg(unix)]
     let device = match opts.device.open("TPM2CD_DEVICE") {
         Ok(device) => device,

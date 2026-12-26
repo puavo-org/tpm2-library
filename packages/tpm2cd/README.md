@@ -1,16 +1,18 @@
 # tpm2cd
 
 [tpm2cd(1)] presents TPM-backed signing, encryption and authentication subkeys
-as a read-only OpenPGP card. Git and GnuPG use the usual `gpg-agent` and
+as a read-only OpenPGP card. Git, GnuPG and SSH use the usual `gpg-agent` and
 `scdaemon`. No replacement agent or GnuPG plugin is required.
 
 ```mermaid
-flowchart LR
-    Git --> gpg --> agent["gpg-agent"] --> scdaemon
-    scdaemon --> pcsc["PC/SC"] --> vpcd
-    vpcd <-->|localhost| cd["tpm2cd"]
-    cert["Public certificate"] --> cd
-    keys["Loadable TPMKeys"] --> cd
+flowchart TB
+    accTitle: How Git and SSH reach the TPM
+    accDescr: Git and SSH reach the TPM through a virtual OpenPGP card.
+    Git --> gpg --> agent["gpg-agent"]
+    ssh["SSH client"] -->|Agent socket| agent
+    agent --> scdaemon --> reader["PC/SC reader (vpcd)"]
+    reader <-->|Loopback| cd["tpm2cd"]
+    keys["Public certificate and TPMKeys"] --> cd
     cd --> TPM
 ```
 
@@ -20,11 +22,8 @@ Install GnuPG with `gpg` on `PATH`, `scdaemon` and a compatible virtual PC/SC
 reader. On Debian, install `pcscd` and `vsmartcard-vpcd`. Restart `pcscd` if
 it was running when you installed the driver. This can interrupt other cards.
 
-Linux defaults to `/dev/tpmrm0`; `--device` overrides `TPM2CD_DEVICE` on Unix.
-macOS requires an explicit character device, and Windows uses TPM Base
-Services or `--pipe`. See [tpm2cd(1)] for device selection. The virtual reader
-and TPM must be available separately; the release packages do not install
-drivers or emulate a TPM.
+See [tpm2cd(1)] for TPM device selection on Linux, macOS and Windows. The
+release packages do not install reader drivers or emulate a TPM.
 
 Build with `cargo build --release -p tpm2cd`. On Linux, select AWS-LC with
 `--no-default-features --features aws-lc`, or `aws-lc-fips` for FIPS mode.
@@ -34,18 +33,12 @@ This does not certify the card, reader or GnuPG.
 ## Prepare the subkeys
 
 Export one public certificate with `gpg --export "$PRIMARY_FPR" > card.pgp`.
-Supply one loadable TPMKey for each card subkey, up to one each for signing,
-encryption and authentication. The daemon uses `gpg --show-keys` to find the
-subkey with the same public key and to obtain its usage, version 4
-fingerprint and creation time. The usage selects the card slot, so a subkey
-must have exactly one of these usages. The daemon does not import the
-certificate, create subkey bindings or read an OpenPGP secret key backup.
-
-Supported keys are RSA (2048, 3072 or 4096 bits, exponent 65537) and NIST
-P-256, subject to TPM support. Signing and authentication use SHA-256 with
-RSASSA or ECDSA. Decryption uses RSAES or ECDH. Ed25519 and Curve25519 keys
-cannot be used. A public certificate alone cannot transfer a private key
-from a hardware token. Keep the original offline backup.
+Supply a loadable TPMKey for each matching version 4 subkey, up to one each
+for signing, encryption and authentication. The certificate's subkey usage
+selects the card slot. See [tpm2cd(1)] for supported algorithms; Ed25519 and
+Curve25519 are not supported. The daemon neither creates subkey bindings nor
+reads OpenPGP secret backups. A public certificate cannot transfer a private
+key from a hardware token. Keep the original offline backup.
 
 Run `tpm2sh import --loadable` on the target TPM with the original private
 keys; the daemon cannot load importable transfer files. For a transient
@@ -91,17 +84,16 @@ pcsc-shared
 reader-port Virtual PCD 00 00
 ```
 
-Start the daemon in the foreground with the certificate followed by the
-TPMKeys, in any order.
+Run the daemon in the foreground with the certificate and at least one key.
+The encryption subkey fills the card's decryption slot. For key options,
+positional keys and the reader port, see [tpm2cd(1)].
 
-`--port` selects the local reader port (default 35963). This virtual reader
-protocol carries PINs and decrypted data in cleartext. For a shared Linux
-host, use the isolated systemd deployment in `systemd/` of the [tpm2cd
-source][source]; stock `vpcd` listens on all IPv4 interfaces even though
-`tpm2cd` connects over loopback.
+The virtual reader carries PINs and decrypted data in cleartext. On shared
+Linux hosts, use the [isolated reader setup][reader]: stock `vpcd` listens on
+all IPv4 interfaces even though `tpm2cd` connects over loopback.
 
 ```sh
-tpm2cd card.pgp sign.tpm decrypt.tpm auth.tpm
+tpm2cd card.pgp --sign sign.tpm --encrypt decrypt.tpm --authenticate auth.tpm
 ```
 
 In another terminal with the same `GNUPGHOME`, check the fingerprints and
@@ -124,4 +116,5 @@ certificate change.
 
 [tpm2cd(1)]: man/man1/tpm2cd.1
 [shell]: https://github.com/puavo-org/tpm2-library/tree/main/packages/tpm2sh
-[source]: https://github.com/puavo-org/tpm2-library/tree/main/packages/tpm2cd
+[reader]:
+  https://github.com/puavo-org/tpm2-library/tree/main/packages/tpm2cd/systemd

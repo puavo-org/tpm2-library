@@ -16,7 +16,7 @@ RuntimeDirectory=tpm2cd-gnupg
 RuntimeDirectoryMode=0700
 Environment=GNUPGHOME=/run/tpm2cd-gnupg
 ExecStartPre=/usr/local/libexec/tpm2cd-netns wait-listener
-ExecStart=/usr/local/bin/tpm2cd /etc/tpm2cd/card.pgp /etc/tpm2cd/sign.tpm
+ExecStart=/usr/local/bin/tpm2cd /etc/tpm2cd/card.pgp --sign /etc/tpm2cd/sign.tpm
 ExecStartPost=/usr/local/libexec/tpm2cd-netns wait-card
 TimeoutStartSec=15s
 TimeoutStopSec=10s
