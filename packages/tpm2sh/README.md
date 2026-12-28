@@ -1,79 +1,27 @@
 # tpm2sh
 
-[tpm2sh(1)] manages TPM 2.0 keys, seals data and verifies attestations.
-It can also serve a software TPM.
+[tpm2sh(1)] manages TPM 2.0 keys, seals data, verifies attestations and
+runs a software TPM.
 
 ## Installation
 
-### Linux
+Download Linux AppImages or macOS and Windows archives from [Releases].
+Verify the checksum before running or extracting a package. Keep the bundled
+OpenSSL libraries beside the executables on macOS and Windows. The Apple
+Silicon binaries are ad hoc signed, not notarized.
 
-The x64 and ARM64 AppImages on [GitHub Releases] include the libcurl shared
-library. To build from source, install Rust 1.95 or later, `pkg-config`, and
-the development files for OpenSSL and the OpenSSL build of shared libcurl.
+See the [build requirements][build] for source installs. `make install`
+installs the man page; `cargo install tpm2sh` installs only the executable.
 
-```sh
-make install PREFIX="$HOME/.local"
-```
+## Example files
 
-`make install` includes the man page. `cargo install tpm2sh` does not.
-
-### macOS (Apple Silicon)
-
-Download `tpm2sh-darwin-arm64.tar.gz` and its `.sha256` file from the same
-[GitHub Releases] entry. Extract into a trusted directory and keep the two
-OpenSSL libraries beside the executable. The binaries are ad hoc signed,
-not notarized.
-
-```sh
-shasum -a 256 -c tpm2sh-darwin-arm64.tar.gz.sha256 &&
-  tar -xzf tpm2sh-darwin-arm64.tar.gz &&
-  ./tpm2sh/tpm2sh return-code 0x101
-```
-
-Quote verification needs no local TPM. The archive does not include a TPM
-driver; see `--device` in [tpm2sh(1)] for device access.
-
-### Windows
-
-Use the ZIP and `.sha256` file from the same release. For ARM64, replace
-`x64` with `arm64` in the filename. Extract the entire ZIP into a trusted
-location. Keep both OpenSSL DLLs beside `tpm2sh.exe`.
-
-```powershell
-$zip = 'tpm2sh-win32-x64.zip'
-$expected = (Get-Content "$zip.sha256").Split(' ')[0]
-if ((Get-FileHash $zip).Hash -ne $expected) { throw 'Checksum mismatch' }
-Expand-Archive $zip -DestinationPath .
-.\tpm2sh\tpm2sh.exe algorithm
-```
-
-## Usage
-
-### Import an OpenPGP signing subkey
-
-Run `cargo build --locked -p tpm2sh --features openpgp` (OpenSSL only). Set
-`subkey` to the full fingerprint and `parent` to an existing TPM storage
-parent:
-
-```sh
-gpg --armor --export-secret-subkeys "${subkey}!" > signing.asc
-target/debug/tpm2sh import "$parent" --subkey "$subkey" --loadable \
-    --lock --prompt-password -I signing.asc -O signing.tpm
-```
-
-For `tpm2cd`, use the card's storage parent, `--loadable`, `--lock` and a
-6–32 byte PIN. See `import` in [tpm2sh(1)] for supported backups and prompts.
-
-## Examples
-
-- [Remote attestation](examples/attestation): Enroll an attestation key and
-  verify a client's quote and boot log. Includes scripts and a sequence diagram.
-- [Software TPM for QEMU](examples/finineon): Provision a software TPM and
-  verify a guest quote offline with a test CA.
+- [Remote attestation](examples/attestation): client and verifier scripts.
+- [Finineon](examples/finineon): software TPM profile and test CA.
 
 ## License
 
 [GPL-2.0-or-later](LICENSE)
 
-[GitHub Releases]: https://github.com/puavo-org/tpm2-library/releases
+[Releases]: https://github.com/puavo-org/tpm2-library/releases
+[build]: https://github.com/puavo-org/tpm2-library#build
 [tpm2sh(1)]: man/man1/tpm2sh.1

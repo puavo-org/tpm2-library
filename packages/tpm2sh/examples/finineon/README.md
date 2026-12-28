@@ -1,60 +1,13 @@
 # Finineon Technologies OY GOATIP LSB 9672
 
-**Test only.** The signing key `test-ca.key` is public; anyone can issue EK
-certificates under this root. Keep it out of production trust stores. The
-root and its signed, empty CRL expire on 1 January 2041.
+[profile.kdl](profile.kdl) is a software TPM profile for `tpm2sh serve`.
+It models a subset of the Infineon OPTIGA TPM SLB 9672, not a hardware
+capability dump. Provisioning can issue RSA-2048 and P-256 EK certificates.
 
-`profile.kdl` models a subset of the Infineon OPTIGA TPM SLB 9672: 24 PCRs per
-bank (SHA-1 and SHA-256), TPM Library 1.59 and PC Client PTP 1.05. These are
-profile values, not a hardware capability dump. Provisioning issues both
-RSA-2048 and P-256 EK certificates.
+The CA in `ca/` is for testing only. Its signing key `test-ca.key` is
+public; anyone can issue EK certificates under this root. Keep the root
+out of production trust stores.
 
-## Provision the software TPM
+See `serve` in [tpm2sh(1)] for profile and provisioning options.
 
-Run from this directory on the Linux host with a new state directory:
-
-```sh
-tpm2sh serve --state "$HOME/.local/state/goatip" \
-    -s "${XDG_RUNTIME_DIR:?}/goatip.sock" \
-    --ca-cert ca/roots/finineon.pem --ca-key test-ca.key profile.kdl
-```
-
-On subsequent boots, omit `--ca-cert` and `--ca-key`. Start QEMU in another
-terminal with these options:
-
-```sh
--chardev socket,id=chrtpm,path="${XDG_RUNTIME_DIR:?}/goatip.sock" \
--tpmdev emulator,id=tpm0,chardev=chrtpm \
--device tpm-crb,tpmdev=tpm0
-```
-
-## Verify a quote offline
-
-Copy `ca/` into a Linux guest with `tpm2sh`, OpenSSL and access to
-`/dev/tpmrm0`. Run the following in Bash from the parent of `ca/`.
-The guest runs both roles and uses its current PCRs as the baseline.
-To test the ECC EK, replace `rsa-2048:sha256` with `ecc-nist-p256:sha256`.
-
-```sh
-(
-    set -euo pipefail
-    umask 077
-    export TPM2SH_CA="$PWD/ca"
-    work=$(mktemp -d)
-    trap 'rm -rf -- "$work"' EXIT
-    cd "$work"
-    export TPM2SH_VTPM="$PWD/cache"
-    pcrs=sha256:0,2,7
-    tpm2sh read --pcrs "$pcrs" -O baseline.txt
-    ek=$(tpm2sh create-primary --ek rsa-2048:sha256)
-    tpm2sh create "$ek" ecc-nist-p256:sha256:ecdsa -O ak.tpm \
-        --enrollment enrollment.pem
-    ak=$(tpm2sh load "$ek" -I ak.tpm)
-    tpm2sh challenge enrollment.pem --offline --state pending -O challenge
-    tpm2sh activate "$ak" -I challenge | tpm2sh enroll pending -O enrolled.ak
-    nonce=$(openssl rand -hex 32)
-    tpm2sh quote "$ak" --nonce "$nonce" --pcrs "$pcrs" -O quote.bin
-    tpm2sh verify enrolled.ak --nonce "$nonce" --baseline baseline.txt \
-        -I quote.bin
-)
-```
+[tpm2sh(1)]: ../../man/man1/tpm2sh.1

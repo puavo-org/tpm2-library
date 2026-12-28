@@ -252,6 +252,8 @@ A change in the PCR update counter between reads aborts the command.
 Without opening a TPM, check the quote signature with the trusted AK record from
 .BR enroll ,
 then check the quote type, nonce and PCR digest.
+Use a fresh verifier nonce for each quote and a baseline recorded during a
+trusted boot and transferred over an authenticated channel.
 .B \-\-baseline
 must list exactly the quoted PCRs in
 .B read \-\-pcrs
@@ -492,11 +494,7 @@ Specify an index from 0 to 31 in decimal or in hexadecimal prefixed with
 Read 1 to 65535 bytes from the TPM and print them in hexadecimal.
 With
 .BR \-O ,
-write binary data to a new private file. For example, in PowerShell
-from the extracted directory, run:
-.EX
-\&.\etpm2sh.exe random 32 \-O seed.bin
-.EE
+write binary data to a new private file.
 .IP
 By default, the TPM returns the bytes in cleartext.
 .B \-\-bind
@@ -1047,215 +1045,10 @@ and
 create private files. On Unix, the creation mode is 0600, subject to the umask.
 On Windows, the files have owner-only access control lists (ACLs) and require
 a volume with persistent ACLs, such as NTFS.
-.SH EXAMPLES
-.SS Enroll an attestation key and capture a baseline
-.B Client:
-Keep ak.tpm and the private cache on the client.
-This example assumes empty hierarchy authorization.
-Run these commands during a trusted boot, then send the verifier
-enrollment.pem and, over an authenticated channel, baseline.txt.
-.EX
-export TPM2SH_VTPM=./cache
-ek=$(tpm2sh create\-primary \-\-ek rsa\-2048:sha256)
-tpm2sh create "$ek" ecc\-nist\-p256:sha256:ecdsa \-O ak.tpm \e
-    \-\-enrollment enrollment.pem
-ak=$(tpm2sh load "$ek" \-I ak.tpm)
-tpm2sh read \-\-pcrs sha256:0,2,7 \-O baseline.txt
-.EE
-.P
-.B Verifier:
-Install independently trusted manufacturer roots in /etc/tpm2sh/ca/roots/.
-Run the challenge in the SSH account's home directory.
-Keep pending.bin private and send only challenge.bin to the client.
-.EX
-export TPM2SH_CA=/etc/tpm2sh/ca
-tpm2sh challenge enrollment.pem \-\-state pending.bin \-O challenge.bin
-.EE
-.P
-.B Client:
-Reuse the AK handle and cache, and pipe the response to the verifier over SSH.
-Discard challenge.bin after enrollment.
-.EX
-tpm2sh activate "$ak" \-I challenge.bin | \e
-    ssh verifier 'tpm2sh enroll pending.bin \-O enrolled.ak'
-.EE
-.SS Verify PCRs 0, 2 and 7
-.B Verifier:
-Generate a fresh nonce and have the client set nonce to that value.
-.EX
-nonce=$(openssl rand \-hex 32)
-.EE
-.P
-.B Linux client:
-Collect the firmware log and quote from the same boot, then return both files.
-.EX
-cp /sys/kernel/security/tpm0/binary_bios_measurements boot.log
-tpm2sh quote "$ak" \-\-nonce "$nonce" \-\-pcrs sha256:0,2,7 \-O quote.bin
-.EE
-.P
-.B Verifier:
-Check the returned files with the original nonce; invalidate it after one use.
-.EX
-tpm2sh verify enrolled.ak \-\-nonce "$nonce" \-\-baseline baseline.txt \e
-    \-\-event\-log boot.log \-I quote.bin
-.EE
-.SS Create a Linux vTPM proxy device
-.EX
-tpm2sh serve \-\-state ./proxy\-state \-\-vtpm\-proxy \e
-    packages/tpm2sh/examples/finineon/profile.kdl
-.EE
-.P
-If the server prints /dev/tpm1, run
-.B tpm2sh \-d /dev/tpmrm1 read \-\-pcrs sha256:0
-in another terminal after the resource manager device appears.
-.SS Serve a TPM to a QEMU guest
-From the source tree on the Linux host, start the server in the background
-and then the guest:
-.P
-.EX
-socket="${XDG_RUNTIME_DIR:?}/guest\-tpm.sock"
-tpm2sh serve \-\-state ./guest\-state \-s "$socket" \-\-daemon \e
-    packages/tpm2sh/examples/finineon/profile.kdl
-qemu\-system\-x86_64 \-machine q35 \-m 2G \e
-    \-drive file=guest.qcow2,format=qcow2,if=virtio \e
-    \-chardev socket,id=chrtpm,path="$socket" \e
-    \-tpmdev emulator,id=tpm0,chardev=chrtpm \e
-    \-device tpm\-crb,tpmdev=tpm0
-.EE
-.P
-Use
-.B tpm\-tis
-instead of
-.B tpm\-crb
-for the TIS interface.
-On an Apple Silicon Mac, choose a socket in a directory created with
-.B mkdir \-m 700
-and omit
-.BR \-\-daemon .
-Keep the server running in one terminal. In another terminal, use
-.B qemu\-system\-aarch64
-with
-.BR "\-machine virt" ,
-.B "\-device tpm\-tis\-device,tpmdev=tpm0"
-and an ARM64 guest and firmware.
-Run
-.B tpm2sh read \-\-pcrs sha256:0
-inside the guest to check the connection.
-If Linux reports
-.B TPM2_SelfTest: TPM error 256
-and starts the TPM manually, add
-.B \-\-startup\-clear
-to the server command on the next launch.
-.SS Serve a local software TPM on Windows
-Run the server in one terminal and read a PCR from another terminal as the
-same user:
-.EX
-tpm2sh serve \-\-state .\evirtual\-tpm \-\-pipe test\-tpm profile.kdl
-tpm2sh \-\-pipe test\-tpm read \-\-pcrs sha256:0
-.EE
-.SS Sign a file with an ECDSA key
-Create a signing key and restrict its use to TPM2_Sign:
-.P
-.EX
-export TPM2SH_VTPM=./cache
-key=$(tpm2sh create\-primary ecc\-nist\-p256:sha256:ecdsa \e
-    \-\-policy \[aq]cc(sign)\[aq])
-tpm2sh sign "$key" \-I message.bin \-O message.sig
-.EE
-.P
-Export the public key and verify the signature:
-.P
-.EX
-tpm2sh read \-\-public "$key" \-O public.pem
-openssl dgst \-sha256 \-verify public.pem \-signature message.sig message.bin
-.EE
-.SS Seal three bytes under the owner hierarchy
-The final command prints
-.BR aabbcc .
-The subshell removes the saved context and the key file on exit.
-.P
-.EX
-(
-    set \-eu
-    dir=$(mktemp \-d)
-    trap \[aq]rm \-rf \-\- "$dir"\[aq] EXIT
-    export TPM2SH_VTPM="$dir/cache"
-    auth=$(openssl rand \-hex 32)
-    tpm2sh seal owner sha256 \-\-data aabbcc \e
-        \-\-password "$auth" \-O "$dir/key"
-    handle=$(tpm2sh load owner \-I "$dir/key")
-    tpm2sh \-A "$handle:hmac:$auth" unseal "$handle"
-)
-.EE
-.SS Require a PIN and boot measurements
-Use a protected PIN file and a kernel with embedded policy support:
-.P
-.EX
-tpm2sh seal owner sha256 \-I vault.key \-O vault.pem \e
-    \-\-policy \[aq]pcr(sha256:7,11,15)\[aq] \-\-policy \[aq]authvalue()\[aq] \e
-    \-\-password file:/run/vault.pin \-\-lock
-tpm2sh load owner \-\-kernel vault \-I vault.pem \e
-    \-\-password file:/run/vault.pin
-.EE
-.SS Approve another PCR value offline
-Sign the initial state with the private key in
-.IR signer.pem .
-The common suffix restricts both branches to TPM2_Unseal.
-.P
-.EX
-tpm2sh seal owner sha384 \-I secret.bin \-O signed.pem \e
-    \-\-policy \[aq]sha256:signer.pem:pcr(sha256:7)\[aq] \e
-    \-\-policy \[aq]cc(unseal)\[aq]
-.EE
-.P
-Set
-.I digest
-to the hexadecimal SHA-384 hash of the approved binary PCR 7 value from
-the SHA-256 bank.
-On the signing host, append the new branch:
-.P
-.EX
-tpm2sh seal owner sha384 \-\-approve signed.pem \e
-    \-\-policy "sha256:signer.pem:pcr(sha256:7:$digest)" \e
-    \-O approved.pem
-.EE
-.SS Use one trusted key in two boot images
-At disk unlock in the trusted recovery image, record a SHA-384 digest of
-the binary values of PCRs 7 and 11 in the SHA-256 bank:
-.P
-.EX
-bank=/sys/class/tpm/tpm0/pcr\-sha256
-cat "$bank/7" "$bank/11" | xxd \-r \-p | sha384sum > recovery.sum
-.EE
-.P
-Transfer
-.I recovery.sum
-on trusted media to the normal image.
-At the same point in boot, seal the volume key for either set of measurements:
-.P
-.EX
-recovery=$(cut \-d \[aq] \[aq] \-f1 recovery.sum)
-policy="pcr(sha256:7,11) or pcr(sha256:7,11:$recovery)"
-tpm2sh seal owner sha384 \-I volume.key \e
-    \-\-policy "$policy" \-O dual.pem
-.EE
-.P
-Install
-.I dual.pem
-in both images while preserving the measured boot state.
-Keep the plaintext volume key out of both images.
-On a kernel with embedded policy and branch support, run this command at
-disk unlock in either image:
-.P
-.EX
-id=$(tpm2sh load owner \-\-kernel volume \-I dual.pem)
-.EE
 .SH SEE ALSO
 .BR openssl (1),
 .BR qemu\-system\-x86_64 (1),
-.BR sha384sum (1),
 .BR tpm2cd (1),
-.BR xxd (1),
 .BR add_key (2),
 .BR keyrings (7),
 .BR unix (7)

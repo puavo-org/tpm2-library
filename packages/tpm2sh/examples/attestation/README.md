@@ -1,56 +1,33 @@
-# Remote attestation with `tpm2sh`
+# Remote attestation
 
-[client.sh](client.sh) runs on Linux with a TPM that has an RSA endorsement
-key (EK) certificate and a readable firmware event log. [server.sh](server.sh)
-verifies one client and needs no local TPM. Both require Bash, `tpm2sh`,
-`socat`, and GNU `realpath` and `base64` on `PATH`. The server also needs
-the `openssl` command.
+[client.sh](client.sh) requires Linux, an RSA EK certificate and a readable
+firmware event log. [server.sh](server.sh) verifies one client without a
+local TPM. It needs a trusted EK certificate store and an authenticated
+baseline from a trusted boot; see `challenge` and `verify` in [tpm2sh(1)].
 
-**Test only:** The scripts use unauthenticated, unencrypted TCP. Keep the
-connection on loopback or an isolated test network, or carry it over an
-authenticated encrypted channel such as SSH or TLS.
+Both scripts require Bash, `tpm2sh`, `socat`, GNU `realpath` and GNU
+`base64`. The verifier also requires `openssl`.
 
-## Run the example
+**Test only:** TCP is unauthenticated and unencrypted. Use loopback, an
+isolated test network or an authenticated encrypted tunnel.
 
-1. Prepare the verifier's EK trust store as described under `challenge` in
-   [tpm2sh(1)]. For `challenge --offline`, supply trusted roots, any
-   intermediate certificates, and current revocation lists locally.
-2. During a trusted boot of the client configuration, record the baseline
-   with `tpm2sh read --pcrs sha256:0,2,7 -O baseline.txt`. Transfer it to the
-   verifier over an authenticated channel.
-3. From this directory on the verifier, run
-   `bash server.sh CA_DIR baseline.txt [LISTEN_ADDRESS [PORT]]`, replacing
-   `CA_DIR` with the trust store path. It defaults to `127.0.0.1:23230`.
-4. From this directory on the client, run
-   `bash client.sh [SERVER_ADDRESS [PORT [EVENT_LOG]]]`. The client defaults
-   to `127.0.0.1:23230` and reads the firmware event log from
-   `/sys/kernel/security/tpm0/binary_bios_measurements` unless overridden.
-
-Without hardware, use the [Finineon example](../finineon) for a software TPM
-and an offline quote check in a QEMU guest.
-
-## Attestation sequence
+## Message flow
 
 ```mermaid
 sequenceDiagram
-    participant C as Client (with TPM)
-    participant S as Verifier (no TPM)
-    C->>C: Create and load attestation key (AK) under the EK
-    C->>S: Enrollment bundle (enrollment.pem)
-    S->>S: Validate the EK certificate and keep state (challenge --offline)
-    S->>C: Credential challenge (challenge.bin)
-    C->>C: Recover the credential using the TPM (activate)
-    C->>S: Activation response
-    S->>S: Check the response and record the AK (enroll)
-    S->>C: Fresh nonce and PCR selection (SHA-256 PCRs 0, 2, 7)
-    C->>C: Sign a quote with the AK (quote)
-    C->>S: Signed quote (quote.bin)
-    C->>S: Firmware event log (boot.log)
-    S->>S: Check the quote, event log, and trusted baseline (verify)
-    S->>C: OK or REJECT
-```
+    accTitle: Remote attestation messages
+    accDescr: The verifier checks key activation before verifying a quote.
+    participant client as Client (with TPM)
+    participant verifier as Verifier (no TPM)
 
-If `challenge`, `enroll`, or `verify` fails, the verifier sends `REJECT` and
-ends the exchange.
+    client->>verifier: Enrollment bundle
+    verifier->>client: Credential challenge
+    client->>verifier: Activation response
+    verifier->>client: Nonce and PCR selection
+    client->>verifier: Signed quote
+    client->>verifier: Firmware event log
+    verifier->>verifier: Check quote, event log, and trusted baseline
+    verifier->>client: OK or REJECT
+```
 
 [tpm2sh(1)]: ../../man/man1/tpm2sh.1
