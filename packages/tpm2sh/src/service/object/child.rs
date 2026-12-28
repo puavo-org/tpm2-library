@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jarkko Sakkinen
 
 use super::{
-    KeyKind, Object, ObjectStore, Pcrs, Primary, PrimaryId, Service, wrapping::WrappingKey,
+    KeyKind, Object, ObjectStore, Pcrs, Primary, PrimaryId, PrimaryRole, Service,
+    wrapping::WrappingKey,
 };
 use crate::{
     command::{AttestationKey, Scheme},
@@ -18,9 +19,10 @@ use tpm2_protocol::{
     TpmMarshal, TpmUnmarshal, TpmWriter,
     data::{
         Tpm2bAuth, Tpm2bCreationData, Tpm2bDigest, Tpm2bPublic, Tpm2bSensitive, Tpm2bSensitiveData,
-        TpmAlgId, TpmEccCurve, TpmRc, TpmRcBase, TpmRcIndex, TpmaLocality, TpmaObject,
-        TpmsCreationData, TpmsSensitiveCreate, TpmtPublic, TpmtSensitive, TpmuPublicId,
-        TpmuPublicParms, TpmuSensitiveComposite,
+        TpmAlgId, TpmEccCurve, TpmRc, TpmRcBase, TpmRcIndex, TpmRh, TpmaLocality, TpmaObject,
+        TpmsCreationData, TpmsEccParms, TpmsSchemeHash, TpmsSensitiveCreate, TpmtEccScheme,
+        TpmtPublic, TpmtSensitive, TpmuAsymScheme, TpmuPublicId, TpmuPublicParms,
+        TpmuSensitiveComposite,
     },
     frame::{TpmCreateCommand, TpmCreateResponse, TpmReadPublicResponse, TpmUnsealResponse},
 };
@@ -38,16 +40,30 @@ pub(super) struct Child {
 pub(super) enum Material {
     Sealed(Zeroizing<Vec<u8>>),
     Attestation { key: PKey<Private>, scheme: Scheme },
+    Signing(PKey<Private>),
 }
+
+pub(super) const SIGNING_HASH: TpmHash = TpmHash::Sha256;
 
 #[derive(Clone, Copy)]
 enum Template {
     Sealed(TpmHash),
-    Attestation(KeyKind, Scheme),
+    Asymmetric(KeyKind, KeyUsage),
+}
+
+#[derive(Clone, Copy)]
+enum KeyUsage {
+    Attestation(Scheme),
+    Signing,
 }
 
 impl Template {
-    fn validate(public: &TpmtPublic) -> Result<Self, TpmRc> {
+    fn validate(public: &TpmtPublic, parent: PrimaryId) -> Result<Self, TpmRc> {
+        if public.object_type == TpmAlgId::Ecc
+            && !public.object_attributes.contains(TpmaObject::RESTRICTED)
+        {
+            return Self::validate_signing(public, parent);
+        }
         if public.object_type != TpmAlgId::KeyedHash {
             let scheme = AttestationKey::validate_template(public).map_err(|_| Object::PUBLIC)?;
             let kind = match &public.parameters {
@@ -57,7 +73,7 @@ impl Template {
                 TpmuPublicParms::Rsa(rsa) if rsa.key_bits.value() == 2048 => KeyKind::Rsa2048,
                 _ => return Err(Object::PUBLIC),
             };
-            return Ok(Self::Attestation(kind, scheme));
+            return Ok(Self::Asymmetric(kind, KeyUsage::Attestation(scheme)));
         }
         let hash = Service::hash(public.name_alg, 2)?;
         let fixed = TpmaObject::FIXED_TPM | TpmaObject::FIXED_PARENT;
@@ -81,10 +97,53 @@ impl Template {
         Ok(Self::Sealed(hash))
     }
 
+    fn validate_signing(public: &TpmtPublic, parent: PrimaryId) -> Result<Self, TpmRc> {
+        let TpmuPublicParms::Ecc(parms) = &public.parameters else {
+            return Err(Object::PUBLIC);
+        };
+        let expected = TpmsEccParms {
+            scheme: TpmtEccScheme {
+                scheme: TpmAlgId::Ecdsa,
+                details: TpmuAsymScheme::Hash(TpmsSchemeHash {
+                    hash_alg: SIGNING_HASH.into(),
+                }),
+            },
+            curve_id: TpmEccCurve::NistP256,
+            ..Default::default()
+        };
+        let attrs = TpmaObject::FIXED_TPM
+            | TpmaObject::FIXED_PARENT
+            | TpmaObject::SENSITIVE_DATA_ORIGIN
+            | TpmaObject::USER_WITH_AUTH
+            | TpmaObject::NO_DA
+            | TpmaObject::SIGN_ENCRYPT;
+        if public.object_attributes != attrs
+            || public.name_alg != SIGNING_HASH.into()
+            || !public.auth_policy.is_empty()
+            || *parms != expected
+            || !matches!(public.unique, TpmuPublicId::Ecc(_))
+        {
+            return Err(Object::PUBLIC);
+        }
+        if !matches!(
+            parent,
+            PrimaryId {
+                hierarchy: TpmRh::Owner,
+                algorithm: KeyKind::EccP256,
+                hash: TpmHash::Sha256,
+                role: PrimaryRole::Storage { no_da: true },
+            }
+        ) {
+            return Err(TpmRc::Fmt0(TpmRcBase::Parent));
+        }
+        Ok(Self::Asymmetric(KeyKind::EccP256, KeyUsage::Signing))
+    }
+
     fn hash(self) -> TpmHash {
         match self {
             Self::Sealed(hash) => hash,
-            Self::Attestation(_, scheme) => scheme.hash(),
+            Self::Asymmetric(_, KeyUsage::Attestation(scheme)) => scheme.hash(),
+            Self::Asymmetric(_, KeyUsage::Signing) => SIGNING_HASH,
         }
     }
 
@@ -103,7 +162,7 @@ impl Template {
             _ => return Err(Object::PUBLIC),
         }
         match self {
-            Self::Attestation(kind, _) => {
+            Self::Asymmetric(kind, _) => {
                 if !input.data.is_empty() {
                     return Err(Service::SIZE);
                 }
@@ -147,16 +206,20 @@ impl Template {
 
     fn load(self, unique: &TpmuPublicId, plaintext: &[u8]) -> Result<(AuthValue, Material), TpmRc> {
         match self {
-            Self::Attestation(kind, scheme) => {
+            Self::Asymmetric(kind, usage) => {
                 let (mut auth, der) =
                     Tpm2bAuth::unmarshal(plaintext).map_err(|_| WrappingKey::INTEGRITY)?;
                 let value = AuthValue::from(&auth);
                 auth.as_mut().zeroize();
                 let key = PKey::private_key_from_der(der).map_err(|_| WrappingKey::INTEGRITY)?;
-                if auth.len() > scheme.hash().size() || kind.unique(&key)? != *unique {
+                if auth.len() > self.hash().size() || kind.unique(&key)? != *unique {
                     return Err(WrappingKey::INTEGRITY);
                 }
-                Ok((value, Material::Attestation { key, scheme }))
+                let material = match usage {
+                    KeyUsage::Attestation(scheme) => Material::Attestation { key, scheme },
+                    KeyUsage::Signing => Material::Signing(key),
+                };
+                Ok((value, material))
             }
             Self::Sealed(hash) => {
                 let (sensitive, rest) =
@@ -207,7 +270,7 @@ impl Primary {
         pcrs: &Pcrs,
         locality: TpmLocality,
     ) -> Result<TpmCreateResponse, TpmRc> {
-        let template = Template::validate(&request.in_public)?;
+        let template = Template::validate(&request.in_public, self.id)?;
         let hash = template.hash();
         let parent = &self.public;
         let pcr_digest = pcrs.digest(&request.creation_pcr, 4, hash)?;
@@ -239,7 +302,7 @@ impl Primary {
     }
 
     pub(super) fn load(&self, public: Tpm2bPublic, private: &[u8]) -> Result<Child, TpmRc> {
-        let template = Template::validate(&public)?;
+        let template = Template::validate(&public, self.id)?;
         let public = Object::describe(public.inner, &self.public.qualified_name)?;
         let plaintext =
             WrappingKey::derive(self.id.hash, self.seed.as_ref(), &public.name)?.unwrap(private)?;

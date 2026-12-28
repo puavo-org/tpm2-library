@@ -44,6 +44,7 @@ impl Authorization {
                 | TpmCc::Load
                 | TpmCc::Unseal
                 | TpmCc::Quote
+                | TpmCc::Sign
                 | TpmCc::PolicySecret
                 | TpmCc::ActivateCredential
         );
@@ -118,7 +119,12 @@ impl Authorization {
         let failure = Service::indexed(TpmRcBase::BadAuth, index);
         let authorizes_object = matches!(
             cc,
-            TpmCc::Unseal | TpmCc::Quote | TpmCc::Create | TpmCc::Load | TpmCc::ActivateCredential
+            TpmCc::Unseal
+                | TpmCc::Quote
+                | TpmCc::Sign
+                | TpmCc::Create
+                | TpmCc::Load
+                | TpmCc::ActivateCredential
         );
         let proof = if authorizes_object && !auxiliary {
             let handles = cmd.handles().map_err(Service::parameter_error)?;
@@ -147,7 +153,7 @@ impl Authorization {
                 | TpmCc::Load
                 | TpmCc::Quote
                 | TpmCc::ActivateCredential => TpmaSession::DECRYPT | TpmaSession::ENCRYPT,
-                TpmCc::PcrEvent => TpmaSession::DECRYPT,
+                TpmCc::PcrEvent | TpmCc::Sign => TpmaSession::DECRYPT,
                 TpmCc::GetRandom | TpmCc::Unseal | TpmCc::NvRead => TpmaSession::ENCRYPT,
                 _ => TpmaSession::empty(),
             };

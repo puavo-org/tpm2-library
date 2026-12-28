@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{Object, ObjectStore, Service, ticket_digest};
+use super::{
+    Object, ObjectStore, Service,
+    child::{Material, SIGNING_HASH},
+    ticket_digest,
+};
 use crate::{command::sign::Scheme, service::Profile};
 use openssl::{
+    bn::BigNumRef,
+    ecdsa::EcdsaSig,
     hash::MessageDigest,
     md::Md,
     memcmp,
@@ -14,19 +20,35 @@ use openssl::{
     sign::RsaPssSaltlen,
 };
 use std::rc::Rc;
-use tpm2_crypto::{TpmRsaExternalKey, tpm_make_name};
+use tpm2_crypto::{TpmHash, TpmRsaExternalKey, tpm_make_name};
 use tpm2_protocol::{
     data::{
         Tpm2bDigest, Tpm2bName, Tpm2bPublic, TpmAlgId, TpmEccCurve, TpmRc, TpmRcBase, TpmRcIndex,
-        TpmRh, TpmVerifiedHeader, TpmaObject, TpmtPublic, TpmtTkVerified, TpmuAsymScheme,
-        TpmuPublicId, TpmuPublicParms, TpmuSignature, TpmuTkVerifiedMeta,
+        TpmRh, TpmSt, TpmVerifiedHeader, TpmaObject, TpmsSignatureEcc, TpmtPublic, TpmtSigScheme,
+        TpmtSignature, TpmtTkVerified, TpmuAsymScheme, TpmuPublicId, TpmuPublicParms,
+        TpmuSignature, TpmuTkVerifiedMeta,
     },
     frame::{
-        TpmLoadExternalCommand, TpmLoadExternalResponse, TpmReadPublicResponse,
-        TpmVerifySignatureCommand, TpmVerifySignatureResponse,
+        TpmLoadExternalCommand, TpmLoadExternalResponse, TpmReadPublicResponse, TpmSignCommand,
+        TpmSignResponse, TpmVerifySignatureCommand, TpmVerifySignatureResponse,
     },
 };
 use zeroize::Zeroizing;
+
+pub(super) fn encode_ecdsa(sig: &EcdsaSig, hash: TpmHash) -> Result<TpmuSignature, TpmRc> {
+    let component = |n: &BigNumRef| {
+        n.to_vec_padded(32)
+            .map_err(|_| Service::FAILURE)?
+            .as_slice()
+            .try_into()
+            .map_err(|_| Service::FAILURE)
+    };
+    Ok(TpmuSignature::Ecdsa(TpmsSignatureEcc {
+        hash: hash.into(),
+        signature_r: component(sig.r())?,
+        signature_s: component(sig.s())?,
+    }))
+}
 
 pub(super) struct Signer {
     pub(super) public: TpmReadPublicResponse,
@@ -143,6 +165,48 @@ impl Signer {
 }
 
 impl ObjectStore {
+    pub(in crate::service) fn sign(
+        &self,
+        request: &TpmSignCommand,
+    ) -> Result<TpmSignResponse, TpmRc> {
+        let key_error = Service::indexed(TpmRcBase::Key, TpmRcIndex::Handle(1));
+        let Object::Child(child) = self.get(request.handles[0])? else {
+            return Err(key_error);
+        };
+        let Material::Signing(key) = &child.material else {
+            return Err(key_error);
+        };
+        let scheme = Scheme::Ecdsa(SIGNING_HASH);
+        if request.in_scheme != TpmtSigScheme::default() && request.in_scheme != scheme.into() {
+            return Err(Service::indexed(
+                TpmRcBase::Scheme,
+                TpmRcIndex::Parameter(2),
+            ));
+        }
+        let ticket = &request.validation;
+        if ticket.tag != TpmSt::HashCheck
+            || ticket.hierarchy != TpmRh::Null
+            || !ticket.digest.is_empty()
+        {
+            return Err(Service::indexed(
+                TpmRcBase::Ticket,
+                TpmRcIndex::Parameter(3),
+            ));
+        }
+        if request.digest.len() != SIGNING_HASH.size() {
+            return Err(Service::SIZE);
+        }
+        let ec = key.ec_key().map_err(|_| Service::FAILURE)?;
+        let sig = EcdsaSig::sign(&request.digest, &ec).map_err(|_| Service::FAILURE)?;
+        Ok(TpmSignResponse {
+            handles: [],
+            signature: TpmtSignature {
+                sig_alg: scheme.algorithm(),
+                signature: encode_ecdsa(&sig, SIGNING_HASH)?,
+            },
+        })
+    }
+
     pub(in crate::service) fn load_external(
         &mut self,
         mut request: TpmLoadExternalCommand,

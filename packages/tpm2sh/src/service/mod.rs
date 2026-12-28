@@ -355,6 +355,10 @@ impl Service {
                     self.profile.properties.firmware,
                 )
                 .map(TpmResponseValue::Quote),
+            TpmCc::Sign => self
+                .objects
+                .sign(&Self::decode(cmd)?)
+                .map(TpmResponseValue::Sign),
             TpmCc::Unseal => self
                 .objects
                 .unseal(Self::decode(cmd)?)

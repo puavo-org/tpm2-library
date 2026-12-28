@@ -686,6 +686,8 @@ Storage primaries and sealed objects support SHA-1, SHA-256, SHA-384 and
 SHA-512 Names. Quote supports ECDSA on P-256 and RSASSA or RSA-PSS on
 RSA-2048. The signing hash must match the key's SHA-256, SHA-384 or SHA-512
 Name algorithm.
+When enabled in the profile, Sign supports unrestricted P-256 ECDSA/SHA-256
+keys with user authorization under the owner's P-256 SHA-256 storage primary.
 LoadExternal accepts public P-256 and RSA-2048 signing keys under the owner
 hierarchy. PolicyAuthorize retains PolicyCommandCode restrictions.
 A PCR update invalidates an outstanding PCR assertion.
@@ -699,7 +701,7 @@ An additional HMAC session can protect the response to a policy-based Unseal.
 Trial sessions compute policy digests and cannot authorize commands.
 PCRs, hierarchies and storage primaries have empty authorization values.
 ContextSave and ContextLoad support transient primaries, sealed objects,
-attestation keys and external signing keys.
+attestation keys and both generated and external signing keys.
 Encrypted, authenticated contexts survive state resume but not Startup(CLEAR)
 or a new server process.
 Session contexts, binding, RSA salting and dictionary attack protection are
@@ -707,7 +709,7 @@ not supported.
 The software TPM offers three transient and seven persistent slots.
 Reuse the same directory to retain persistent handles and the owner,
 endorsement and platform keys across server restarts.
-Sealed blobs and attestation keys remain usable with the same parent.
+Wrapped child objects remain usable with the same parent.
 The null hierarchy, transient handles, sessions and PCRs are volatile.
 Migration is not supported.
 .SH COMMAND OPTIONS

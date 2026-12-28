@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{ObjectStore, Pcrs, Service, child::Material};
+use super::{ObjectStore, Pcrs, Service, child::Material, signer::encode_ecdsa};
 use crate::command::Scheme;
 use openssl::{
     ecdsa::EcdsaSig,
@@ -16,8 +16,7 @@ use tpm2_protocol::{
     constant::MAX_RSA_KEY_BYTES,
     data::{
         Tpm2bAttest, TpmRc, TpmRcBase, TpmRcIndex, TpmRh, TpmSt, TpmsAttest, TpmsClockInfo,
-        TpmsQuoteInfo, TpmsSignatureEcc, TpmsSignatureRsa, TpmtSigScheme, TpmtSignature,
-        TpmuAttest, TpmuSignature,
+        TpmsQuoteInfo, TpmsSignatureRsa, TpmtSigScheme, TpmtSignature, TpmuAttest, TpmuSignature,
     },
     frame::{TpmQuoteCommand, TpmQuoteResponse},
 };
@@ -135,26 +134,14 @@ impl ObjectStore {
             .sign_oneshot(&mut signature, message.as_bytes())
             .map_err(|_| Service::FAILURE)?;
         let bytes = &signature[..len];
-        let hash = scheme.hash().into();
         let signature = match scheme {
-            Scheme::Ecdsa(_) => {
+            Scheme::Ecdsa(hash) => {
                 let sig = EcdsaSig::from_der(bytes).map_err(|_| Service::FAILURE)?;
-                let component = |n: &openssl::bn::BigNumRef| {
-                    n.to_vec_padded(32)
-                        .map_err(|_| Service::FAILURE)?
-                        .as_slice()
-                        .try_into()
-                        .map_err(|_| Service::FAILURE)
-                };
-                TpmuSignature::Ecdsa(TpmsSignatureEcc {
-                    hash,
-                    signature_r: component(sig.r())?,
-                    signature_s: component(sig.s())?,
-                })
+                encode_ecdsa(&sig, hash)?
             }
-            Scheme::Rsassa(_) | Scheme::Rsapss(_) => {
+            Scheme::Rsassa(hash) | Scheme::Rsapss(hash) => {
                 let sig = TpmsSignatureRsa {
-                    hash,
+                    hash: hash.into(),
                     sig: bytes.try_into().map_err(|_| Service::FAILURE)?,
                 };
                 if matches!(scheme, Scheme::Rsapss(_)) {

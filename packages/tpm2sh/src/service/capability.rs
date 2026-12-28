@@ -43,6 +43,7 @@ impl Service {
             (C::Create, ONE_HANDLE, &[C::CreatePrimary]),
             (C::Load, A::R_HANDLE.with_c_handles(1), &[C::Create]),
             (C::Quote, ONE_HANDLE, &[C::Load]),
+            (C::Sign, ONE_HANDLE, &[C::Load]),
             (C::Unseal, ONE_HANDLE, &[C::Load]),
             (C::ContextLoad, A::R_HANDLE, &[C::ContextSave]),
             (C::ContextSave, ONE_HANDLE, &[C::ContextLoad]),
