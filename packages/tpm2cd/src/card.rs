@@ -59,7 +59,11 @@ impl ApduResponse {
 
 pub fn tlv(tag: u16, value: &[u8]) -> Vec<u8> {
     let [hi, lo] = tag.to_be_bytes();
-    let mut result = if hi == 0 { vec![lo] } else { vec![hi, lo] };
+    let mut result = Vec::with_capacity(value.len() + 5);
+    if hi != 0 {
+        result.push(hi);
+    }
+    result.push(lo);
     // Only fixed card objects and validated public key fields are encoded here.
     let [hi, lo] = u16::try_from(value.len())
         .expect("card object length")
@@ -69,7 +73,7 @@ pub fn tlv(tag: u16, value: &[u8]) -> Vec<u8> {
         (0, _) => result.extend([0x81, lo]),
         _ => result.extend([0x82, hi, lo]),
     }
-    result.extend(value);
+    result.extend_from_slice(value);
     result
 }
 
@@ -185,8 +189,8 @@ impl Card {
         if !self.selected {
             return Err(0x6999);
         }
-        let bytes = match (*ins, param) {
-            (0xca, _) if data.is_empty() => self.get_data(param)?,
+        match (*ins, param) {
+            (0xca, _) if data.is_empty() => self.get_data(param),
             (0x47, 0x8100) => {
                 let slot = match data {
                     [0xb6, 0] => Slot::Sign,
@@ -194,11 +198,8 @@ impl Card {
                     [0xa4, 0] => Slot::Authenticate,
                     _ => return Err(0x6a80),
                 };
-                self.keys[slot as usize]
-                    .as_ref()
-                    .ok_or(NOT_FOUND)?
-                    .public
-                    .clone()
+                let key = self.keys[slot as usize].as_ref().ok_or(NOT_FOUND)?;
+                Ok(ApduResponse::success(&key.public))
             }
             (0x20, 0x81 | 0x82) => {
                 let pin = &mut self.pins[usize::from(*p2 - 0x81)];
@@ -217,14 +218,13 @@ impl Card {
                         received: Instant::now(),
                     });
                 }
-                Vec::new()
+                Ok(ApduResponse::status(SUCCESS))
             }
-            (0x2a, 0x9e9a) => return self.operate(Slot::Sign, data),
-            (0x2a, 0x8086) => return self.operate(Slot::Decrypt, data),
-            (0x88, 0) => return self.operate(Slot::Authenticate, data),
-            _ => return Err(0x6d00),
-        };
-        Ok(ApduResponse::public_success(bytes))
+            (0x2a, 0x9e9a) => self.operate(Slot::Sign, data),
+            (0x2a, 0x8086) => self.operate(Slot::Decrypt, data),
+            (0x88, 0) => self.operate(Slot::Authenticate, data),
+            _ => Err(0x6d00),
+        }
     }
 
     fn operate(&mut self, slot: Slot, data: &[u8]) -> Reply {
@@ -273,10 +273,10 @@ impl Card {
         Ok(vec![0, 32, 0, 0, remaining, 0, 0])
     }
 
-    fn get_data(&mut self, tag: u16) -> Result<Vec<u8>, u16> {
-        Ok(match tag {
-            0x4f => self.aid.clone(),
-            0x5f52 => HISTORICAL.to_vec(),
+    fn get_data(&mut self, tag: u16) -> Reply {
+        let bytes = match tag {
+            0x4f => return Ok(ApduResponse::success(&self.aid)),
+            0x5f52 => return Ok(ApduResponse::success(HISTORICAL)),
             0x65 => [tlv(0x5b, &[]), tlv(0x5f2d, b"en"), tlv(0x5f35, b"9")].concat(),
             0x6e => {
                 let status = tlv(0xc4, &self.pin_status()?);
@@ -290,6 +290,7 @@ impl Card {
             0xc4 => self.pin_status()?,
             0x5e | 0x5f50 => Vec::new(),
             _ => return Err(NOT_FOUND),
-        })
+        };
+        Ok(ApduResponse::public_success(bytes))
     }
 }
