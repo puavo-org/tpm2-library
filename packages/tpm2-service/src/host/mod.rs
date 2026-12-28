@@ -20,7 +20,7 @@ fn wait(fds: &mut [PollFd<'_>], shutdown: &AtomicBool) -> io::Result<bool> {
     while !shutdown.load(Ordering::Relaxed) {
         match poll(fds, Some(&timeout)) {
             Ok(0) | Err(rustix::io::Errno::INTR) => (),
-            Ok(_) => return Ok(true),
+            Ok(_) => return Ok(!shutdown.load(Ordering::Relaxed)),
             Err(err) => return Err(err.into()),
         }
     }
