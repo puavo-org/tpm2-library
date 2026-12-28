@@ -43,11 +43,11 @@ impl TpmPosixDevice {
         TpmPosixDeviceBuilder::default()
     }
 
-    fn receive(&mut self, buf: &mut [u8]) -> Result<usize, TpmDeviceError> {
+    fn receive(&mut self, buf: &mut [u8], timeout_ms: u16) -> Result<usize, TpmDeviceError> {
         let fd = self.file.as_fd();
         let mut fds = [PollFd::new(fd, PollFlags::POLLIN)];
 
-        let num_events = match poll(&mut fds, 100u16) {
+        let num_events = match poll(&mut fds, timeout_ms) {
             Ok(num) => num,
             Err(nix::Error::EINTR) => return Ok(0),
             Err(e) => return Err(e.into()),
@@ -87,11 +87,17 @@ impl TpmPosixDevice {
             if (self.interrupted)() {
                 return Err(TpmDeviceError::Interrupted);
             }
-            if start_time.elapsed() > self.timeout {
+            let remaining = self.timeout.saturating_sub(start_time.elapsed());
+            if remaining.is_zero() {
                 return Err(TpmDeviceError::Timeout);
             }
 
-            used += self.receive(&mut buf[used..])?;
+            // Round up to avoid polling with zero wait. Cap the wait to check cancellation.
+            let poll_timeout_ms = remaining.as_nanos().div_ceil(1_000_000).min(100) as u16;
+            used += self.receive(&mut buf[used..], poll_timeout_ms)?;
+            if start_time.elapsed() >= self.timeout {
+                return Err(TpmDeviceError::Timeout);
+            }
             if total_size.is_none() && used >= TPM_HEADER_SIZE {
                 total_size = Some(frame_size(&buf[..used])?);
             }
