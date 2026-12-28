@@ -35,6 +35,9 @@ signing, encryption or authentication usages. Supply at most one key per slot.
 Before opening the TPM, the daemon checks each key option against that usage.
 Alternatively, omit the key options and pass the TPMKey files in any order
 after the certificate.
+.P
+The daemon serves OpenPGP only. The experimental FIDO2 authenticator is a
+Rust library API; this command exposes no FIDO2 transport.
 .SH KEYS
 The keys must be unrestricted, use password authorization with dictionary
 attack protection, and have an ECC storage parent with empty authorization.
