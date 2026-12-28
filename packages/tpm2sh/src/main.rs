@@ -25,10 +25,11 @@ mod serve;
 mod service;
 pub mod task;
 
+#[cfg(windows)]
+use crate::error::device_err;
 use crate::{
     cli::{Task, TopLevel, UsageError},
     command::common::build_auth_map,
-    error::device_err,
     task::{TaskContext, TaskStateProgress},
 };
 
@@ -131,7 +132,7 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
         tpm2_cli::DeviceError::Missing => {
             UsageError("specify a TPM device with --device or TPM2SH_DEVICE").into()
         }
-        tpm2_cli::DeviceError::Open { source, .. } => device_err(source),
+        err @ tpm2_cli::DeviceError::Open { .. } => anyhow::Error::new(err),
     })?;
     #[cfg(windows)]
     let mut device = cli.device.open().map_err(|err| match err {

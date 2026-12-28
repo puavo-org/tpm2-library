@@ -97,17 +97,18 @@ fn stage_private(
     } else {
         dir
     };
-    let (file, staged) = tempfile::Builder::new()
-        .make_in(dir, create_private)?
-        .into_parts();
-    // On Windows, close the exclusive handle before TempPath tries to unlink it.
-    {
-        let mut file = file;
-        #[cfg(windows)]
-        tpm2_cli::check_private_volume(&file)?;
-        write(&mut file)?;
-    }
-    Ok(staged)
+    tempfile::Builder::new()
+        .make_in(dir, create_private)
+        .and_then(|temp| {
+            let (file, staged) = temp.into_parts();
+            // Close the exclusive Windows handle before TempPath unlinks on error.
+            let mut file = file;
+            #[cfg(windows)]
+            tpm2_cli::check_private_volume(&file)?;
+            write(&mut file)?;
+            Ok(staged)
+        })
+        .with_context(|| format!("staging output for {}", path.display()))
 }
 
 /// Stage a new private file beside its destination.
@@ -132,7 +133,8 @@ pub(crate) fn check_new_file(path: &Path) -> Result<()> {
 pub(crate) fn write_new(path: &Path, parts: &[&[u8]]) -> Result<()> {
     stage_binary(path, parts)?
         .persist_noclobber(path)
-        .map_err(|err| err.error)?;
+        .map_err(|err| err.error)
+        .with_context(|| format!("writing {}", path.display()))?;
     Ok(())
 }
 
