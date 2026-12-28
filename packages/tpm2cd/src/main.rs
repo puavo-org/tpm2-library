@@ -16,6 +16,7 @@ use key::{Key, Slot};
 use std::{
     io::{ErrorKind, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpStream},
+    num::NonZeroU16,
     path::PathBuf,
     process::ExitCode,
     time::Duration,
@@ -50,8 +51,8 @@ struct Options {
     )]
     authenticate: Option<PathBuf>,
     /// local vpcd port (experimental; default: 35963)
-    #[argh(option, default = "35963")]
-    port: u16,
+    #[argh(option, default = "NonZeroU16::new(35963).unwrap()")]
+    port: NonZeroU16,
     #[cfg(unix)]
     #[cfg_attr(
         target_os = "linux",
@@ -160,7 +161,7 @@ fn run() -> Result<()> {
     #[cfg(windows)]
     let device = opts.device.open()?;
     let mut card = Card::new(keys, device)?;
-    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, opts.port);
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, opts.port.get());
     let stream =
         TcpStream::connect(address).with_context(|| format!("connecting to vpcd on {address}"))?;
     log::info!("connected to vpcd on {address}");
