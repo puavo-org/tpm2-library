@@ -158,7 +158,7 @@ publish_site() {
 	cp "${files[@]/#/$work/dist/}" "$work/site/"
 	git -C "$work/site" add -- "${files[@]}"
 	if ! git -C "$work/site" diff --cached --quiet; then
-		git -C "$work/site" commit -s -m "site: Publish TPM 2.0 tools $version"
+		git -C "$work/site" commit -s -m "site: Publish tcg-tpm.github.io for release $version"
 		check_tag
 		check_latest
 		git -C "$work/site" push origin HEAD:refs/heads/main

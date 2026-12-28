@@ -81,6 +81,6 @@ jobs:
           if ! git diff --cached --quiet; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git commit -s -m "site: Publish TPM 2.0 tools $VERSION"
+            git commit -s -m "site: Publish tcg-tpm.github.io for release $VERSION"
             git push origin HEAD:refs/heads/main
           fi
