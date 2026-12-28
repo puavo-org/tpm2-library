@@ -1,71 +1,33 @@
-# Isolated virtual reader on Debian 13
+# Isolated virtual reader
 
-This opt-in setup uses one `tpm2cd` instance and one signing user. A dedicated
-`pcscd` and `tpm2cd` share a loopback-only network namespace. The signing user
-reaches the reader over a `0600` Unix socket. The PIN is still cleartext on
-private loopback; trust root and the dedicated reader.
+These units run `tpm2cd` and a dedicated PC/SC reader in a loopback-only
+network namespace on Linux. The signing user owns the `0600` socket at
+`/run/tpm2cd/pcscd.comm`. The PIN travels in cleartext inside the namespace;
+trust root and the dedicated reader.
 
-## Install
+## Deployment
 
-Install `iproute2`, `pcscd`, `vsmartcard-vpcd`, `gpg`, `scdaemon` and
-`tpm-udev`. Install `tpm2cd` at `/usr/local/bin/tpm2cd`. If the driver package
-installed a `libifdvpcd` entry in `/etc/reader.conf.d`, move that entry out of
-the directory and restart the host's `pcscd` if it is running. This removes
-the host's virtual reader, not its physical readers. Do not start another
-`vpcd` on the host network.
+The units require systemd, `iproute2`, GnuPG, `pcscd` and the vpcd driver.
+`vpcd.conf` uses the Debian driver path. Remove the host's vpcd entry from
+`/etc/reader.conf.d` and restart the host's `pcscd` if it is running. Leave
+physical reader entries in place. Do not expose vpcd on the host network.
 
-As root, from this directory, install the units and a loadable signing key
-provisioned on this TPM. Replace the two source paths below. The `tpm2cd`
-system user needs access to `/dev/tpmrm0` through the `tss` group.
+| Files | Install in |
+| --- | --- |
+| `tpm2cd` | `/usr/local/bin/` |
+| `tpm2cd-netns`, `tpm2cd-scdaemon` (executable) | `/usr/local/libexec/` |
+| `*.service`, `*.socket` | `/etc/systemd/system/` |
+| `vpcd.conf` | `/etc/tpm2cd/readers/` |
+| `card.pgp`, `sign.tpm` | `/etc/tpm2cd/` |
 
-```sh
-useradd --system --no-create-home --shell /usr/sbin/nologin tpm2cd
-install -d -m 0755 /usr/local/libexec /etc/tpm2cd/readers
-install -m 0755 tpm2cd-netns tpm2cd-scdaemon /usr/local/libexec/
-install -m 0644 *.service *.socket /etc/systemd/system/
-install -m 0644 vpcd.conf /etc/tpm2cd/readers/
-install -m 0644 /path/to/card.pgp /etc/tpm2cd/card.pgp
-install -m 0600 -o tpm2cd /path/to/sign.tpm /etc/tpm2cd/sign.tpm
-```
+Create the `tpm2cd` system user. The service uses group `tss` for access to
+`/dev/tpmrm0`. Set `sign.tpm` to mode `0600`, owned by `tpm2cd`. Override
+`SocketUser=` in `tpm2cd-pcscd.socket` with the signing user's login. Start
+and stop the stack through `tpm2cd.service`.
 
-Run `systemctl edit tpm2cd-pcscd.socket` and replace `alice` with the signing
-user's login:
+In the signing user's `0700` GnuPG home, set `scdaemon-program` in
+`gpg-agent.conf` to `/usr/local/libexec/tpm2cd-scdaemon`. Select the virtual
+reader as described in [tpm2cd(1)], restart that home's agent and import
+only the public certificate.
 
-```ini
-[Socket]
-SocketUser=alice
-```
-
-Run `systemctl start tpm2cd.service`. Startup waits for the private reader and
-for `tpm2cd` to connect to it. Stop or restart the stack with that unit. To
-start it at boot, run `systemctl enable tpm2cd.service`.
-
-## Sign
-
-Use a separate `GNUPGHOME` with mode `0700`. Put this in its `gpg-agent.conf`:
-
-```text
-scdaemon-program /usr/local/libexec/tpm2cd-scdaemon
-```
-
-Use the [`scdaemon.conf` and Git setup](../README.md#use-the-card) for slot
-`Virtual PCD 00 00`. Before `gpg --card-status`, run `gpgconf --kill gpg-agent`
-in the dedicated home so `scdaemon` starts with the private socket. Import
-only the public certificate into this home.
-
-## Check the boundary
-
-The first command must print nothing; the second must list the private
-listeners. The socket must show mode `600` and the signing user as owner.
-
-```sh
-ss -H -ltn 'sport = :35963 or sport = :35964'
-sudo ip netns exec tpm2cd ss -H -ltn 'sport = :35963 or sport = :35964'
-stat -c '%a %U %n' /run/tpm2cd/pcscd.comm
-```
-
-If the card does not appear, inspect both units without relaxing isolation:
-
-```sh
-journalctl -u tpm2cd.service -u tpm2cd-pcscd.service
-```
+[tpm2cd(1)]: ../man/man1/tpm2cd.1

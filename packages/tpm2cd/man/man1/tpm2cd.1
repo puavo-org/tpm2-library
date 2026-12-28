@@ -35,12 +35,17 @@ signing, encryption or authentication usages. Supply at most one key per slot.
 Before opening the TPM, the daemon checks each key option against that usage.
 Alternatively, omit the key options and pass the TPMKey files in any order
 after the certificate.
-.P
+.SH KEYS
 The keys must be unrestricted, use password authorization with dictionary
 attack protection, and have an ECC storage parent with empty authorization.
 Use
 .B tpm2sh import \-\-loadable \-\-lock
 on the target TPM; importable transfer files do not work.
+The recorded persistent parent must exist on the target TPM.
+For a transient or owner handle, the daemon recreates the TCG H-2 P-256
+storage primary under the owner hierarchy with empty authorization.
+The daemon does not create OpenPGP bindings or read secret backups.
+.P
 RSA (2048, 3072 or 4096 bits with exponent 65537) and NIST P-256 are
 supported, subject to TPM support. Signing and authentication use SHA-256
 with RSASSA or ECDSA; decryption uses RSAES or ECDH.
@@ -85,46 +90,17 @@ is set.
 .B RUST_LOG
 Log filter. The default level is
 .BR info .
-.SH EXAMPLES
-With the virtual reader running, present the prepared keys:
+.SH READER
+Import only the public certificate into the GnuPG home that uses the
+virtual reader. Use a separate home if another reader holds those keys.
+For the first default virtual slot on Linux, set the following in
+.IR scdaemon.conf :
 .EX
-tpm2cd card.pgp \-s sign.tpm \-e decrypt.tpm \-a auth.tpm
+disable-ccid
+pcsc-shared
+reader-port Virtual PCD 00 00
 .EE
-.P
-In another terminal, import only the public certificate into the GnuPG home
-that uses the virtual reader, then check the card:
-.EX
-gpg \-\-import card.pgp
-gpg \-\-card\-status
-.EE
-.SS SSH authentication on Linux
-With a private virtual reader running, present an authentication-only P-256
-subkey and its public certificate:
-.EX
-tpm2cd ssh-card.pgp \-\-auth auth.tpm
-.EE
-.P
-In a separate
-.B GNUPGHOME
-configured for the virtual reader, import only the public certificate.
-Verify the card's authentication fingerprint with
-.B gpg \-\-card\-status
-before exporting that subkey with
-.BR "gpg \-\-export\-ssh\-key" .
-Use the socket from
-.B "gpgconf \-\-list\-dirs agent-ssh-socket"
-as the SSH
-.B IdentityAgent
-and the exported public key as the
-.BR IdentityFile .
-Keep the socket private. Revoke access by removing the public key from the
-server's
-.IR authorized_keys .
-See the
-.UR https://github.com/puavo-org/tpm2-library/tree/main/packages/tpm2cd#authenticate-to-ssh-on-linux
-README
-.UE
-for the full example.
+Restart scdaemon after changing its configuration.
 .SH SECURITY NOTES
 The vpcd protocol carries PINs and decrypted data in cleartext.
 Although the daemon connects over loopback, stock vpcd listens on all IPv4
@@ -137,6 +113,11 @@ The TPM checks it during the private operation. Each signature requires a
 PIN; decryption and authentication share a PIN for up to 30 seconds. A card
 reset clears cached PINs. The TPM dictionary attack counter is shared with
 other lockout-protected keys on the same TPM.
+.P
+For SSH authentication, verify the card's authentication fingerprint
+before exporting the public key. Keep the agent socket private: a separate
+GnuPG home does not isolate processes running as the same user.
+Revoke access on the SSH server, not by deleting the local TPMKey.
 .SH SEE ALSO
 .BR gpg (1),
 .BR scdaemon (1),
