@@ -241,12 +241,8 @@ impl VtpmKey {
         Ok(len)
     }
 
-    fn file_name(handle: TpmHandle) -> String {
-        format!("{handle:08x}.bin")
-    }
-
     fn path(&self, cache_dir: &Path) -> PathBuf {
-        cache_dir.join(Self::file_name(self.handle))
+        cache_dir.join(format!("{:08x}.bin", self.handle))
     }
 
     fn save(&self, cache_dir: &Path, buffer: &mut [u8]) -> Result<(), VtpmError> {
@@ -1028,9 +1024,11 @@ impl VtpmCache {
             let Some(handle) = path
                 .file_stem()
                 .and_then(|stem| stem.to_str())
+                .filter(|stem| {
+                    stem.len() == 8 && stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                })
                 .and_then(|stem| u32::from_str_radix(stem, 16).ok())
                 .map(TpmHandle::new)
-                .filter(|&handle| entry.file_name() == VtpmKey::file_name(handle).as_str())
             else {
                 log::warn!("invalid vTPM record filename: {}", path.display());
                 continue;
