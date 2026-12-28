@@ -76,13 +76,14 @@ sed 's|man/man1/tpm2cd\.1|tpm2cd.1|' \
 	"$src/packages/tpm2cd/README.md" > "$docs/tpm2cd.md"
 
 package_mac() {
-	local bundle=$work/tpm2sh binary lib dep deps
+	local bundle=$work/tpm2sh binary lib dep deps curl_src
 	mkdir "$bundle"
 	(cd "$src" && OPENSSL_STATIC=0 OPENSSL_DIR="$OPENSSL_DIR" \
 		"$CARGO" build --locked --release -p tpm2sh -p tpm2cd --target-dir "$work/mac")
 	cp "$work/mac/release/"{tpm2sh,tpm2cd} "$docs"/* "$bundle/"
 	cp "$OPENSSL_DIR/LICENSE.txt" "$bundle/LICENSE-OpenSSL.txt"
-	cp "$(curl_source_dir "$src")/COPYING" "$bundle/LICENSE-libcurl.txt"
+	curl_src=$(curl_source_dir "$src") || die 'Cannot locate vendored libcurl source'
+	cp "$curl_src/COPYING" "$bundle/LICENSE-libcurl.txt"
 	for lib in libcrypto.3.dylib libssl.3.dylib; do
 		cp "$OPENSSL_DIR/lib/$lib" "$bundle/"
 		chmod u+w "$bundle/$lib"

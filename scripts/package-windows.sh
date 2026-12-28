@@ -85,7 +85,8 @@ else
 	"$zigbuild" zigbuild --locked --release --target "$target" -p tpm2sh -p tpm2cd
 fi
 cp "$CARGO_TARGET_DIR/$target/release/"{tpm2sh,tpm2cd}.exe "$bundle/"
-cp "$(curl_source_dir)/COPYING" "$bundle/LICENSE-libcurl.txt"
+curl_src=$(curl_source_dir) || die 'Cannot locate vendored libcurl source'
+cp "$curl_src/COPYING" "$bundle/LICENSE-libcurl.txt"
 cp "$docs"/* "$bundle/"
 
 cd "$work"

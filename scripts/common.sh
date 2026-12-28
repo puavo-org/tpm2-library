@@ -17,6 +17,6 @@ curl_source_dir() {
 		cd -- "${1:-.}" || exit 1
 		"${CARGO:-cargo}" metadata --locked --format-version 1 |
 			jq -er '.packages[] | select(.name == "curl-sys") | .manifest_path'
-	)
+	) || return
 	printf '%s\n' "${manifest%/*}/curl"
 }

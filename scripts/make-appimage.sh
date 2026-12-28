@@ -51,7 +51,7 @@ url=https://github.com/AppImage/type2-runtime/releases/download/20251108
 curl -fsSL --retry 3 "$url/runtime-$arch" -o "$work/runtime"
 printf '%s  %s\n' "$runtime_sha" "$work/runtime" | sha256sum -c -
 
-curl_src=$(curl_source_dir)
+curl_src=$(curl_source_dir) || die 'Cannot locate vendored libcurl source'
 curl_install=$work/libcurl
 curl_build=$work/curl-build
 PKG_CONFIG_PATH='' PKG_CONFIG_LIBDIR="$target_libdir/pkgconfig" \
