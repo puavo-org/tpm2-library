@@ -79,7 +79,7 @@ if [[ $platform == win32-arm64 ]]; then
 	# Zig does not link the unwinder requested by Rust's gnullvm target implicitly.
 	for binary in tpm2sh tpm2cd; do
 		"$zigbuild" rustc --locked --release --target "$target" -p "$binary" \
-			-- -C link-arg=-lunwind
+			--bin "$binary" -- -C link-arg=-lunwind
 	done
 else
 	"$zigbuild" zigbuild --locked --release --target "$target" -p tpm2sh -p tpm2cd
