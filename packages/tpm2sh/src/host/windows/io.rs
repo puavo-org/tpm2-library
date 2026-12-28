@@ -68,32 +68,3 @@ pub(crate) fn create_private(path: &Path) -> io::Result<fs::File> {
         result
     }
 }
-
-pub(crate) fn check_private_volume(file: &fs::File) -> io::Result<()> {
-    use std::{os::windows::io::AsRawHandle, ptr::null_mut};
-    use windows_sys::Win32::{
-        Storage::FileSystem::GetVolumeInformationByHandleW,
-        System::SystemServices::FILE_PERSISTENT_ACLS,
-    };
-    let mut flags = 0;
-    // SAFETY: The file owns the live handle and only the flags are requested.
-    if unsafe {
-        GetVolumeInformationByHandleW(
-            file.as_raw_handle(),
-            null_mut(),
-            0,
-            null_mut(),
-            null_mut(),
-            &raw mut flags,
-            null_mut(),
-            0,
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    if flags & FILE_PERSISTENT_ACLS == 0 {
-        return Err(io::Error::other("output volume does not support file ACLs"));
-    }
-    Ok(())
-}

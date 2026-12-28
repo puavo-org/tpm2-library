@@ -9,6 +9,9 @@
 mod device;
 mod primary;
 #[cfg(windows)]
+#[path = "host/windows/storage.rs"]
+mod storage;
+#[cfg(windows)]
 mod windows;
 use anyhow::{Context, Result};
 use argh::{EarlyExit, FromArgs};
@@ -19,6 +22,8 @@ use std::{
     process,
     sync::atomic::{AtomicBool, Ordering},
 };
+#[cfg(windows)]
+pub use storage::{PrivateStateDirectory, check_private_volume};
 #[cfg(windows)]
 pub use windows::{PipeStream, PrivateDescriptor, pipe_path};
 use zeroize::Zeroizing;

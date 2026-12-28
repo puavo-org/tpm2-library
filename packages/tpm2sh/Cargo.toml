@@ -85,8 +85,6 @@ tpm2-service = { workspace = true, features = ["vtpm-proxy"] }
 [target.'cfg(windows)'.dependencies]
 curl = { version = "0.4.51", default-features = false, features = ["windows-static-ssl"] }
 windows-sys = { version = "0.101", features = [
-    "Wdk_Foundation",
-    "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security_Authorization",

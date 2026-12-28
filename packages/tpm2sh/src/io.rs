@@ -104,7 +104,7 @@ fn stage_private(
     {
         let mut file = file;
         #[cfg(windows)]
-        crate::host::io::check_private_volume(&file)?;
+        tpm2_cli::check_private_volume(&file)?;
         write(&mut file)?;
     }
     Ok(staged)
