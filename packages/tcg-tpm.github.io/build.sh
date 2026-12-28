@@ -5,7 +5,6 @@
 set -euo pipefail
 
 site=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
-root=$(CDPATH='' cd -- "$site/../.." && pwd -P)
 if [[ $# -gt 1 ]]; then
 	printf 'usage: %s [output-directory]\n' "$0" >&2
 	exit 2
@@ -33,10 +32,16 @@ fi
 mkdir -p -- "$(dirname -- "$out")"
 out_parent=$(CDPATH='' cd -- "$(dirname -- "$out")" && pwd -P)
 out=$out_parent/$out_name
-if [[ $out == / || $out == "$site" || $out == "$root" ]]; then
-	printf '%s: refusing to replace %s\n' "$0" "$out" >&2
-	exit 2
-fi
+ancestor=$site
+while :; do
+	if [[ $out -ef $ancestor ]]; then
+		printf '%s: refusing to replace %s\n' "$0" "$out" >&2
+		exit 2
+	fi
+	[[ $ancestor == / ]] && break
+	ancestor=${ancestor%/*}
+	ancestor=${ancestor:-/}
+done
 tmp=$(mktemp -d "$out_parent/.site.XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
