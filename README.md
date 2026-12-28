@@ -46,10 +46,12 @@ flowchart TB
 
 ## Build
 
-Run `make` with Rust 1.95 or later, `pkg-config` and the OpenSSL development
-files. On Linux, `tpm2sh` also needs shared libcurl built with OpenSSL.
-`make install` installs the tools and manuals. Build the API documentation
-with `cargo doc --workspace --no-deps`.
+Install Rust 1.95 or later, `pkg-config`, and the OpenSSL development files.
+On Linux, `tpm2sh` also needs shared libcurl built with OpenSSL.
+
+Run `make` to build the workspace or `make install` to install the tools and
+manuals. Run `cargo doc --workspace --no-deps` to build the API documentation.
+See `make help` for the target list.
 
 On Linux, build either tool with `--no-default-features --features aws-lc`
 to use AWS-LC for TPM operations. Select `aws-lc-fips` for FIPS mode.
@@ -66,9 +68,10 @@ x64 and ARM64, and the macOS ARM64 archive on Apple Silicon. Linux packages
 require Docker BuildKit or Apple `container` to build and glibc 2.36 or
 later to run. The macOS build uses OpenSSL 3 from `OPENSSL_DIR` or Homebrew.
 
-`make publish` requires all seven packages by default. From Linux, add the
+By default, `make publish` requires all seven packages. On Linux, copy the
 macOS archive and its `.sha256` and `.commit` files from the same commit to
-`target/artifacts/` before publishing.
+`target/artifacts/` before publishing. See the [site publishing reference]
+for deployment and recovery.
 
 ## Contributing
 
@@ -94,6 +97,7 @@ use `MIT OR Apache-2.0`.
 [tpm2_cli]: packages/tpm2-cli
 [cd]: packages/tpm2cd/man/man1/tpm2cd.1
 [sh]: packages/tpm2sh/man/man1/tpm2sh.1
+[site publishing reference]: packages/tcg-tpm.github.io/README.md#publishing
 [prs]: https://github.com/puavo-org/tpm2-library/pulls
 [list]: mailto:tpm-protocol@lists.linux.dev
 [subscribe]: mailto:tpm-protocol+subscribe@lists.linux.dev
