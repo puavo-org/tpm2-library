@@ -47,7 +47,7 @@ impl NoEcho {
         let tty = OpenOptions::new().read(true).write(true).open("CONIN$")?;
         let mut original = 0;
         let handle = tty.as_raw_handle();
-        if unsafe { GetConsoleMode(handle, &mut original) } == 0
+        if unsafe { GetConsoleMode(handle, &raw mut original) } == 0
             || unsafe { SetConsoleMode(handle, original & !ENABLE_ECHO_INPUT) } == 0
         {
             return Err(io::Error::last_os_error().into());

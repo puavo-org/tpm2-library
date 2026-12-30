@@ -17,6 +17,7 @@ path = "src/main.rs"
 default = ["openssl"]
 openssl = [
     "tpm2-cli/openssl",
+    "dep:rpassword", "dep:sequoia-openpgp", "rustix/termios", "windows-sys/Win32_System_Console",
     "tpm2-crypto/openssl", "tpm2-device/openssl", "tpm2-policy-language/openssl",
     "tpm2-service/openssl", "tpm2-vtpm/openssl",
 ]
@@ -32,7 +33,6 @@ aws-lc-fips = [
     "tpm2-crypto/aws-lc-fips", "tpm2-device/aws-lc-fips", "tpm2-policy-language/aws-lc-fips",
     "tpm2-service/aws-lc-fips", "tpm2-vtpm/aws-lc-fips",
 ]
-openpgp = ["dep:rpassword", "dep:sequoia-openpgp", "rustix/termios", "windows-sys/Win32_System_Console"]
 selftest = ["dep:rand", "tpm2-service/in-process"]
 
 [dependencies]
@@ -49,7 +49,7 @@ openssl.workspace = true
 openssl-sys = "0.9"
 pem.workspace = true
 rpassword = { version = "8.0", optional = true }
-sequoia-openpgp = { version = "=2.6.0", optional = true, default-features = false, features = ["crypto-openssl"] }
+sequoia-openpgp = { workspace = true, optional = true }
 socket2 = "0.6"
 strum.workspace = true
 tabled = { version = "0.22", default-features = false, features = ["std", "derive", "ansi"] }

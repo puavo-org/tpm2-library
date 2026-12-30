@@ -43,7 +43,7 @@ for platform in "${platforms[@]}"; do
 				fi
 			fi
 			for tool in "$CARGO" "${CARGO_ZIGBUILD:-cargo-zigbuild}" "${ZIG:-zig}" \
-				curl gpg gpgv jq zstd "$LLVM_READOBJ" zip unzip; do
+				"${CLANG_PATH:-clang}" curl gpg gpgv jq zstd "$LLVM_READOBJ" zip unzip; do
 				require_command "$tool"
 			done ;;
 	esac

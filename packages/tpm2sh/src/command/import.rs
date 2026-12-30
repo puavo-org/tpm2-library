@@ -2,7 +2,7 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 // Copyright (c) 2025 Opinsys Oy
 
-#[cfg(feature = "openpgp")]
+#[cfg(feature = "openssl")]
 mod openpgp;
 
 use crate::{
@@ -62,7 +62,7 @@ pub struct Import {
     #[argh(option, short = 'I')]
     pub input: Option<PathBuf>,
 
-    /// full version 4 signing-subkey fingerprint (OpenPGP only)
+    /// full fingerprint of an OpenPGP v4 signing, encryption or authentication subkey
     #[argh(
         option,
         arg_name = "fingerprint",
@@ -70,7 +70,7 @@ pub struct Import {
     )]
     subkey: Option<[u8; 20]>,
 
-    #[cfg(feature = "openpgp")]
+    #[cfg(feature = "openssl")]
     /// prompt for new TPM key authorization (OpenPGP only)
     #[argh(switch)]
     prompt_password: bool,
@@ -97,12 +97,10 @@ enum ImportKeyShape {
     Ecc(TpmEccCurve),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum ImportFormat {
     Pem,
-    OpenPgpArmor,
-    #[cfg(feature = "openpgp")]
-    OpenPgpBinary,
+    OpenPgp,
 }
 
 impl ImportFormat {
@@ -113,11 +111,11 @@ impl ImportFormat {
         if text.starts_with(Self::PRIVATE_ARMOR)
             || text.starts_with(b"-----BEGIN PGP PUBLIC KEY BLOCK-----")
         {
-            return Self::OpenPgpArmor;
+            return Self::OpenPgp;
         }
-        #[cfg(feature = "openpgp")]
-        if Self::starts_with_openpgp_key(input) {
-            return Self::OpenPgpBinary;
+        #[cfg(feature = "openssl")]
+        if tpm2_cli::openpgp::Certificate::starts_with_key(input) {
+            return Self::OpenPgp;
         }
         Self::Pem
     }
@@ -133,10 +131,10 @@ pub(crate) struct PreparedImport<'a> {
 impl Task for Import {
     fn validate(&self) -> Result<()> {
         ensure!(
-            self.subkey.is_none() || cfg!(feature = "openpgp"),
-            "OpenPGP import requires a build with --features openpgp"
+            self.subkey.is_none() || cfg!(feature = "openssl"),
+            "OpenPGP import requires the OpenSSL backend"
         );
-        #[cfg(feature = "openpgp")]
+        #[cfg(feature = "openssl")]
         ensure!(
             !self.prompt_password || self.password.is_none(),
             "--prompt-password and --password cannot be combined"
@@ -251,10 +249,8 @@ impl Import {
     }
 
     fn parse_fingerprint(text: &str) -> Result<[u8; 20], String> {
-        let mut bytes = [0; 20];
-        hex::decode_to_slice(text, &mut bytes)
-            .map_err(|_| "expected a full 40-digit OpenPGP v4 fingerprint".to_owned())?;
-        Ok(bytes)
+        hex::FromHex::from_hex(text)
+            .map_err(|_| "expected a full 40-digit OpenPGP v4 fingerprint".to_owned())
     }
 
     pub(crate) fn prepare(&self) -> Result<PreparedImport<'_>> {
@@ -275,42 +271,42 @@ impl Import {
                     self.subkey.is_none(),
                     "--subkey requires an OpenPGP secret-key backup"
                 );
-                #[cfg(feature = "openpgp")]
+                #[cfg(feature = "openssl")]
                 ensure!(
                     !self.prompt_password,
                     "--prompt-password requires OpenPGP input"
                 );
                 (Self::parse_pem(&input)?, None)
             }
-            #[cfg(feature = "openpgp")]
-            ImportFormat::OpenPgpArmor | ImportFormat::OpenPgpBinary => {
+            #[cfg(feature = "openssl")]
+            ImportFormat::OpenPgp => {
                 ensure!(
                     self.password.is_none(),
                     "use --prompt-password instead of --password for OpenPGP import"
                 );
-                let (key, template) = self.parse_openpgp(&input, format)?;
+                let (key, template) = self.parse_openpgp(&input)?;
                 (key, Some(template))
             }
-            #[cfg(not(feature = "openpgp"))]
-            ImportFormat::OpenPgpArmor => {
-                bail!("OpenPGP import requires a build with --features openpgp")
+            #[cfg(not(feature = "openssl"))]
+            ImportFormat::OpenPgp => {
+                bail!("OpenPGP import requires the OpenSSL backend")
             }
         };
         drop(input);
 
         let (public, mut sensitive) = self.prepare_key(&key, template)?;
         drop(key);
-        #[cfg(feature = "openpgp")]
+        #[cfg(feature = "openssl")]
         let prompted = self
             .prompt_password
             .then(|| Self::prompt_new_password(public.name_alg))
             .transpose()?;
-        #[cfg(feature = "openpgp")]
+        #[cfg(feature = "openssl")]
         let password = prompted
             .as_ref()
             .map(|value| value.as_bytes())
             .or(self.password.as_deref());
-        #[cfg(not(feature = "openpgp"))]
+        #[cfg(not(feature = "openssl"))]
         let password = self.password.as_deref();
         sensitive.auth_value = Tpm2bAuth::try_from(password.unwrap_or_default())?;
         Ok(PreparedImport {
@@ -344,9 +340,9 @@ impl Import {
         key: &PKey<Private>,
         template: Option<TpmPublicTemplate>,
     ) -> Result<(TpmtPublic, Tpm2bSensitive)> {
-        #[cfg(feature = "openpgp")]
+        #[cfg(feature = "openssl")]
         let has_password = self.password.is_some() || self.prompt_password;
-        #[cfg(not(feature = "openpgp"))]
+        #[cfg(not(feature = "openssl"))]
         let has_password = self.password.is_some();
         let resolve = |shape| -> Result<_> {
             let template = match template {

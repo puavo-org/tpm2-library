@@ -7,6 +7,8 @@
 #![deny(clippy::all, clippy::pedantic)]
 
 mod device;
+#[cfg(feature = "openssl")]
+pub mod openpgp;
 mod primary;
 #[cfg(windows)]
 #[path = "host/windows/storage.rs"]

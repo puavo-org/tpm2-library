@@ -66,6 +66,14 @@ ln -s libssl.dll.a "$repo/lib/ssl.lib"
 export OPENSSL_INCLUDE_DIR=$work/$repo/include OPENSSL_LIB_DIR=$work/$repo/lib OPENSSL_STATIC=0
 export "CFLAGS_${target//-/_}=-I$OPENSSL_INCLUDE_DIR"
 
+clang_dir=$("${CLANG_PATH:-clang}" -print-resource-dir)
+mingw_dirs=$("$CARGO_ZIGBUILD_ZIG_PATH" libc -includes -target "$arch-windows-gnu")
+bindgen_args="--target=$arch-pc-windows-gnu -isystem \"$clang_dir/include\""
+while IFS= read -r dir; do
+	bindgen_args+=" -isystem \"$dir\""
+done <<< "$mingw_dirs"
+export BINDGEN_EXTRA_CLANG_ARGS="$bindgen_args ${BINDGEN_EXTRA_CLANG_ARGS:-}"
+
 bundle=$work/tpm2sh
 mkdir "$bundle"
 cp "$repo/share/licenses/openssl/LICENSE" "$bundle/LICENSE-OpenSSL.txt"

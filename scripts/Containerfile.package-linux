@@ -11,7 +11,7 @@ RUN set -eu; \
         *) echo "unsupported package architecture: $PACKAGE_ARCH" >&2; exit 1 ;; \
     esac; \
     native_arch=$(dpkg --print-architecture); \
-    set -- build-essential ca-certificates cmake curl jq \
+    set -- build-essential ca-certificates cmake curl jq libclang-dev \
         "libssl-dev:$PACKAGE_ARCH" mold pkg-config squashfs-tools; \
     if [ "$native_arch" != "$PACKAGE_ARCH" ]; then \
         dpkg --add-architecture "$PACKAGE_ARCH"; \

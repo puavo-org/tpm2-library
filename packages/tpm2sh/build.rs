@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-#[cfg(all(
-    feature = "openpgp",
-    any(not(feature = "openssl"), feature = "aws-lc", feature = "aws-lc-fips")
-))]
-compile_error!("the openpgp feature requires the openssl backend without aws-lc or aws-lc-fips");
 use std::{env, path::Path};
 
 fn main() {

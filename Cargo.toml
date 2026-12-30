@@ -27,6 +27,7 @@ hex = "0.4"
 log = "0.4"
 openssl = "0.10.82"
 pem = "4.0"
+sequoia-openpgp = { version = "=2.6.0", default-features = false, features = ["crypto-openssl"] }
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3.10"
 thiserror = "2"
