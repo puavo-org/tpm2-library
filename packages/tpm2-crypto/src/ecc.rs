@@ -329,6 +329,18 @@ impl TpmEccExternalKey {
         self.ecdh(TpmHash::Sha256, seed, b"IDENTITY")
     }
 
+    /// Derives a SHA-256 session salt and returns the ephemeral public point
+    /// for `TPM2_StartAuthSession`.
+    ///
+    /// # Errors
+    /// Returns an error if key agreement, derivation or TPM encoding fails.
+    pub fn session_salt(
+        &self,
+        salt: &mut [u8; 32],
+    ) -> Result<Tpm2bEncryptedSecret, TpmCryptoError> {
+        self.ecdh(TpmHash::Sha256, salt, b"SECRET")
+    }
+
     fn encrypted_secret(ephemeral: &TpmsEccPoint) -> Result<Tpm2bEncryptedSecret, TpmCryptoError> {
         let mut point_bytes = [0; TpmsEccPoint::SIZE];
         let mut writer = TpmWriter::new(&mut point_bytes);

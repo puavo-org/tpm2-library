@@ -35,13 +35,12 @@
 //! fields to retain before sending another command. Trace logs contain only
 //! command names and lengths.
 //!
-//! Authorize a command with [`TpmPassword`] or [`TpmPolicySession`] through
-//! [`TpmDevice::transmit_authorized`], or with [`TpmHmacSession`] and
-//! [`TpmHmacAuth`] through [`TpmDevice::transmit_authorized_with`].
+//! Use [`TpmDevice::transmit_authorized`] for [`TpmPassword`] or an unsalted
+//! [`TpmPolicySession`]. Use [`TpmDevice::transmit_authorized_with`] for
+//! [`TpmHmacSession`] with [`TpmHmacAuth`] or a salted policy with a Name slice.
 //! [`TpmDevice::transmit_with_policy`] authorizes a second handle with a policy
-//! session. Supply trusted object and NV index Names in handle order and repeat
-//! a Name for a repeated handle. The device derives PCR, hierarchy and session
-//! Names from their handles. A verified response advances the session nonce.
+//! session. Follow the handle order and omissions in [`TpmHmacAuth::names`]
+//! for both HMAC and policy sessions. A verified response advances the nonce.
 //! Release a session with [`TpmSession::flush`].
 //!
 //! # Read random bytes
@@ -75,7 +74,9 @@ use log::{debug, trace};
 use openssl::{error::ErrorStack, rand::rand_bytes};
 use std::{cell::RefCell, marker::PhantomData, mem::MaybeUninit, rc::Rc};
 
-use tpm2_crypto::{TpmCryptoError, TpmHash};
+use tpm2_crypto::{
+    TpmCryptoError, TpmEccExternalKey, TpmEllipticCurve, TpmHash, TpmPublicTemplate,
+};
 use tpm2_protocol::{
     TpmError, TpmUnmarshal, TpmWriter,
     basic::{TpmHandle, TpmUint32},
@@ -85,7 +86,7 @@ use tpm2_protocol::{
         TpmEccCurve, TpmHt, TpmPt, TpmRc, TpmRcBase, TpmRh, TpmSe, TpmSt, TpmaSession,
         TpmlTaggedTpmProperty, TpmsAlgProperty, TpmsAuthCommand, TpmsAuthResponse,
         TpmsCapabilityData, TpmsContext, TpmsPcrSelect, TpmsPcrSelection, TpmtPublic,
-        TpmtSymDefObject, TpmuCapabilities,
+        TpmtSymDefObject, TpmuCapabilities, TpmuSymKeyBits, TpmuSymMode,
     },
     frame::{
         TpmAuthCommands, TpmCommandValue as TpmCommand, TpmContextLoadCommand,
@@ -142,8 +143,12 @@ pub enum TpmDeviceError {
     #[error("invalid random session hierarchy: {0:?}")]
     InvalidRandomBinding(TpmRh),
 
-    /// Bound or salted HMAC sessions need additional key material.
-    #[error("HMAC authorization requires an unbound, unsalted session")]
+    /// The salt key must be a persistent P-256 storage parent with a SHA-256 Name.
+    #[error("expected a persistent P-256 SHA-256 storage parent")]
+    InvalidSaltKey,
+
+    /// The HMAC builder cannot derive a key from binding or encrypted salt alone.
+    #[error("HMAC session builder requires an unbound, unsalted session")]
     UnsupportedHmacSession,
 
     /// An I/O error occurred when accessing the TPM device.
@@ -288,7 +293,7 @@ impl TpmDevice {
     /// Transmits a command with one authorization and checks its response.
     ///
     /// # Errors
-    /// Returns an error if preparation, transmission or response validation fails.
+    /// See [`Self::transmit_authorized_with`].
     pub fn transmit_authorized<C: TpmFrame>(
         &mut self,
         command: &C,
@@ -875,10 +880,14 @@ impl<'a> TpmAuthorizationResponse<'a> {
         ))
     }
 
-    fn check_session(&self, session: &impl TpmSession) -> Result<(), TpmDeviceError> {
+    fn check_session(
+        &self,
+        session: &TpmSessionState,
+        attributes: TpmaSession,
+    ) -> Result<(), TpmDeviceError> {
         if self.auth.nonce.is_empty()
-            || self.auth.nonce.len() != session.nonce_tpm().len()
-            || self.auth.session_attributes != session.attributes()
+            || self.auth.nonce.len() != session.nonce_tpm.len()
+            || self.auth.session_attributes != attributes
         {
             return Err(TpmDeviceError::InvalidAuthorization(self.cc));
         }
@@ -996,7 +1005,8 @@ impl<S> TpmSessionBuilder<S> {
         self
     }
 
-    /// Supplies an encrypted salt. HMAC sessions must be unsalted.
+    /// Supplies a wire salt only. For authorization, use the session's
+    /// `open_salted` constructor so it can also derive the session key.
     #[must_use]
     pub fn with_encrypted_salt(mut self, salt: Tpm2bEncryptedSecret) -> Self {
         self.encrypted_salt = salt;
@@ -1048,6 +1058,75 @@ impl<S> TpmSessionBuilder<S> {
             nonce_tpm,
         })
     }
+
+    fn start_keyed(
+        self,
+        device: &mut TpmDevice,
+        session_type: TpmSe,
+        secret: &[u8],
+    ) -> Result<(TpmSessionState, Tpm2bAuth), TpmDeviceError> {
+        let nonce = TpmSessionState::generate_nonce(TpmAlgId::Sha256)?;
+        let mut key = Tpm2bAuth::try_from(&[0; 32][..]).map_err(TpmDeviceError::Marshal)?;
+        let state = self
+            .with_auth_hash(TpmAlgId::Sha256)
+            .with_nonce_caller(nonce)
+            .start(device, session_type)?;
+        let expected = if session_type == TpmSe::Hmac {
+            TpmHt::HmacSession
+        } else {
+            TpmHt::PolicySession
+        };
+        let invalid = TpmDeviceError::InvalidAuthorization(TpmCc::StartAuthSession);
+        if TpmHt::from_handle(state.handle.value()) != Some(expected) {
+            return Err(invalid);
+        }
+        if state.nonce_tpm.len() != nonce.len() {
+            device.flush_context(state.handle)?;
+            return Err(invalid);
+        }
+        if let Err(err) = TpmHash::Sha256.kdfa_into(
+            secret,
+            b"ATH",
+            state.nonce_tpm.as_ref(),
+            nonce.as_ref(),
+            256,
+            key.as_mut(),
+        ) {
+            device.flush_context(state.handle)?;
+            return Err(err.into());
+        }
+        Ok((state, key))
+    }
+
+    fn start_salted(
+        self,
+        device: &mut TpmDevice,
+        session_type: TpmSe,
+        handle: TpmHandle,
+        public: &TpmtPublic,
+    ) -> Result<(TpmSessionState, Tpm2bAuth), TpmDeviceError> {
+        let parent = TpmEccExternalKey::try_from(public)?;
+        if TpmHt::from_handle(handle.value()) != Some(TpmHt::Persistent)
+            || public.name_alg != TpmAlgId::Sha256
+            || parent.curve() != TpmEllipticCurve::NistP256
+            || !TpmPublicTemplate::try_from(public)?.is_storage_parent()
+        {
+            return Err(TpmDeviceError::InvalidSaltKey);
+        }
+        let mut salt = Zeroizing::new([0; 32]);
+        let encrypted = parent.session_salt(&mut salt)?;
+        self.with_tpm_key(handle)
+            .with_encrypted_salt(encrypted)
+            .start_keyed(device, session_type, &salt[..])
+    }
+
+    fn with_aes_cfb(self) -> Self {
+        self.with_symmetric(TpmtSymDefObject {
+            algorithm: TpmAlgId::Aes,
+            key_bits: TpmuSymKeyBits::Aes(128.into()),
+            mode: TpmuSymMode::Aes(TpmAlgId::Cfb),
+        })
+    }
 }
 
 impl TpmPolicySessionBuilder {
@@ -1056,7 +1135,13 @@ impl TpmPolicySessionBuilder {
     /// # Errors
     /// Returns an error if nonce generation or `TPM2_StartAuthSession` fails.
     pub fn open(self, device: &mut TpmDevice) -> Result<TpmPolicySession, TpmDeviceError> {
-        self.start(device, TpmSe::Policy).map(TpmPolicySession)
+        let key = if self.tpm_key.value() == TpmRh::Null.value() && self.encrypted_salt.is_empty() {
+            PolicyKey::Unsalted
+        } else {
+            PolicyKey::External
+        };
+        let state = self.start(device, TpmSe::Policy)?;
+        Ok(TpmPolicySession { state, key })
     }
 
     /// Opens a trial session for computing a policy digest without authorization.
@@ -1080,7 +1165,10 @@ impl TpmHmacSessionBuilder {
         {
             return Err(TpmDeviceError::UnsupportedHmacSession);
         }
-        self.start(device, TpmSe::Hmac).map(TpmHmacSession)
+        Ok(TpmHmacSession {
+            state: self.start(device, TpmSe::Hmac)?,
+            key: Tpm2bAuth::default(),
+        })
     }
 }
 
@@ -1143,11 +1231,14 @@ pub trait TpmSession {
 /// An active HMAC session.
 #[derive(Debug)]
 #[must_use = "flush the session when it is no longer needed"]
-pub struct TpmHmacSession(TpmSessionState);
+pub struct TpmHmacSession {
+    state: TpmSessionState,
+    key: Tpm2bAuth,
+}
 
 impl TpmSession for TpmHmacSession {
     fn state(&self) -> &TpmSessionState {
-        &self.0
+        &self.state
     }
 }
 
@@ -1157,21 +1248,57 @@ impl TpmHmacSession {
     pub fn builder() -> TpmHmacSessionBuilder {
         TpmHmacSessionBuilder::new()
     }
+
+    /// Opens an unbound SHA-256 HMAC session with AES-128-CFB support.
+    /// Supply the trusted public area of the persistent P-256 storage parent.
+    ///
+    /// # Errors
+    /// Returns an error if the parent is unsuitable, session creation fails,
+    /// or the session key cannot be derived.
+    pub fn open_salted(
+        device: &mut TpmDevice,
+        handle: TpmHandle,
+        public: &TpmtPublic,
+    ) -> Result<Self, TpmDeviceError> {
+        let (state, key) =
+            Self::builder()
+                .with_aes_cfb()
+                .start_salted(device, TpmSe::Hmac, handle, public)?;
+        Ok(Self { state, key })
+    }
 }
 
 /// An active policy session.
 #[derive(Debug)]
 #[must_use = "flush the session when it is no longer needed"]
-pub struct TpmPolicySession(TpmSessionState);
+pub struct TpmPolicySession {
+    state: TpmSessionState,
+    key: PolicyKey,
+}
+
+#[derive(Debug)]
+enum PolicyKey {
+    Unsalted,
+    // The builder received an encrypted salt but not the shared secret.
+    External,
+    Salted(Tpm2bAuth),
+}
 
 impl TpmSession for TpmPolicySession {
     fn state(&self) -> &TpmSessionState {
-        &self.0
+        &self.state
     }
 }
 
 impl TpmAuthorization for TpmPolicySession {
-    fn prepare(&mut self, _: &impl TpmFrame, (): &()) -> Result<TpmsAuthCommand, TpmDeviceError> {
+    fn prepare(
+        &mut self,
+        command: &impl TpmFrame,
+        (): &(),
+    ) -> Result<TpmsAuthCommand, TpmDeviceError> {
+        if !matches!(self.key, PolicyKey::Unsalted) {
+            return Err(TpmDeviceError::InvalidAuthorization(command.cc()));
+        }
         Ok(TpmsAuthCommand {
             session_handle: self.handle(),
             nonce: TpmSessionState::generate_nonce(self.hash_alg())?,
@@ -1185,11 +1312,11 @@ impl TpmAuthorization for TpmPolicySession {
         response: &TpmAuthorizationResponse<'_>,
         (): &(),
     ) -> Result<(), TpmDeviceError> {
-        response.check_session(self)?;
-        if !response.auth.hmac.is_empty() {
+        response.check_session(&self.state, self.attributes())?;
+        if !matches!(self.key, PolicyKey::Unsalted) || !response.auth.hmac.is_empty() {
             return Err(TpmDeviceError::InvalidAuthorization(response.cc));
         }
-        self.0.nonce_tpm = response.auth.nonce;
+        self.state.nonce_tpm = response.auth.nonce;
         Ok(())
     }
 }
@@ -1199,6 +1326,26 @@ impl TpmPolicySession {
     #[must_use]
     pub fn builder() -> TpmPolicySessionBuilder {
         TpmPolicySessionBuilder::new()
+    }
+
+    /// Opens an unbound SHA-256 policy session salted by a trusted persistent
+    /// P-256 storage parent. For the final command, pass `&names` to
+    /// [`TpmDevice::transmit_authorized_with`], where `names: &[Tpm2bName]`.
+    /// The policy must not require a password or authorization value.
+    ///
+    /// # Errors
+    /// Returns an error if the parent is unsuitable, session creation fails,
+    /// or the session key cannot be derived.
+    pub fn open_salted(
+        device: &mut TpmDevice,
+        handle: TpmHandle,
+        public: &TpmtPublic,
+    ) -> Result<Self, TpmDeviceError> {
+        let (state, key) = Self::builder().start_salted(device, TpmSe::Policy, handle, public)?;
+        Ok(Self {
+            state,
+            key: PolicyKey::Salted(key),
+        })
     }
 
     /// Applies a list of policy commands to this session.
@@ -1216,7 +1363,7 @@ impl TpmPolicySession {
         device: &mut TpmDevice,
         commands: impl IntoIterator<Item = (TpmCommand, TpmAuthCommands)>,
     ) -> Result<(), TpmDeviceError> {
-        self.0.run_policy(device, commands)
+        self.state.run_policy(device, commands)
     }
 }
 
@@ -1235,7 +1382,7 @@ impl TpmSession for TpmTrialSession {
 }
 
 impl TpmTrialSession {
-    /// Applies policy commands as in [`TpmPolicySession::run`].
+    /// Applies policy commands to this trial session.
     ///
     /// # Errors
     ///

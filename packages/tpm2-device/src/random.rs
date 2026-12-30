@@ -6,44 +6,31 @@ use crate::{
     TpmSessionState,
 };
 use openssl::symm::{Cipher, decrypt};
-use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
     basic::Tpm2b,
     constant::MAX_DIGEST_SIZE,
-    data::{
-        Tpm2bAuth, TpmAlgId, TpmCc, TpmRh, TpmSe, TpmaSession, TpmtSymDefObject, TpmuSymKeyBits,
-        TpmuSymMode,
-    },
+    data::{Tpm2bAuth, TpmCc, TpmRh, TpmSe, TpmaSession},
     frame::TpmGetRandomCommand,
 };
 use zeroize::{Zeroize, Zeroizing};
 
-struct RandomSession<'a> {
-    session: &'a mut TpmHmacSession,
-    key: Zeroizing<[u8; 32]>,
-}
-
-impl RandomSession<'_> {
-    fn read(
+impl TpmHmacSession {
+    fn read_random(
         &mut self,
         device: &mut TpmDevice,
         command: TpmGetRandomCommand,
     ) -> Result<Zeroizing<Vec<u8>>, TpmDeviceError> {
-        let auth = self.session.prepare_hmac(&command, &self.key[..], &[])?;
+        let nonce = TpmSessionState::generate_nonce(self.hash_alg())?;
+        let auth = self
+            .state
+            .prepare_hmac(&command, &self.key, &[], nonce, self.attributes())?;
         let response = device.transmit(&command, std::slice::from_ref(&auth))?;
         let reply = TpmAuthorizationResponse::new(TpmCc::GetRandom, response, &auth.nonce)?;
-        self.session.finish_hmac(&reply, &self.key[..])?;
+        self.state
+            .finish_hmac(&reply, &self.key, self.attributes())?;
         let encrypted =
             Tpm2b::<MAX_DIGEST_SIZE>::cast(reply.parameters).map_err(TpmDeviceError::Unmarshal)?;
-        let mut material = Zeroizing::new([0; 32]);
-        TpmHash::Sha256.kdfa_into(
-            &self.key[..],
-            b"CFB",
-            reply.auth.nonce.as_ref(),
-            auth.nonce.as_ref(),
-            256,
-            &mut material[..],
-        )?;
+        let material = Self::cfb_material(&self.key, &reply.auth.nonce, &auth.nonce)?;
         let (key, iv) = material.split_at(16);
         Ok(Zeroizing::new(decrypt(
             Cipher::aes_128_cfb128(),
@@ -95,49 +82,20 @@ impl TpmDevice {
             return Err(TpmDeviceError::InvalidRandomBinding(hierarchy));
         }
         TpmHmacSession::check_auth_value(auth)?;
-        let nonce = TpmSessionState::generate_nonce(TpmAlgId::Sha256)?;
-        let mut state = TpmHmacSession::builder()
+        let (mut state, key) = TpmHmacSession::builder()
             .with_bind(hierarchy.value().into())
-            .with_auth_hash(TpmAlgId::Sha256)
-            .with_nonce_caller(nonce)
-            .with_symmetric(TpmtSymDefObject {
-                algorithm: TpmAlgId::Aes,
-                key_bits: TpmuSymKeyBits::Aes(128.into()),
-                mode: TpmuSymMode::Aes(TpmAlgId::Cfb),
-            })
-            .start(self, TpmSe::Hmac)?;
+            .with_aes_cfb()
+            .start_keyed(self, TpmSe::Hmac, auth)?;
         state.attributes |= TpmaSession::ENCRYPT;
-        let mut session = TpmHmacSession(state);
-        let result = (|| {
-            if session.nonce_tpm().len() != nonce.len() {
-                return Err(TpmDeviceError::InvalidAuthorization(
-                    TpmCc::StartAuthSession,
-                ));
-            }
-            let mut key = Zeroizing::new([0; 32]);
-            TpmHash::Sha256.kdfa_into(
-                auth.as_ref(),
-                b"ATH",
-                session.nonce_tpm().as_ref(),
-                nonce.as_ref(),
-                256,
-                &mut key[..],
-            )?;
-            self.random_fill(
-                output,
-                Some(RandomSession {
-                    session: &mut session,
-                    key,
-                }),
-            )
-        })();
+        let mut session = TpmHmacSession { state, key };
+        let result = self.random_fill(output, Some(&mut session));
         result.and(session.flush(self))
     }
 
     fn random_fill(
         &mut self,
         mut output: &mut [u8],
-        mut bound: Option<RandomSession<'_>>,
+        mut bound: Option<&mut TpmHmacSession>,
     ) -> Result<(), TpmDeviceError> {
         while !output.is_empty() {
             let requested = output.len().min(MAX_DIGEST_SIZE);
@@ -149,7 +107,7 @@ impl TpmDevice {
             };
             let decrypted;
             let bytes = if let Some(session) = &mut bound {
-                decrypted = session.read(self, command)?;
+                decrypted = session.read_random(self, command)?;
                 decrypted.as_slice()
             } else {
                 let response = self.transmit(&command, Self::NO_SESSIONS)?;
