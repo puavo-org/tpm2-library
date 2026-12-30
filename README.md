@@ -77,10 +77,10 @@ later to run. The macOS build uses OpenSSL 3 from `OPENSSL_DIR` or Homebrew.
 From a clean checkout of `main`, `make release VERSION=X.Y.Z` bumps the
 workspace version if needed, runs validation and signs a local tag.
 
-By default, `make publish` requires all seven packages. On Linux, copy the
-macOS archive and its `.sha256` and `.commit` files from the same commit to
-`target/artifacts/` before publishing. See the [site publishing reference]
-for deployment and recovery.
+By default, `make publish` requires packages for all release platforms.
+When publishing from Linux, copy the macOS archive and its `.sha256` and
+`.commit` files from the same commit to `target/artifacts/`. Follow the
+[site publishing reference] for deployment and recovery.
 
 ## Contributing
 

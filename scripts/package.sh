@@ -51,10 +51,7 @@ done
 
 commit=$(git rev-parse HEAD)
 status=$(git status --porcelain --untracked-files=normal)
-if [[ -n $status ]]; then
-	echo 'Commit changes before packaging: packages are built from HEAD.' >&2
-	exit 1
-fi
+[[ -z $status ]] || die 'Working directory is not clean.'
 mkdir -p target/artifacts
 work=$(mktemp -d "$PWD/target/package.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT

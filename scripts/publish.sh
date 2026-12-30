@@ -15,10 +15,10 @@ CARGO=${CARGO:-cargo}
 for tool in git shasum cmp mktemp jq "$GH" "$CARGO"; do
 	require_command "$tool"
 done
-[[ ${GH_REPO:-} =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]] || die 'Set GH_REPO=OWNER/REPO.'
+[[ $GH_REPO =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]] || die 'Invalid GH_REPO (expected OWNER/REPO).'
 cd "$(git rev-parse --show-toplevel)"
 status=$(git status --porcelain)
-[[ -z $status ]] || die 'Publish from a clean checkout.'
+[[ -z $status ]] || die 'Working directory is not clean.'
 package=$("$CARGO" pkgid --locked -p tpm2sh)
 version=${1:-${package##*[@#]}}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $version == "${package##*[@#]}" ]] ||
@@ -30,7 +30,7 @@ commit=$(git rev-parse "$ref^{commit}")
 git merge-base --is-ancestor "$commit" HEAD || die "HEAD must contain tag $version."
 
 require_tagged_head() {
-	[[ $commit == "$(git rev-parse HEAD)" ]] || die "Check out tag $version first."
+	[[ $commit == "$(git rev-parse HEAD)" ]] || die "HEAD does not match tag $version."
 }
 
 source scripts/platforms.sh publish
@@ -48,13 +48,13 @@ for platform in "${platforms[@]}"; do
 		fi
 		missing_count=$((missing_count + 1))
 		if [[ $platform == darwin-arm64 && $(uname -sm) != 'Darwin arm64' ]]; then
-			die "Build $path on Apple Silicon and copy it, its .sha256 and its .commit here."
+			die "Missing $path; building it requires Apple Silicon."
 		fi
 	done
 	if ((missing_count == ${#files[@]})); then
 		missing_platforms+=("$platform")
 	elif ((missing_count)); then
-		die "Incomplete set for $platform; inspect it before running make package PLATFORMS=$platform."
+		die "Incomplete package set for $platform."
 	fi
 done
 if ((${#missing_platforms[@]})); then
@@ -67,7 +67,7 @@ assets=()
 for file in "${artifacts[@]}"; do
 	for name in "$file" "$file.sha256" "$file.commit"; do
 		src=target/artifacts/$name
-		[[ -s $src && -f $src && ! -L $src ]] || die "Missing or invalid $src; run make package."
+		[[ -s $src && -f $src && ! -L $src ]] || die "Missing or invalid $src."
 		cp "$src" "$work/"
 		assets+=("$name")
 	done
@@ -140,7 +140,7 @@ publish_site() {
 	case $result in
 		success) printf 'Site already published for %s.\n' "$version"; return ;;
 		failure) ;;
-		*) die "Check https://github.com/$GH_REPO/actions/runs/$run before retrying." ;;
+		*) die "Site workflow: $result (https://github.com/$GH_REPO/actions/runs/$run)" ;;
 	esac
 	"$GH" run view "$run" --repo "$GH_REPO" --json jobs | jq -e '
 		any(.jobs[]; .name == "build" and .conclusion == "success") and
@@ -191,7 +191,7 @@ if [[ -n $missing ]]; then
 	while IFS= read -r name; do upload+=("$work/$name"); done <<< "$missing"
 	"$GH" release upload "$version" --repo "$GH_REPO" "${upload[@]}"
 	check_release draft
-	jq -e '.missing | length == 0' "$work/release.json" >/dev/null || die 'Incomplete draft; rerun make publish.'
+	jq -e '.missing | length == 0' "$work/release.json" >/dev/null || die 'Incomplete draft.'
 fi
 check_tag
 require_tagged_head
