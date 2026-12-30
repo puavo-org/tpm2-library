@@ -8,9 +8,6 @@ On shared Linux hosts, use the [isolated reader][reader].
 
 ## OpenPGP request path
 
-`tpm2cd` connects to `vpcd` over loopback. Private-key operations go to the
-TPM; the daemon does not expose a FIDO2 transport.
-
 ```mermaid
 flowchart TB
     accTitle: OpenPGP requests through tpm2cd
@@ -32,7 +29,7 @@ flowchart TB
     end
 
     gpg --> reader
-    reader -->|OpenPGP APDUs| serve
+    reader -->|OpenPGP APDUs over loopback| serve
     device --> tpm
 ```
 

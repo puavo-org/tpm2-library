@@ -25,13 +25,3 @@ tpm2-device.workspace = true
 tpm2-protocol.workspace = true
 tpm2-tpmkey.workspace = true
 zeroize.workspace = true
-
-[target.'cfg(any(unix, windows))'.dependencies]
-cbor-smol = "0.5"
-cosey = "0.4"
-ctap-types = "0.6"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1", features = ["fs", "process"] }
