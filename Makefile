@@ -13,7 +13,8 @@ CONTAINER ?= $(if $(filter Darwin,$(shell uname -s)),container,docker)
 PLATFORMS ?=
 INSTALL ?= install
 
-.PHONY: all help check ci clippy package publish update install uninstall clean
+.PHONY: all help check ci clippy package release publish update
+.PHONY: install uninstall clean
 
 all: ## Build the workspace
 	$(CARGO) build
@@ -35,6 +36,9 @@ export CARGO CARGO_ZIGBUILD ZIG CONTAINER PLATFORMS CI_PACKAGE
 
 package: ## Build Linux and Windows packages, plus macOS on Apple Silicon
 	./scripts/package.sh
+
+release: ## Validate and sign a local tag (VERSION=X.Y.Z)
+	./scripts/release.sh "$$VERSION"
 
 publish: ## Build missing packages and publish verified artifacts to GitHub
 	GH="$(GH)" ./scripts/publish.sh "$$VERSION"

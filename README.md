@@ -74,6 +74,9 @@ x64 and ARM64, and the macOS ARM64 archive on Apple Silicon. Linux packages
 require Docker BuildKit or Apple `container` to build and glibc 2.36 or
 later to run. The macOS build uses OpenSSL 3 from `OPENSSL_DIR` or Homebrew.
 
+From a clean checkout of `main`, `make release VERSION=X.Y.Z` bumps the
+workspace version if needed, runs validation and signs a local tag.
+
 By default, `make publish` requires all seven packages. On Linux, copy the
 macOS archive and its `.sha256` and `.commit` files from the same commit to
 `target/artifacts/` before publishing. See the [site publishing reference]

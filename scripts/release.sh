@@ -12,64 +12,61 @@ man_pages=(
 )
 release_files=(Cargo.toml Cargo.lock "${man_pages[@]}")
 
-committed=0
-signing_check_tag=""
-
-cleanup() {
-	local status=$?
-
-	if [[ -n "$signing_check_tag" ]] \
-		&& git rev-parse --verify --quiet "refs/tags/$signing_check_tag" >/dev/null; then
-		git tag -d "$signing_check_tag" >/dev/null 2>&1 || true
-	fi
-	if (( status != 0 && !committed )); then
-		git restore --staged -- "${release_files[@]}" 2>/dev/null || true
-		git restore -- "${release_files[@]}" 2>/dev/null || true
-	fi
-	return "$status"
+require_clean_tree() {
+	local status
+	status=$(git status --porcelain --untracked-files=normal)
+	[[ -z $status ]] || die 'working directory is not clean'
 }
 
-next_ver="${1:-}"
-[[ -n "$next_ver" ]] || die "usage: scripts/release.sh <next-version>"
-[[ "$next_ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid version: $next_ver"
+version_gt() {
+	[[ $1 != "$2" && $(printf '%s\n' "$1" "$2" | sort -V | tail -n 1) == "$1" ]]
+}
 
-repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" \
-	|| die "not inside a Git repository"
-cd "$repo_root"
+next_ver=${1:-}
+version_pattern='^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$'
+[[ -n $next_ver ]] || die 'usage: make release VERSION=X.Y.Z'
+[[ $next_ver =~ $version_pattern ]] || die "invalid version: $next_ver"
 
-branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null)" \
-	|| die "HEAD is detached; check out a branch before releasing"
-[[ "$branch" == "main" ]] || die "release from main (on $branch)"
-[[ -z "$(git status --porcelain)" ]] \
-	|| die "working directory is not clean"
-[[ -z "$(git tag -l "$next_ver")" ]] \
-	|| die "tag $next_ver already exists"
+CARGO=${CARGO:-cargo}
+for tool in git "$CARGO" python3 awk sort tail; do
+	require_command "$tool"
+done
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+[[ $(git symbolic-ref --quiet HEAD) == refs/heads/main ]] || die 'release requires main'
+[[ $(git rev-parse --is-shallow-repository) == false ]] || die 'shallow repository'
+require_clean_tree
+head=$(git rev-parse HEAD)
+existing=$(git tag -l "$next_ver")
+[[ -z $existing ]] || die "tag $next_ver already exists"
+
+cur_ver=$(awk -F '"' '/^version = "/ { print $2; exit }' Cargo.toml)
+[[ $cur_ver =~ $version_pattern ]] || die 'invalid workspace version in Cargo.toml'
+previous=$(git tag --merged HEAD --sort=-v:refname --list '[0-9]*.[0-9]*.[0-9]*' |
+	awk -v pattern="$version_pattern" '!found && $0 ~ pattern { print; found = 1 }')
+if [[ -n $previous ]]; then
+	version_gt "$next_ver" "$previous" || die "$next_ver is not greater than $previous"
+	[[ $next_ver == "$cur_ver" ]] || version_gt "$next_ver" "$cur_ver" \
+		|| die "$next_ver is less than workspace version $cur_ver"
+	log=$(git log --no-merges --format='- %s (%an)' "refs/tags/$previous..$head" --)
+	[[ -n $log ]] || die 'no changes since the previous release'
+else
+	[[ $next_ver == "$cur_ver" ]] || die "first release must match workspace version $cur_ver"
+	log='- Initial release'
+fi
 
 signing_check_tag="tpm2-library-signing-check-$next_ver-$$"
-[[ -z "$(git tag -l "$signing_check_tag")" ]] \
-	|| die "temporary signing-check tag already exists: $signing_check_tag"
-trap cleanup EXIT
-git tag -s "$signing_check_tag" -m "tpm2-library release signing check" \
-	|| die "cannot sign release tags; renew or configure the Git signing key"
+git tag -s "$signing_check_tag" -m 'tpm2-library release signing check' \
+	|| die 'cannot sign release tags'
 git tag -d "$signing_check_tag" >/dev/null
-signing_check_tag=""
 
-cur_ver="$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' Cargo.toml | head -1)"
-[[ -n "$cur_ver" ]] || die "cannot find version in Cargo.toml"
-
-log="$(git log --first-parent --format='- %s (%an)' --no-merges "$cur_ver"..HEAD 2>/dev/null || true)"
-if [[ -z "$log" ]]; then
-	log="$(git log --first-parent --format='- %s (%an)' --no-merges HEAD)"
-fi
-[[ -n "$log" ]] || log='- No source changes.'
-
-python3 - "$cur_ver" "$next_ver" "${man_pages[@]}" <<'PY'
+if [[ $next_ver != "$cur_ver" ]]; then
+	trap 'git restore -- "${release_files[@]}"' EXIT
+	python3 - "$cur_ver" "$next_ver" "${man_pages[@]}" <<'PY'
 import pathlib, re, sys
 from datetime import date
 
-cur_ver, next_ver = sys.argv[1], sys.argv[2]
-if tuple(map(int, next_ver.split("."))) <= tuple(map(int, cur_ver.split("."))):
-    raise SystemExit(f"{next_ver} is not greater than current {cur_ver}")
+cur_ver, next_ver = sys.argv[1:3]
 path = pathlib.Path("Cargo.toml")
 text = path.read_text()
 new, n = re.subn(
@@ -110,19 +107,25 @@ for path, text in updates.items():
     path.write_text(text)
 PY
 
-cargo metadata --format-version 1 >/dev/null
+	"$CARGO" update --workspace --offline --quiet
+fi
 grep -A2 '^name = "tpm2-protocol"' Cargo.lock | grep -Fx "version = \"$next_ver\"" >/dev/null \
-	|| die "failed to update version in Cargo.lock"
+	|| die "wrong version in Cargo.lock"
+for page in "${man_pages[@]}"; do
+	grep -Fq "\"$(basename "$page" .1) $next_ver\"" "$page" || die "wrong version in $page"
+done
 
-CARGO="${CARGO:-cargo}" ./scripts/ci.sh
-
-git add -- "${release_files[@]}"
-git commit -s -m "Bump the version to $next_ver"
-committed=1
+CI_PACKAGE=0 ./scripts/ci.sh
+[[ $(git symbolic-ref --quiet HEAD) == refs/heads/main && $(git rev-parse HEAD) == "$head" ]] \
+	|| die 'HEAD changed during validation'
+if [[ $next_ver != "$cur_ver" ]]; then
+	git commit -s -q -m "Bump the version to $next_ver" -- "${release_files[@]}"
+	trap - EXIT
+fi
+require_clean_tree
 
 sob="Signed-off-by: $(git config user.name) <$(git config user.email)>"
-release_notes="$(git rev-parse --git-path "tpm2-library-$next_ver-tag-message.txt")"
-cat >"$release_notes" <<EOF
+git tag -s "$next_ver" -F - <<EOF
 tpm2-library $next_ver
 
 $log
@@ -130,8 +133,4 @@ $log
 $sob
 EOF
 
-git tag -s "$next_ver" -F "$release_notes"
-
 printf 'tagged %s\n' "$next_ver"
-printf 'push the commit and tag, then publish crates from the bottom of the graph\n'
-printf 'and release the tpm2sh and tpm2cd artifacts:\n  make package\n  make publish\n'
