@@ -75,7 +75,7 @@ use openssl::{error::ErrorStack, rand::rand_bytes};
 use std::{cell::RefCell, marker::PhantomData, mem::MaybeUninit, rc::Rc};
 
 use tpm2_crypto::{
-    TpmCryptoError, TpmEccExternalKey, TpmEllipticCurve, TpmHash, TpmPublicTemplate,
+    TpmCryptoError, TpmEccExternalKey, TpmEllipticCurve, TpmHash, TpmPublicArea, TpmPublicTemplate,
 };
 use tpm2_protocol::{
     TpmError, TpmUnmarshal, TpmWriter,
@@ -85,14 +85,15 @@ use tpm2_protocol::{
         Tpm2bAuth, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bNonce, TpmAlgId, TpmCap, TpmCc,
         TpmEccCurve, TpmHt, TpmPt, TpmRc, TpmRcBase, TpmRh, TpmSe, TpmSt, TpmaSession,
         TpmlTaggedTpmProperty, TpmsAlgProperty, TpmsAuthCommand, TpmsAuthResponse,
-        TpmsCapabilityData, TpmsContext, TpmsPcrSelect, TpmsPcrSelection, TpmtPublic,
+        TpmsCapabilityData, TpmsContext, TpmsNvPublic, TpmsPcrSelect, TpmsPcrSelection, TpmtPublic,
         TpmtSymDefObject, TpmuCapabilities, TpmuSymKeyBits, TpmuSymMode,
     },
     frame::{
         TpmAuthCommands, TpmCommandValue as TpmCommand, TpmContextLoadCommand,
         TpmContextLoadResponse, TpmContextSaveCommand, TpmContextSaveResponse,
         TpmFlushContextCommand, TpmFrame, TpmGetCapabilityCommand, TpmGetCapabilityResponse,
-        TpmReadPublicCommand, TpmReadPublicResponse, TpmResponse, TpmStartAuthSessionCommand,
+        TpmNvReadPublicCommand, TpmNvReadPublicResponse, TpmReadPublicCommand,
+        TpmReadPublicResponse, TpmResponse, TpmStartAuthSessionCommand,
         TpmStartAuthSessionResponse, TpmUnmarshalBody, tpm_marshal_command,
     },
 };
@@ -170,6 +171,14 @@ pub enum TpmDeviceError {
     /// No PCR banks are available on the TPM.
     #[error("missing PCR banks")]
     MissingPcrBanks,
+
+    /// `TPM2_NV_ReadPublic` returned a different index than requested.
+    #[error("NV index mismatch: {0:08x}")]
+    NvIndexMismatch(TpmHandle),
+
+    /// The returned NV Name does not match the public area.
+    #[error("NV Name mismatch: {0:08x}")]
+    NvNameMismatch(TpmHandle),
 
     /// A libcrypto operation failed.
     #[error("openssl")]
@@ -644,6 +653,29 @@ impl TpmDevice {
         let body = self.transmit_no_sessions::<TpmReadPublicResponse>(&cmd)?;
 
         Ok((body.out_public.inner, body.name))
+    }
+
+    /// Reads an NV public area and verifies the returned index and Name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TpmDeviceError::NvIndexMismatch`] for a different index or
+    /// [`TpmDeviceError::NvNameMismatch`] for an inconsistent Name. Propagates
+    /// command, decoding and Name calculation errors.
+    pub fn read_nv_public(
+        &mut self,
+        handle: TpmHandle,
+    ) -> Result<(TpmsNvPublic, Tpm2bName), TpmDeviceError> {
+        let cmd = TpmNvReadPublicCommand { handles: [handle] };
+        let body = self.transmit_no_sessions::<TpmNvReadPublicResponse>(&cmd)?;
+        let public = body.nv_public.inner;
+        if public.nv_index != handle {
+            return Err(TpmDeviceError::NvIndexMismatch(handle));
+        }
+        if public.name()? != body.nv_name {
+            return Err(TpmDeviceError::NvNameMismatch(handle));
+        }
+        Ok((public, body.nv_name))
     }
 
     /// Returns the first persistent handle with the requested Name, or `None`.

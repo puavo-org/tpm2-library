@@ -38,8 +38,9 @@
 //! | `authvalue()`             | Prove knowledge of the authorization value. |
 //!
 //! Command names are lowercase without underscores, as in `cc(pcrread)`. For
-//! `secret`, supply the Name of a transient or persistent object with
-//! [`TpmPolicyContextBuilder::with_name`]. Hierarchy handles need no Name.
+//! `secret`, supply the Name of a transient object, persistent object or NV
+//! index with [`TpmPolicyContextBuilder::with_name`]. Hierarchy handles need
+//! no entry in the context.
 //!
 //! `and` joins consecutive assertions. `or` joins two to eight alternatives
 //! with `TPM2_PolicyOR`. Put common requirements after the alternatives:
@@ -89,7 +90,7 @@ use tpm2_protocol::{
     basic::TpmHandle,
     constant::{MAX_DIGEST_SIZE, TPM_PCR_SELECT_MAX},
     data::{
-        Tpm2bDigest, Tpm2bName, Tpm2bNonce, TpmAlgId, TpmCc, TpmHt, TpmlPcrSelection,
+        Tpm2bDigest, Tpm2bName, Tpm2bNonce, TpmAlgId, TpmCc, TpmHt, TpmRh, TpmlPcrSelection,
         TpmsPcrSelect, TpmsPcrSelection,
     },
     frame::{TpmPolicyOrCommand, TpmPolicyPcrCommand},
@@ -235,6 +236,32 @@ impl TpmPolicyContext {
     #[must_use]
     pub fn name(&self, handle: TpmHandle) -> Option<&Tpm2bName> {
         self.names.get(&handle)
+    }
+
+    /// Returns the Name bound by `PolicySecret`. For owner, endorsement,
+    /// platform and lockout, the Name is the handle itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TpmPolicyError::MissingName`] for an object or NV index
+    /// absent from the context, or [`TpmPolicyError::InvalidHandleType`]
+    /// for an unsupported handle.
+    pub fn secret_name(&self, handle: TpmHandle) -> Result<Tpm2bName, TpmPolicyError> {
+        match TpmHt::from_handle(handle.value()) {
+            Some(TpmHt::NvIndex | TpmHt::Persistent | TpmHt::Transient) => self
+                .name(handle)
+                .copied()
+                .ok_or(TpmPolicyError::MissingName(handle.value())),
+            Some(TpmHt::Permanent)
+                if matches!(
+                    TpmRh::try_from(handle.value()),
+                    Ok(TpmRh::Owner | TpmRh::Endorsement | TpmRh::Platform | TpmRh::Lockout)
+                ) =>
+            {
+                Tpm2bName::try_from(handle.as_bytes().as_slice()).map_err(TpmPolicyError::Marshal)
+            }
+            _ => Err(TpmPolicyError::InvalidHandleType(handle.as_bytes()[0])),
+        }
     }
 }
 

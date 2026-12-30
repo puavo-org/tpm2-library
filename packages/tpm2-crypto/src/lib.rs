@@ -29,10 +29,10 @@
 //!
 //! # Names
 //!
-//! [`tpm_make_name`] prepends the two-byte `nameAlg` to the hash of the
-//! marshaled `TPMT_PUBLIC`, excluding the `TPM2B_PUBLIC` length. A SHA-256
-//! Name is 34 bytes. Compare the Name of a loaded object with a trusted value
-//! before authorizing it, because a reload may reassign its handle.
+//! [`TpmPublicArea::name`] prepends the two-byte `nameAlg` to the hash of
+//! the marshaled `TPMT_PUBLIC` or `TPMS_NV_PUBLIC`, excluding the size prefix.
+//! A SHA-256 Name is 34 bytes. Compare the Name of a loaded object with a
+//! trusted value before authorizing it, because a reload may reassign its handle.
 //! [`TpmPublicTemplate`] describes a public area for creation or import. A
 //! creation template lacks the generated public key, so compute the Name from
 //! the public area that the TPM returns.
@@ -67,6 +67,10 @@ pub use error::{TpmCryptoError, TpmPublicAreaField};
 pub use hash::{TpmHash, TpmHasher};
 pub use rsa::TpmRsaExternalKey;
 pub use template::TpmPublicTemplate;
+use tpm2_protocol::{
+    TpmMarshal, TpmSized, TpmWriter,
+    data::{Tpm2bName, TpmAlgId, TpmsNvPublic, TpmtPublic},
+};
 
 /// `KDFa` label for the outer wrapping seed of a duplication.
 pub const KDF_LABEL_DUPLICATE: &[u8] = b"DUPLICATE";
@@ -153,35 +157,54 @@ impl<const N: usize> TryFrom<&openssl::bn::BigNumRef> for TpmPrivateComponent<N>
     }
 }
 
+/// A TPM object or NV public area whose Name covers its wire encoding.
+pub trait TpmPublicArea: TpmMarshal {
+    /// Returns the public area's Name algorithm.
+    fn name_alg(&self) -> TpmAlgId;
+
+    /// Prepends the big-endian Name algorithm identifier to the digest of
+    /// the marshaled public area, excluding the enclosing `TPM2B` size.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TpmCryptoError::InvalidHash`] for an unsupported Name algorithm,
+    /// [`TpmCryptoError::Marshal`] if the public area cannot be encoded,
+    /// [`TpmCryptoError::Openssl`] if hashing fails, or
+    /// [`TpmCryptoError::Unmarshal`] if the result does not fit in a Name.
+    fn name(&self) -> Result<Tpm2bName, TpmCryptoError> {
+        const _: () = assert!(TpmtPublic::SIZE >= TpmsNvPublic::SIZE);
+        let alg = self.name_alg();
+        let hash = TpmHash::try_from(alg)?;
+        let mut public = [0; TpmtPublic::SIZE];
+        let mut writer = TpmWriter::new(&mut public);
+        self.marshal(&mut writer).map_err(TpmCryptoError::Marshal)?;
+
+        let mut name = [0; tpm2_protocol::constant::MAX_DIGEST_SIZE + 2];
+        let prefix = alg.value().to_be_bytes();
+        let (id, digest) = name.split_at_mut(prefix.len());
+        id.copy_from_slice(&prefix);
+        let len = hash.digest_into(&[writer.as_bytes()], digest)?;
+        Tpm2bName::try_from(&name[..prefix.len() + len]).map_err(TpmCryptoError::Unmarshal)
+    }
+}
+
+impl TpmPublicArea for TpmtPublic {
+    fn name_alg(&self) -> TpmAlgId {
+        self.name_alg
+    }
+}
+
+impl TpmPublicArea for TpmsNvPublic {
+    fn name_alg(&self) -> TpmAlgId {
+        self.name_alg
+    }
+}
+
 /// Computes an object's Name from its public area.
-///
-/// The Name consists of the big-endian hash algorithm identifier followed
-/// by the digest of the marshaled public area.
 ///
 /// # Errors
 ///
-/// Returns [`TpmCryptoError::InvalidHash`] for an unsupported Name algorithm,
-/// [`TpmCryptoError::Marshal`] if the public area cannot be encoded,
-/// [`TpmCryptoError::Openssl`] if hashing fails, or
-/// [`TpmCryptoError::Unmarshal`] if the result does not fit in a Name.
-pub fn tpm_make_name(
-    public: &tpm2_protocol::data::TpmtPublic,
-) -> Result<tpm2_protocol::data::Tpm2bName, TpmCryptoError> {
-    use tpm2_protocol::{TpmMarshal, TpmSized};
-
-    let name_alg = TpmHash::try_from(public.name_alg)?;
-    let alg_bytes = public.name_alg.value().to_be_bytes();
-
-    let mut public_bytes = [0u8; tpm2_protocol::data::TpmtPublic::SIZE];
-    let mut writer = tpm2_protocol::TpmWriter::new(&mut public_bytes);
-    public
-        .marshal(&mut writer)
-        .map_err(TpmCryptoError::Marshal)?;
-
-    let mut name = [0u8; tpm2_protocol::constant::MAX_DIGEST_SIZE + 2];
-    let (prefix, digest) = name.split_at_mut(alg_bytes.len());
-    prefix.copy_from_slice(&alg_bytes);
-    let digest_len = name_alg.digest_into(&[writer.as_bytes()], digest)?;
-    tpm2_protocol::data::Tpm2bName::try_from(&name[..alg_bytes.len() + digest_len])
-        .map_err(TpmCryptoError::Unmarshal)
+/// See [`TpmPublicArea::name`].
+pub fn tpm_make_name(public: &TpmtPublic) -> Result<Tpm2bName, TpmCryptoError> {
+    public.name()
 }

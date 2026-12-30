@@ -631,13 +631,17 @@ impl VtpmCache {
             .or_else(|| self.persistent_handle_by_name(name))
     }
 
+    /// Returns the Name stored in a cached record, not the persistent snapshot.
+    #[must_use]
+    pub fn cached_name(&self, handle: TpmHandle) -> Option<&Tpm2bName> {
+        self.contexts.get(&handle).map(|record| &record.name)
+    }
+
     /// Checks the Name of a handle in the cache or persistent snapshot.
     /// This does not recheck the handle with the TPM.
     #[must_use]
     pub fn has_handle_with_name(&self, handle: TpmHandle, name: &Tpm2bName) -> bool {
-        self.contexts
-            .get(&handle)
-            .is_some_and(|record| record.name == *name)
+        self.cached_name(handle) == Some(name)
             || self
                 .persistent_handles
                 .get(name)

@@ -5,11 +5,11 @@
 use crate::{
     MAX_OR_BRANCHES, TpmPolicyContext, TpmPolicyError, TpmPolicySession, build_and_branch,
 };
-use std::fmt;
+use std::{collections::hash_map::Entry, fmt};
 use tpm2_crypto::TpmHash;
 use tpm2_protocol::{
     basic::{TpmHandle, TpmInt32},
-    data::{Tpm2bDigest, Tpm2bNonce, TpmAlgId, TpmCc, TpmHt, TpmRh, TpmlDigest, TpmlPcrSelection},
+    data::{Tpm2bDigest, Tpm2bName, Tpm2bNonce, TpmAlgId, TpmCc, TpmlDigest, TpmlPcrSelection},
     frame::{
         TpmAuthCommands, TpmCommandValue as TpmCommand, TpmFrame, TpmPolicyAuthValueCommand,
         TpmPolicyCommandCodeCommand, TpmPolicyOrCommand, TpmPolicyPcrCommand,
@@ -219,6 +219,47 @@ impl TpmPolicyExpression {
         Ok(build_and_branch(current_branch))
     }
 
+    /// Returns whether any branch contains a PCR assertion, including one
+    /// with an explicit digest.
+    #[must_use]
+    pub fn has_pcr(&self) -> bool {
+        match self {
+            Self::Pcr { .. } => true,
+            Self::And(terms) | Self::Or(terms) => terms.iter().any(Self::has_pcr),
+            Self::AuthValue | Self::CommandCode(_) | Self::Secret { .. } => false,
+        }
+    }
+
+    /// Looks up missing `PolicySecret` Names in expression order, including
+    /// all branches. A lookup can return `None` to leave a handle unresolved.
+    /// Each Name added to the context is reused by later references.
+    ///
+    /// # Errors
+    ///
+    /// Stops at the first lookup error, retaining Names already resolved.
+    pub fn resolve_auth_names<E>(
+        &self,
+        context: &mut TpmPolicyContext,
+        lookup: &mut impl FnMut(TpmHandle) -> Result<Option<Tpm2bName>, E>,
+    ) -> Result<(), E> {
+        match self {
+            Self::And(terms) | Self::Or(terms) => {
+                for term in terms {
+                    term.resolve_auth_names(context, lookup)?;
+                }
+            }
+            Self::Secret { auth_handle, .. } => {
+                if let Entry::Vacant(entry) = context.names.entry(*auth_handle)
+                    && let Some(name) = lookup(*auth_handle)?
+                {
+                    entry.insert(name);
+                }
+            }
+            Self::AuthValue | Self::CommandCode(_) | Self::Pcr { .. } => (),
+        }
+        Ok(())
+    }
+
     /// Compiles the expression into typed commands and a policy digest.
     ///
     /// Computes the digest in software using `session_hash_alg`. The context
@@ -404,23 +445,8 @@ impl PolicyCompiler<'_> {
         handle: TpmHandle,
         policy_ref: Tpm2bNonce,
     ) -> Result<TpmPolicySecretCommand, TpmPolicyError> {
-        let name = match TpmHt::from_handle(handle.value()) {
-            Some(TpmHt::Persistent | TpmHt::Transient) => self
-                .context
-                .name(handle)
-                .ok_or(TpmPolicyError::MissingName(handle.value()))?
-                .as_ref(),
-            Some(TpmHt::Permanent)
-                if matches!(
-                    TpmRh::try_from(handle.value()),
-                    Ok(TpmRh::Owner | TpmRh::Endorsement | TpmRh::Platform | TpmRh::Lockout)
-                ) =>
-            {
-                handle.as_bytes().as_slice()
-            }
-            _ => return Err(TpmPolicyError::InvalidHandleType(handle.as_bytes()[0])),
-        };
-        self.session.policy_secret(name, &policy_ref)?;
+        let name = self.context.secret_name(handle)?;
+        self.session.policy_secret(&name, &policy_ref)?;
         Ok(TpmPolicySecretCommand {
             nonce_tpm: Tpm2bNonce::default(),
             cp_hash_a: Tpm2bDigest::default(),

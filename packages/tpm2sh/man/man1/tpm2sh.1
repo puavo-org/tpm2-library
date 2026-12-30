@@ -878,6 +878,9 @@ Use lowercase command names with underscores removed, as in
 .TP
 .B secret(80000000)
 Require authorization of the object identified by handle 80000000.
+For a written NV index, the policy binds its verified Name, not just
+the numeric handle.
+The shell can create such a policy but does not replay NV authorization.
 .TP
 .B authvalue()
 Require proof of the object's authorization value.

@@ -11,30 +11,30 @@ use std::{
 };
 
 use crate::{
-    command::common::fetch_device_names,
     error::device_err,
     handle::{Parent, persistent_hierarchy},
 };
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow, ensure};
 use tpm2_cli::storage_primary_command;
 use tpm2_crypto::tpm_make_name;
 use tpm2_device::{
     TpmDevice, TpmDeviceError, TpmHmacAuth, TpmHmacSession, TpmPassword, TpmPolicySession,
     TpmSession,
 };
+use tpm2_policy_language::TpmPolicyError;
 use tpm2_protocol::{
     basic::{TpmHandle, TpmInt32, TpmList},
     constant::MAX_HANDLES,
     data::{
         Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bNonce,
-        Tpm2bNvPublic, Tpm2bPrivate, Tpm2bPublic, TpmAlgId, TpmCc, TpmHt, TpmRcBase, TpmRh,
-        TpmsContext, TpmtPublic, TpmtSymDefObject,
+        Tpm2bPrivate, Tpm2bPublic, TpmAlgId, TpmCc, TpmHt, TpmRc, TpmRcBase, TpmRcFmt1, TpmRcIndex,
+        TpmRh, TpmsContext, TpmsNvPublic, TpmtPublic, TpmtSymDefObject,
     },
     frame::{
         TpmAuthCommands, TpmCreatePrimaryResponse, TpmEvictControlCommand, TpmEvictControlResponse,
-        TpmFrame, TpmImportCommand, TpmImportResponse, TpmLoadCommand, TpmNvReadPublicCommand,
-        TpmNvReadPublicResponse, TpmPolicySecretCommand, TpmPolicySecretResponse, TpmResponse,
+        TpmFrame, TpmImportCommand, TpmImportResponse, TpmLoadCommand, TpmPolicySecretCommand,
+        TpmPolicySecretResponse, TpmResponse,
     },
 };
 use tpm2_vtpm::{VtpmCache, VtpmPolicyCommand, VtpmPolicySecretCommand};
@@ -110,7 +110,8 @@ impl<'a> TaskContext<'a> {
         let cache = if let Some(dir) = cache_dir {
             let mut cache = VtpmCache::new(dir, HashMap::new())?;
             if let Some(dev) = device.as_deref_mut() {
-                cache.reconcile_persistent(fetch_device_names(dev, TpmHt::Persistent)?)?;
+                let snapshot = TaskState::fetch_device_names(dev, TpmHt::Persistent)?;
+                cache.reconcile_persistent(snapshot)?;
             }
             Some(cache)
         } else {
@@ -442,6 +443,69 @@ impl TaskState {
         Ok(loaded_phandle)
     }
 
+    fn device_name(
+        handle: TpmHandle,
+        response: Result<(TpmtPublic, Tpm2bName), TpmDeviceError>,
+    ) -> Result<Option<Tpm2bName>> {
+        let (public, name) = match response {
+            Ok(object) => object,
+            Err(err) if err.is_missing_handle() => return Ok(None),
+            Err(err) => {
+                return Err(device_err(err))
+                    .with_context(|| format!("reading public area of {handle:08x}"));
+            }
+        };
+        if TpmHt::from_handle(handle.value()) == Some(TpmHt::Persistent) {
+            ensure!(
+                tpm_make_name(&public)? == name,
+                "object Name mismatch: {handle:08x}"
+            );
+        }
+        Ok(Some(name))
+    }
+
+    /// Takes a snapshot for cache reconciliation or reverse Name lookup.
+    /// Skip vanished handles, but never return a partial map on a read error.
+    fn fetch_device_names(
+        device: &mut TpmDevice,
+        class: TpmHt,
+    ) -> Result<HashMap<TpmHandle, Tpm2bName>> {
+        let handles = device.fetch_handles(class).map_err(device_err)?;
+        let mut names = HashMap::with_capacity(handles.len());
+        for handle in handles {
+            if let Some(name) = Self::device_name(handle, device.read_public(handle))? {
+                names.insert(handle, name);
+            }
+        }
+        Ok(names)
+    }
+
+    /// Resolve a policy object once, failing if it is absent. A transient
+    /// handle in a cache never refers to a physical slot with the same number.
+    /// Persistent Names always come from the live TPM.
+    pub(crate) fn resolve_object_name(
+        &self,
+        device: &mut TpmDevice,
+        handle: TpmHandle,
+    ) -> Result<Option<Tpm2bName>> {
+        let class = TpmHt::from_handle(handle.value());
+        let name = match (&self.cache, class) {
+            (Some(cache), Some(TpmHt::Transient)) => cache.cached_name(handle).copied(),
+            (_, Some(TpmHt::Transient | TpmHt::Persistent)) => match device.read_public(handle) {
+                Err(TpmDeviceError::TpmRc(TpmRc::Fmt1(TpmRcFmt1 {
+                    base: TpmRcBase::Value,
+                    index: Some(TpmRcIndex::Handle(1)),
+                }))) if class == Some(TpmHt::Transient) => None,
+                response => Self::device_name(handle, response)?,
+            },
+            _ => return Ok(None),
+        };
+        let name = name
+            .ok_or(TpmPolicyError::MissingName(handle.value()))
+            .context("policy")?;
+        Ok(Some(name))
+    }
+
     /// Resolves an object Name to its virtual or physical handle.
     ///
     /// Prefers `hint` if its Name is already known to match. Without a vTPM
@@ -470,7 +534,7 @@ impl TaskState {
                 [TpmHt::Persistent, TpmHt::Transient]
             };
             for class in classes {
-                let names = fetch_device_names(device, class)?;
+                let names = Self::fetch_device_names(device, class)?;
                 if names.get(&hint) == Some(name) {
                     return Ok(hint);
                 }
@@ -586,16 +650,25 @@ impl TaskState {
         &mut self,
         device: &mut TpmDevice,
         handle: TpmHandle,
-    ) -> Result<Tpm2bNvPublic> {
-        let cmd = TpmNvReadPublicCommand { handles: [handle] };
-        let public = self
-            .execute(device, &cmd, None)?
-            .unmarshal::<TpmNvReadPublicResponse>()?;
-        if public.nv_public.nv_index != handle {
-            return Err(anyhow!("NV index mismatch: {handle:08x}"));
+    ) -> Result<TpmsNvPublic> {
+        let (public, name) = self.verified_nv_public(device, handle)?;
+        self.names.insert(handle, name);
+        Ok(public)
+    }
+
+    pub(crate) fn verified_nv_public(
+        &self,
+        device: &mut TpmDevice,
+        handle: TpmHandle,
+    ) -> Result<(TpmsNvPublic, Tpm2bName)> {
+        if let Some(p) = &self.progress {
+            p.start();
         }
-        self.names.insert(handle, public.nv_name);
-        Ok(public.nv_public)
+        let result = device.read_nv_public(handle).map_err(device_err);
+        if let Some(p) = &self.progress {
+            p.stop();
+        }
+        result
     }
 
     /// Evicts a persistent object or makes a transient object persistent.
@@ -665,6 +738,17 @@ impl TaskState {
         policy: &[VtpmPolicyCommand],
         command: TpmCc,
     ) -> Result<()> {
+        // Reject NV secrets before either branch replay or the empty-password path.
+        for step in policy {
+            if let VtpmPolicyCommand::Secret(secret) = step
+                && TpmHt::from_handle(secret.object_handle_hint.value()) == Some(TpmHt::NvIndex)
+            {
+                return Err(anyhow!(
+                    "tpm2sh cannot authorize PolicySecret with NV index {:08x}",
+                    secret.object_handle_hint
+                ));
+            }
+        }
         let policy = authorize::run_paths(device, session, policy, command)?;
         for cmd in policy {
             if let VtpmPolicyCommand::Secret(secret) = cmd {

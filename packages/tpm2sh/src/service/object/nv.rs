@@ -2,12 +2,10 @@
 // Copyright (c) 2026 Jarkko Sakkinen
 
 use super::{KeyKind, ObjectStore, Primary, Service};
-use crate::{
-    command::{ECC_EK_CERT, RSA_EK_CERT},
-    io::write_object,
-};
+use crate::command::{ECC_EK_CERT, RSA_EK_CERT};
 use anyhow::{Result, ensure};
-use openssl::{sha::sha256, x509::X509};
+use openssl::x509::X509;
+use tpm2_crypto::TpmPublicArea;
 use tpm2_protocol::{
     constant::MAX_NV_BUFFER_SIZE,
     data::{
@@ -60,8 +58,7 @@ impl ObjectStore {
             data_size: size.into(),
             ..Default::default()
         };
-        let mut nv_name = Tpm2bName::try_from(inner.name_alg.value().to_be_bytes().as_slice())?;
-        nv_name.try_extend_from_slice(&sha256(write_object(&inner)?.as_slice()))?;
+        let nv_name = inner.name()?;
         let public = TpmNvReadPublicResponse {
             handles: [],
             nv_public: Tpm2bNvPublic { inner },

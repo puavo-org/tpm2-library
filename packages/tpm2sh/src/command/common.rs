@@ -7,7 +7,6 @@ use crate::{
         load::{KERNEL_BLOBAUTH_HEX_SIZE, KERNEL_BLOBAUTH_MAX_SIZE, fits_kernel_blobauth},
         policy::ObjectPolicy,
     },
-    error::device_err,
     handle::{NamedHierarchy, Parent, parse_handle},
     io::read_bounded,
     pcr::read_all_pcrs,
@@ -22,16 +21,15 @@ use std::{
     path::{Path, PathBuf},
     str::FromStr,
 };
-use tpm2_crypto::{TpmHash, TpmPublicTemplate, tpm_make_name};
+use tpm2_crypto::{TpmHash, TpmPublicTemplate};
 use tpm2_device::TpmDevice;
 use tpm2_policy_language::TpmPolicyContext;
 use tpm2_protocol::{
     basic::TpmHandle,
     constant::MAX_DIGEST_SIZE,
     data::{
-        Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bName, Tpm2bPublic, Tpm2bSensitiveCreate, TpmCc,
-        TpmHt, TpmRh, TpmaObject, TpmlPcrSelection, TpmsSensitiveCreate, TpmtPublic,
-        TpmtSymDefObject,
+        Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bPublic, Tpm2bSensitiveCreate, TpmCc, TpmRh,
+        TpmaObject, TpmlPcrSelection, TpmsSensitiveCreate, TpmtPublic, TpmtSymDefObject,
     },
     frame::{TpmCreateCommand, TpmCreateResponse},
 };
@@ -267,12 +265,8 @@ pub(super) fn parse_import_attributes(
     parse_auth_attributes(has_password, has_policy, lock) | alg.usage_attributes()
 }
 
-pub(super) fn policy_context(
-    state: &TaskState,
-    device: &mut TpmDevice,
-) -> Result<TpmPolicyContext> {
-    let names = fetch_handle_names(state, device)?;
-    TpmPolicyContext::new(names, read_all_pcrs(device)?).context("policy")
+pub(super) fn policy_context(device: &mut TpmDevice) -> Result<TpmPolicyContext> {
+    TpmPolicyContext::new(HashMap::new(), read_all_pcrs(device)?).context("policy")
 }
 
 pub use tpm2_cli::{default_symmetric, storage_primary_template};
@@ -372,58 +366,4 @@ pub fn resolve_public_template(
 ) -> Result<TpmtPublic> {
     let template = configure_public_template(template, attributes, auth_policy);
     Ok((&template).try_into()?)
-}
-
-/// Fetches the mapping of handles in the given class to their names from the
-/// device.
-///
-/// # Errors
-///
-/// Returns an error if enumeration or reading a live object fails.
-pub fn fetch_device_names(
-    device: &mut TpmDevice,
-    class: TpmHt,
-) -> Result<HashMap<TpmHandle, Tpm2bName>> {
-    let handles = device.fetch_handles(class).map_err(device_err)?;
-    let mut map = HashMap::with_capacity(handles.len());
-    for handle in handles {
-        let (public, name) = match device.read_public(handle) {
-            Ok(object) => object,
-            Err(err) if err.is_missing_handle() => continue,
-            Err(err) => {
-                return Err(device_err(err))
-                    .with_context(|| format!("reading public area of {handle:08x}"));
-            }
-        };
-        if class == TpmHt::Persistent {
-            ensure!(
-                tpm_make_name(&public)? == name,
-                "object Name mismatch: {handle:08x}"
-            );
-        }
-        map.insert(handle, name);
-    }
-
-    Ok(map)
-}
-
-/// Fetches a map of all available names: persistent handles, and either the
-/// virtual handles of the vTPM cache or the physical transient handles.
-fn fetch_handle_names(
-    state: &TaskState,
-    device: &mut TpmDevice,
-) -> Result<HashMap<TpmHandle, Tpm2bName>> {
-    let mut map = fetch_device_names(device, TpmHt::Persistent)?;
-
-    if let Some(cache) = &state.cache {
-        map.extend(
-            cache
-                .name_iter()
-                .filter(|(handle, _)| TpmHt::from_handle(handle.value()) == Some(TpmHt::Transient)),
-        );
-    } else {
-        map.extend(fetch_device_names(device, TpmHt::Transient)?);
-    }
-
-    Ok(map)
 }

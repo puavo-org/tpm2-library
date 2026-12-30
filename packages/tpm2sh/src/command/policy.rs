@@ -24,14 +24,12 @@ use tpm2_crypto::{
     TpmEccExternalKey, TpmExternalKey, TpmHash, TpmPublicTemplate, TpmRsaExternalKey,
 };
 use tpm2_device::TpmDevice;
-use tpm2_policy_language::{
-    TpmCompiledPolicy, TpmPolicyContext, TpmPolicyError, TpmPolicyExpression,
-};
+use tpm2_policy_language::{TpmCompiledPolicy, TpmPolicyContext, TpmPolicyExpression};
 use tpm2_protocol::{
     TpmWriter,
     constant::TPM_MAX_COMMAND_SIZE,
     data::{
-        Tpm2bDigest, Tpm2bName, Tpm2bPublic, TpmAlgId, TpmCc, TpmHt, TpmSt, TpmaObject,
+        Tpm2bDigest, Tpm2bName, Tpm2bPublic, TpmAlgId, TpmCc, TpmHt, TpmSt, TpmaNv, TpmaObject,
         TpmsSignatureEcc, TpmsSignatureRsa, TpmtEccScheme, TpmtRsaScheme, TpmtSignature,
         TpmuPublicParms, TpmuSignature,
     },
@@ -56,30 +54,31 @@ fn parse_expression(input: &str) -> Result<TpmPolicyExpression> {
 }
 
 #[derive(Debug)]
-pub(super) struct PlainPolicy(Box<str>);
+pub(super) struct PlainPolicy {
+    input: Box<str>,
+    has_pcr: bool,
+}
 
 impl FromStr for PlainPolicy {
     type Err = anyhow::Error;
 
     fn from_str(input: &str) -> Result<Self> {
-        parse_expression(input)?;
-        Ok(Self(input.into()))
+        let has_pcr = parse_expression(input)?.has_pcr();
+        Ok(Self {
+            input: input.into(),
+            has_pcr,
+        })
     }
 }
 
 impl PlainPolicy {
-    fn compile<'a>(
-        expressions: impl Iterator<Item = Result<&'a Self>>,
-        alg: TpmAlgId,
-        context: &TpmPolicyContext,
-    ) -> Result<TpmCompiledPolicy> {
+    fn parse(expressions: &[&Self], context: &TpmPolicyContext) -> Result<TpmPolicyExpression> {
         let terms = expressions
-            .map(|expr| Ok(TpmPolicyExpression::parse(&expr?.0, context)?))
-            .collect::<Result<Vec<_>>>()
+            .iter()
+            .map(|expr| TpmPolicyExpression::parse(&expr.input, context))
+            .collect::<Result<Vec<_>, _>>()
             .context("policy")?;
-        TpmPolicyExpression::And(terms)
-            .compile(alg, context)
-            .context("policy")
+        Ok(TpmPolicyExpression::And(terms))
     }
 }
 
@@ -206,14 +205,7 @@ fn policy_step(
     alg: TpmAlgId,
 ) -> Result<TpmKeyPolicyCommand> {
     let name = if let TpmCommandValue::PolicySecret(secret) = cmd {
-        let handle = secret.handles[0];
-        if TpmHt::from_handle(handle.value()) == Some(TpmHt::Permanent) {
-            Tpm2bName::try_from(handle.as_bytes().as_slice())?
-        } else {
-            *context
-                .name(handle)
-                .ok_or(TpmPolicyError::MissingName(handle.value()))?
-        }
+        context.secret_name(secret.handles[0])?
     } else {
         Tpm2bName::default()
     };
@@ -232,16 +224,36 @@ fn policy_step(
 
 impl ObjectPolicy {
     pub fn plain<'a>(
-        expressions: impl ExactSizeIterator<Item = Result<&'a PlainPolicy>>,
+        expressions: impl Iterator<Item = Result<&'a PlainPolicy>>,
         state: &TaskState,
         device: &mut TpmDevice,
         alg: TpmAlgId,
     ) -> Result<Self> {
-        if expressions.len() == 0 {
+        let expressions = expressions.collect::<Result<Vec<_>>>()?;
+        if expressions.is_empty() {
             return Ok(Self::default());
         }
-        let context = policy_context(state, device)?;
-        let compiled = PlainPolicy::compile(expressions, alg, &context)?;
+        let mut context = if expressions.iter().any(|expr| expr.has_pcr) {
+            policy_context(device)?
+        } else {
+            TpmPolicyContext::default()
+        };
+        let expression = PlainPolicy::parse(&expressions, &context)?;
+        expression.resolve_auth_names(&mut context, &mut |handle| -> Result<_> {
+            if TpmHt::from_handle(handle.value()) != Some(TpmHt::NvIndex) {
+                return state.resolve_object_name(device, handle);
+            }
+            let (public, name) = state
+                .verified_nv_public(device, handle)
+                .with_context(|| format!("reading NV index {handle:08x}"))?;
+            // The first write changes the Name bound into PolicySecret.
+            ensure!(
+                public.attributes.contains(TpmaNv::WRITTEN),
+                "NV index {handle:08x} has not been written"
+            );
+            Ok(Some(name))
+        })?;
+        let compiled = expression.compile(alg, &context).context("policy")?;
         Self::from_compiled(&compiled, &context, alg)
     }
 
@@ -296,10 +308,15 @@ impl ObjectPolicy {
         let Some(PolicyArg::Signed(first)) = branches.first() else {
             return Self::plain(expressions, state, device, alg);
         };
-        let context = policy_context(state, device)?;
+        let mut context = policy_context(device)?;
         let mut common = Vec::new();
         if !suffix.is_empty() {
-            let compiled = PlainPolicy::compile(expressions, alg, &context)?;
+            let expressions = expressions.collect::<Result<Vec<_>>>()?;
+            let expression = PlainPolicy::parse(&expressions, &context)?;
+            expression.resolve_auth_names(&mut context, &mut |handle| {
+                state.resolve_object_name(device, handle)
+            })?;
+            let compiled = expression.compile(alg, &context).context("policy")?;
             common.reserve_exact(compiled.commands().len() + 1);
             for (cmd, auths) in compiled.commands() {
                 ensure!(
