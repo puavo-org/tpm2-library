@@ -1,11 +1,14 @@
 # TPM 2.0 library crates
 
-Rust libraries for the Trusted Platform Module (TPM) 2.0.
+Rust libraries and tools for the Trusted Platform Module (TPM) 2.0.
 
-- [tpm2sh](packages/tpm2sh): TPM command line and software TPM ([manual][sh]).
-- [tpm2cd](packages/tpm2cd): virtual OpenPGP card ([manual][cd]).
+- [tpm2sh](packages/tpm2sh) manages TPM keys, seals data and runs a software
+  TPM ([manual][sh]).
+- [tpm2cd](packages/tpm2cd) presents TPM-backed OpenPGP subkeys as a read-only
+  smart card through a virtual PC/SC reader ([manual][cd], [setup guide][card]).
 
-Both tools build on Linux, macOS and Windows.
+Download binaries from [Releases] or [build from source](#build).
+Run `tpm2sh --help` to list commands or `tpm2cd --help` for card options.
 
 ## Libraries
 
@@ -47,11 +50,13 @@ flowchart TB
 ## Build
 
 Install Rust 1.95 or later, `pkg-config`, and the OpenSSL development files.
-On Linux, `tpm2sh` also needs shared libcurl built with OpenSSL.
+On Linux, `tpm2sh` also needs the development files for shared libcurl
+built with OpenSSL.
 
-Run `make` to build the workspace or `make install` to install the tools and
-manuals. Run `cargo doc --workspace --no-deps` to build the API documentation.
-See `make help` for the target list.
+Run `make` to build the workspace. To install both tools and their manuals,
+run `make install`. See `make help` for the target list.
+
+Build the API documentation with `cargo doc --workspace --no-deps`.
 
 `tpm2cd` and OpenPGP import in `tpm2sh` require the default OpenSSL backend.
 On Linux, build `tpm2sh` with `--no-default-features --features aws-lc`
@@ -97,7 +102,9 @@ Send questions to [tpm-protocol@lists.linux.dev][list]
 [tpm2-vtpm]: packages/tpm2-vtpm
 [tpm2_cli]: packages/tpm2-cli
 [cd]: packages/tpm2cd/man/man1/tpm2cd.1
+[card]: packages/tpm2cd/README.md#provision-a-signing-subkey
 [sh]: packages/tpm2sh/man/man1/tpm2sh.1
+[Releases]: https://github.com/puavo-org/tpm2-library/releases
 [site publishing reference]: packages/tcg-tpm.github.io/README.md#publishing
 [prs]: https://github.com/puavo-org/tpm2-library/pulls
 [list]: mailto:tpm-protocol@lists.linux.dev
