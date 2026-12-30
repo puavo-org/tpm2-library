@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use crate::{
-    card::ApduResponse,
-    certificate::{self, Subkey},
-};
+use crate::card::ApduResponse;
 use anyhow::{Context, Result, bail, ensure};
-use std::{fmt, fs::File, io::Read, path::Path};
+use std::{fs::File, io::Read, path::Path, time::UNIX_EPOCH};
+pub use tpm2_cli::openpgp::Slot;
+use tpm2_cli::openpgp::{Certificate, Selector};
 use tpm2_device::{TpmDevice, TpmPassword};
 use tpm2_protocol::{
     TpmUnmarshal,
@@ -25,23 +24,6 @@ use tpm2_protocol::{
 };
 use tpm2_tpmkey::{MAX_KEY_FILE_SIZE, TpmKeyFile, TpmKeyType};
 use zeroize::{Zeroize, Zeroizing};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Slot {
-    Sign,
-    Decrypt,
-    Authenticate,
-}
-
-impl fmt::Display for Slot {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Sign => "signing",
-            Self::Decrypt => "decryption",
-            Self::Authenticate => "authentication",
-        })
-    }
-}
 
 const P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7];
 const SIGNING_HASH: TpmAlgId = TpmAlgId::Sha256;
@@ -89,7 +71,7 @@ fn coordinate(bytes: &[u8]) -> Result<[u8; 32]> {
 }
 
 impl Key {
-    pub fn read(path: &Path, certificate: &[Subkey]) -> Result<Self> {
+    pub fn read(path: &Path, certificate: &Certificate) -> Result<Self> {
         let file = File::open(path)?;
         // Keep the overflow probe in the same zeroizing allocation as the key.
         let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_KEY_FILE_SIZE + 2));
@@ -115,7 +97,16 @@ impl Key {
             "policy authorization is not supported"
         );
         let (material, subkey) = Self::card_public(&public, certificate)?;
-        let slot = subkey.slot()?;
+        let slot = subkey.slot;
+        let fingerprint = subkey.key.fingerprint().as_bytes().try_into()?;
+        let created = u32::try_from(
+            subkey
+                .key
+                .creation_time()
+                .duration_since(UNIX_EPOCH)?
+                .as_secs(),
+        )?
+        .to_be_bytes();
         let usage = if slot == Slot::Decrypt {
             TpmaObject::DECRYPT
         } else {
@@ -131,8 +122,8 @@ impl Key {
         Ok(Self {
             slot,
             attributes: Self::card_attributes(&public, slot)?,
-            fingerprint: subkey.fingerprint,
-            created: subkey.created,
+            fingerprint,
+            created,
             public: crate::card::tlv(0x7f49, &material),
             load: TpmLoadCommand {
                 handles: [key.parent()],
@@ -144,16 +135,15 @@ impl Key {
 
     fn card_public<'a>(
         public: &Tpm2bPublic,
-        certificate: &'a [Subkey],
-    ) -> Result<(Vec<u8>, &'a Subkey)> {
+        certificate: &'a Certificate,
+    ) -> Result<(Vec<u8>, tpm2_cli::openpgp::Subkey<'a>)> {
         Ok(match (&public.parameters, &public.unique) {
             (TpmuPublicParms::Ecc(p), TpmuPublicId::Ecc(q)) => {
                 ensure!(p.curve_id == TpmEccCurve::NistP256, "expected a P-256 key");
                 let point = [&[4][..], &coordinate(&q.x)?, &coordinate(&q.y)?].concat();
-                let oid = [&[8][..], P256].concat();
                 (
                     crate::card::tlv(0x86, &point),
-                    certificate::find(certificate, &[18, 19], &oid, &point)?,
+                    certificate.find(&Selector::P256(&point))?,
                 )
             }
             (TpmuPublicParms::Rsa(p), TpmuPublicId::Rsa(n)) => {
@@ -171,7 +161,7 @@ impl Key {
                         crate::card::tlv(0x82, &[1, 0, 1]),
                     ]
                     .concat(),
-                    certificate::find(certificate, &[1], n, &[1, 0, 1])?,
+                    certificate.find(&Selector::Rsa(n))?,
                 )
             }
             _ => bail!("expected a P-256 or RSA key"),

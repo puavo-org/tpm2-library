@@ -8,16 +8,17 @@ repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
+[[bin]]
+name = "tpm2cd"
+required-features = ["openssl"]
+
 [features]
 default = ["openssl"]
 openssl = ["tpm2-cli/openssl", "tpm2-device/openssl"]
-aws-lc = ["tpm2-cli/aws-lc", "tpm2-device/aws-lc"]
-aws-lc-fips = ["tpm2-cli/aws-lc-fips", "tpm2-device/aws-lc-fips"]
 
 [dependencies]
 anyhow.workspace = true
 argh.workspace = true
-hex.workspace = true
 log.workspace = true
 openssl.workspace = true
 tpm2-cli.workspace = true

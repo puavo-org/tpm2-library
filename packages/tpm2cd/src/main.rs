@@ -6,7 +6,6 @@
 #![deny(clippy::all, clippy::pedantic)]
 
 mod card;
-mod certificate;
 mod key;
 
 use anyhow::{Context, Result, ensure};
@@ -107,7 +106,9 @@ impl Options {
                 tpm2_cli::UsageError("specify one to three TPMKeys")
             );
         }
-        let certificate = certificate::read(certificate)?;
+        let certificate = tpm2_cli::openpgp::Certificate::read_public(
+            std::fs::File::open(certificate).with_context(|| certificate.display().to_string())?,
+        )?;
         let mut keys: [Option<Key>; 3] = Default::default();
         let positional = paths.iter().map(|path| (path, None));
         for (path, expected) in positional.chain(named) {

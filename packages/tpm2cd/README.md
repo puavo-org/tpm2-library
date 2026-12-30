@@ -1,10 +1,13 @@
 # tpm2cd
 
 [tpm2cd(1)] presents TPM-backed OpenPGP subkeys as a read-only card. It
-requires a TPM, GnuPG and a virtual PC/SC reader. The reader driver is not
-bundled.
+requires a TPM and a virtual PC/SC reader. The reader driver is not bundled.
 
-On shared Linux hosts, use the [isolated reader][reader].
+Use the default OpenSSL backend. AWS-LC and AWS-LC-FIPS builds omit
+`tpm2cd` and build `tpm2sh` without OpenPGP import.
+
+The reader protocol carries PINs and decrypted data in cleartext. On Linux,
+use the [isolated reader][reader].
 
 ## OpenPGP request path
 

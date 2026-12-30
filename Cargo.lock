@@ -2101,7 +2101,6 @@ version = "1.9.20"
 dependencies = [
  "anyhow",
  "argh",
- "hex",
  "log",
  "openssl",
  "tpm2-device",

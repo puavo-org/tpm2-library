@@ -17,18 +17,21 @@ tpm2cd \- present TPM-backed OpenPGP subkeys as a virtual smartcard
 .YS
 .SH DESCRIPTION
 .B tpm2cd
-runs in the foreground and presents a read-only OpenPGP card to GnuPG
-through a virtual PC/SC reader (vpcd).
-Start the reader separately. The daemon connects to it over IPv4 loopback
-and must be restarted after a disconnect.
+runs in the foreground and presents a read-only OpenPGP card to clients
+such as GnuPG through a virtual PC/SC reader (vpcd).
+Start the reader separately. Restart the daemon after a disconnect.
+.P
+.B tpm2cd
+requires the default OpenSSL backend.
+AWS-LC and AWS-LC-FIPS builds omit the daemon and provide
+.B tpm2sh
+without OpenPGP subkey import.
 .P
 Supply one exported public OpenPGP certificate in binary or ASCII armor
 and one to three loadable TPMKey files in PEM or DER format.
-The daemon runs
-.B gpg \-\-show\-keys
-from
-.B PATH
-without importing the certificate.
+The daemon validates the certificate in process without
+.B gpg
+or a GnuPG keyring. Keep the secret subkey backup offline.
 .P
 Each TPMKey must match a version 4 public subkey with exactly one of the
 signing, encryption or authentication usages. Supply at most one key per slot.

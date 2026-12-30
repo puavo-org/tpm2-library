@@ -53,13 +53,14 @@ Run `make` to build the workspace or `make install` to install the tools and
 manuals. Run `cargo doc --workspace --no-deps` to build the API documentation.
 See `make help` for the target list.
 
-On Linux, build either tool with `--no-default-features --features aws-lc`
+`tpm2cd` and OpenPGP import in `tpm2sh` require the default OpenSSL backend.
+On Linux, build `tpm2sh` with `--no-default-features --features aws-lc`
 to use AWS-LC for TPM operations. Select `aws-lc-fips` for FIPS mode.
 Neither AWS-LC build supports SM2, SM3, P-192 or Brainpool.
 
-In FIPS mode, `tpm2sh` HTTPS requires libcurl 8.14 or later with OpenSSL 3
-and a configured FIPS provider. `tpm2cd` needs no OpenSSL FIPS provider.
-This mode does not certify the applications.
+On Linux, `tpm2sh` HTTPS in FIPS mode requires libcurl 8.14 or later with
+OpenSSL 3 and a configured FIPS provider. FIPS mode does not certify
+`tpm2sh`.
 
 ## Release packages
 
