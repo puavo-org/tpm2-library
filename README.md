@@ -84,8 +84,8 @@ Send questions to [tpm-protocol@lists.linux.dev][list]
 
 ## License
 
-`tpm2sh`, `tpm2cd` and `tpm2_cli` use `GPL-2.0-or-later`. The other crates
-use `MIT OR Apache-2.0`.
+`tpm2sh` and `tpm2cd` use `GPL-2.0-or-later`. The libraries use
+`MIT OR Apache-2.0`.
 
 [tpm2-protocol]: packages/tpm2-protocol
 [tpm2-device]: packages/tpm2-device
