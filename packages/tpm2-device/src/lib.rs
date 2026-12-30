@@ -83,8 +83,9 @@ use tpm2_protocol::{
     data::{
         Tpm2bAuth, Tpm2bEncryptedSecret, Tpm2bName, Tpm2bNonce, TpmAlgId, TpmCap, TpmCc,
         TpmEccCurve, TpmHt, TpmPt, TpmRc, TpmRcBase, TpmRh, TpmSe, TpmSt, TpmaSession,
-        TpmsAlgProperty, TpmsAuthCommand, TpmsAuthResponse, TpmsCapabilityData, TpmsContext,
-        TpmsPcrSelect, TpmsPcrSelection, TpmtPublic, TpmtSymDefObject, TpmuCapabilities,
+        TpmlTaggedTpmProperty, TpmsAlgProperty, TpmsAuthCommand, TpmsAuthResponse,
+        TpmsCapabilityData, TpmsContext, TpmsPcrSelect, TpmsPcrSelection, TpmtPublic,
+        TpmtSymDefObject, TpmuCapabilities,
     },
     frame::{
         TpmAuthCommands, TpmCommandValue as TpmCommand, TpmContextLoadCommand,
@@ -561,10 +562,6 @@ impl TpmDevice {
     }
 
     /// Reads one page of capability data.
-    ///
-    /// # Errors
-    ///
-    /// Propagates errors from [`Self::transmit`] and response decoding.
     fn get_capability_page(
         &mut self,
         cap: TpmCap,
@@ -583,6 +580,19 @@ impl TpmDevice {
         Ok((body.more_data.into(), body.capability_data))
     }
 
+    fn tpm_properties(
+        &mut self,
+        first: TpmPt,
+        count: u32,
+    ) -> Result<TpmlTaggedTpmProperty, TpmDeviceError> {
+        let cap = TpmCap::TpmProperties;
+        let (_, page) = self.get_capability_page(cap, first.value().into(), count.into())?;
+        match page.data {
+            TpmuCapabilities::TpmProperties(props) => Ok(props),
+            _ => Err(TpmDeviceError::MissingCapability(cap)),
+        }
+    }
+
     /// Reads a specific TPM property.
     ///
     /// # Errors
@@ -590,21 +600,11 @@ impl TpmDevice {
     /// Returns [`TpmDeviceError::MissingCapability`] if the TPM does not
     /// return the property. Propagates command and decoding errors.
     pub fn fetch_tpm_property(&mut self, property: TpmPt) -> Result<u32, TpmDeviceError> {
-        let (_, cap_data) = self.get_capability_page(
-            TpmCap::TpmProperties,
-            TpmUint32::from(property.value()),
-            TpmUint32::from(1),
-        )?;
-
-        let TpmuCapabilities::TpmProperties(props) = &cap_data.data else {
-            return Err(TpmDeviceError::MissingCapability(TpmCap::TpmProperties));
-        };
-
-        let Some(prop) = props.iter().find(|prop| prop.property == property) else {
-            return Err(TpmDeviceError::MissingCapability(TpmCap::TpmProperties));
-        };
-
-        Ok(prop.value.value())
+        self.tpm_properties(property, 1)?
+            .iter()
+            .find(|prop| prop.property == property)
+            .map(|prop| prop.value.value())
+            .ok_or(TpmDeviceError::MissingCapability(TpmCap::TpmProperties))
     }
 
     /// Reads the TPM's remaining dictionary-attack attempts in one capability query.
@@ -614,24 +614,15 @@ impl TpmDevice {
     /// Returns [`TpmDeviceError::MissingCapability`] if either property is absent.
     /// Propagates command and decoding errors.
     pub fn remaining_auth_tries(&mut self) -> Result<u32, TpmDeviceError> {
-        let (_, cap_data) = self.get_capability_page(
-            TpmCap::TpmProperties,
-            TpmPt::LockoutCounter.value().into(),
-            2u32.into(),
-        )?;
-        let missing = TpmDeviceError::MissingCapability(TpmCap::TpmProperties);
-        let TpmuCapabilities::TpmProperties(props) = &cap_data.data else {
-            return Err(missing);
-        };
-        let mut props = props.iter();
-        match (props.next(), props.next()) {
-            (Some(failures), Some(max))
+        let props = self.tpm_properties(TpmPt::LockoutCounter, 2)?;
+        match &props[..] {
+            [failures, max, ..]
                 if failures.property == TpmPt::LockoutCounter
                     && max.property == TpmPt::MaxAuthFail =>
             {
                 Ok(max.value.value().saturating_sub(failures.value.value()))
             }
-            _ => Err(missing),
+            _ => Err(TpmDeviceError::MissingCapability(TpmCap::TpmProperties)),
         }
     }
 
