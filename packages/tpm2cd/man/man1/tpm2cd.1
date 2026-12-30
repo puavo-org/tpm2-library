@@ -39,19 +39,23 @@ Before opening the TPM, the daemon checks each key option against that usage.
 Alternatively, omit the key options and pass the TPMKey files in any order
 after the certificate.
 .SH KEYS
-The keys must be unrestricted, use password authorization with dictionary
-attack protection, and have an ECC storage parent with empty authorization.
-Use
-.B tpm2sh import \-\-loadable \-\-lock
-on the target TPM; importable transfer files do not work.
-The recorded persistent parent must exist on the target TPM.
-For a transient or owner handle, the daemon recreates the TCG H-2 P-256
-storage primary under the owner hierarchy with empty authorization.
-The daemon does not create OpenPGP bindings or read secret backups.
+Import the existing subkeys with
+.B tpm2sh import \-\-loadable \-\-lock \-\-subkey
+under the same persistent P-256 storage parent with empty authorization.
 .P
-RSA (2048, 3072 or 4096 bits with exponent 65537) and NIST P-256 are
-supported, subject to TPM support. Signing and authentication use SHA-256
-with RSASSA or ECDSA; decryption uses RSAES or ECDH.
+Each SHA-256 policy must require the same initialized PIN_FAIL NV index
+through PolicySecret, then restrict the command with PolicyCommandCode.
+Use cc(sign) for signing and authentication, cc(rsadecrypt) for RSA
+decryption or cc(ecdhzgen) for ECDH.
+The daemon rejects password authorization, alternate policy branches,
+unexpected attributes and mismatches with the live index or policy digest.
+To change a key's policy, import the original subkey again.
+Editing the TPMKey file cannot change the TPM object's policy.
+.P
+The TPM must support the selected key type: RSA (2048, 3072 or 4096 bits
+with exponent 65537) or NIST P-256.
+Signing and authentication use SHA-256 with RSASSA or ECDSA;
+decryption uses RSAES or ECDH.
 .SH OPTIONS
 .TP
 .BI "\-s, \-\-sign " key
@@ -86,14 +90,12 @@ Print the version and exit.
 .SH ENVIRONMENT
 .TP
 .B TPM2CD_DEVICE
-TPM character device path on Unix. Ignored if empty or if
-.B \-\-device
-is set.
+Default Unix TPM device path. Empty values are ignored.
 .TP
 .B RUST_LOG
 Log filter. The default level is
 .BR info .
-.SH READER
+.SH GNUPG READER CONFIGURATION
 Import only the public certificate into the GnuPG home that uses the
 virtual reader. Use a separate home if another reader holds those keys.
 For the first default virtual slot on Linux, set the following in
@@ -104,16 +106,36 @@ pcsc-shared
 reader-port Virtual PCD 00 00
 .EE
 Restart scdaemon after changing its configuration.
+Set
+.B personal-digest-preferences SHA256
+in the dedicated home's
+.I gpg.conf
+so that GnuPG requests a supported signing digest.
+.P
+GnuPG 2.4.7 remembers PIN verification across decryption and SSH
+authentication requests. The card consumes it after one operation.
+Before the next decryption or SSH authentication, run in the same GnuPG home:
+.EX
+gpg\-connect\-agent 'scd passwd \-\-clear OPENPGP.2' /bye
+.EE
+Check for an OK response. This clears verification without changing the PIN
+or the retry count. Signing uses a separate verification.
 .SH SECURITY NOTES
 The vpcd protocol carries PINs and decrypted data in cleartext.
 Although the daemon connects over loopback, stock vpcd listens on all IPv4
 interfaces. Isolate the reader and its clients on shared hosts.
 .P
-Use the same 6 to 32 byte PIN for all slots.
-The TPM checks it during the private operation. Each signature requires a
-PIN; decryption and authentication share a PIN for up to 30 seconds. A card
-reset clears cached PINs. The TPM dictionary attack counter is shared with
-other lockout-protected keys on the same TPM.
+The TPM checks the PIN at VERIFY.
+The daemon retains a TPM policy session for one private operation, at
+most 30 seconds or until card reset, whichever comes first.
+It does not cache the PIN.
+Three consecutive failures block the index for all slots, including
+after restart.
+Successful PIN verification clears the failure count before lockout.
+The TPM owner can reset or replace the index.
+Protect the owner authorization separately and restrict access to the TPM:
+other clients can exhaust the retries.
+The PIN does not establish physical presence or confirm what is signed.
 .P
 For SSH authentication, verify the card's authentication fingerprint
 before exporting the public key. Keep the agent socket private: a separate

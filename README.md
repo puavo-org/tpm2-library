@@ -37,8 +37,8 @@ flowchart TB
     crypto["tpm2-crypto"]
     protocol["tpm2-protocol"]
 
-    sh --> app & device & service & policy & vtpm & tpmkey
-    cd --> app & device & tpmkey
+    sh & cd --> app & device & policy & vtpm & tpmkey
+    sh --> service
     app --> device & policy
     device & policy & vtpm --> crypto
     crypto & service & tpmkey --> protocol

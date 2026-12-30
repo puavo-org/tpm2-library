@@ -324,6 +324,18 @@ reset the failure count on an existing compatible index using owner
 authorization, without changing its PIN.
 The owner can also replace the index; protect that authorization as
 carefully as the signing key.
+.IP
+To provision an index and import an existing OpenPGP signing subkey
+from offline storage, set SIGN_FPR to its full fingerprint:
+.EX
+tpm2sh pin 81000001 01500041
+tpm2sh import \-\-loadable \-\-lock \-\-subkey "$SIGN_FPR" \e
+    \-\-policy 'secret(01500041) and cc(sign)' \e
+    \-I /media/backup/subkeys.pgp \-O sign.tpm 81000001
+.EE
+Use the same index for all slots. For authentication use cc(sign);
+for encryption use cc(rsadecrypt) with RSA or cc(ecdhzgen) with P-256.
+Do not set a separate key password for these keys.
 .TP
 .B create \fR[\fB\-\-ak\fR | \fB\-\-enrollment \fIfile\fR] \fIparent algorithm
 Create a child object under
@@ -389,10 +401,15 @@ Encryption uses ECDH or RSAES. An explicit
 .I algorithm
 must match this template.
 .IP
-A protected backup prompts for its passphrase on the controlling terminal,
-not standard input. To set separate authorization for the TPM key, use
-.BR \-\-prompt\-password ,
-which prompts without echo for 1 to 32 bytes.
+For encrypted subkeys only, import reads the backup passphrase from
+the controlling terminal, not standard input. For keys used by
+.BR tpm2cd (1),
+set the card PIN with
+.B tpm2sh pin
+and omit
+.BR \-\-prompt\-password .
+That option prompts without echo for 1 to 32 bytes of separate TPM key
+authorization, which the daemon rejects.
 The hexadecimal
 .B \-\-password
 option is not accepted for OpenPGP input.
@@ -897,6 +914,7 @@ Require authorization of the object identified by handle 80000000.
 For a written NV index, the policy binds its verified Name, not just
 the numeric handle.
 The shell can create such a policy but does not replay NV authorization.
+Use the card daemon for keys provisioned for it.
 .TP
 .B authvalue()
 Require proof of the object's authorization value.

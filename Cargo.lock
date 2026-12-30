@@ -2105,9 +2105,12 @@ dependencies = [
  "argh",
  "log",
  "openssl",
+ "tpm2-crypto",
  "tpm2-device",
+ "tpm2-policy-language",
  "tpm2-protocol",
  "tpm2-tpmkey",
+ "tpm2-vtpm",
  "tpm2_cli",
  "zeroize",
 ]

@@ -7,6 +7,7 @@
 
 mod card;
 mod key;
+mod policy;
 
 use anyhow::{Context, Result, ensure};
 use argh::FromArgs;
@@ -191,7 +192,6 @@ fn serve(mut stream: TcpStream, card: &mut Card) -> Result<()> {
             Err(e) => return Err(e.into()),
         }
         stream.read_exact(&mut size[1..])?;
-        frame.zeroize();
         frame.resize(usize::from(u16::from_be_bytes(size)), 0);
         stream.read_exact(&mut frame)?;
         match frame.as_slice() {

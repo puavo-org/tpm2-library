@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use crate::card::ApduResponse;
+use crate::{card::ApduResponse, policy::Policy};
 use anyhow::{Context, Result, bail, ensure};
 use std::{fs::File, io::Read, path::Path, time::UNIX_EPOCH};
 pub use tpm2_cli::openpgp::Slot;
 use tpm2_cli::openpgp::{Certificate, Selector};
-use tpm2_device::{TpmDevice, TpmPassword};
+use tpm2_crypto::tpm_make_name;
+use tpm2_device::{TpmDevice, TpmPassword, TpmPolicySession};
 use tpm2_protocol::{
     TpmUnmarshal,
     basic::TpmHandle,
     data::{
-        Tpm2bData, Tpm2bDigest, Tpm2bEccPoint, Tpm2bPrivate, Tpm2bPublic, TpmAlgId, TpmEccCurve,
-        TpmHt, TpmRc, TpmRcBase, TpmRh, TpmSt, TpmaObject, TpmsEccPoint, TpmsSchemeHash,
+        Tpm2bData, Tpm2bDigest, Tpm2bEccPoint, Tpm2bName, Tpm2bPrivate, Tpm2bPublic, TpmAlgId,
+        TpmCc, TpmEccCurve, TpmHt, TpmRh, TpmSt, TpmaObject, TpmsEccPoint, TpmsSchemeHash,
         TpmtRsaDecrypt, TpmtSigScheme, TpmtTkHashcheck, TpmuAsymScheme, TpmuPublicId,
         TpmuPublicParms, TpmuSigScheme, TpmuSignature,
     },
     frame::{
-        TpmCreatePrimaryResponse, TpmEcdhZGenCommand, TpmEcdhZGenResponse, TpmLoadCommand,
-        TpmLoadResponse, TpmRsaDecryptCommand, TpmRsaDecryptResponse, TpmSignCommand,
-        TpmSignResponse,
+        TpmEcdhZGenCommand, TpmEcdhZGenResponse, TpmLoadCommand, TpmLoadResponse,
+        TpmRsaDecryptCommand, TpmRsaDecryptResponse, TpmSignCommand, TpmSignResponse,
     },
 };
 use tpm2_tpmkey::{MAX_KEY_FILE_SIZE, TpmKeyFile, TpmKeyType};
@@ -37,27 +37,9 @@ pub struct Key {
     pub fingerprint: [u8; 20],
     pub created: [u8; 4],
     pub public: Vec<u8>,
+    pub policy: Policy,
+    name: Tpm2bName,
     load: TpmLoadCommand,
-}
-
-fn flush_after<T>(device: &mut TpmDevice, handle: TpmHandle, result: Result<T>) -> Result<T> {
-    let flush = device.flush_context(handle);
-    let value = result?;
-    flush?;
-    Ok(value)
-}
-
-fn load_and_execute<T>(
-    device: &mut TpmDevice,
-    load: &TpmLoadCommand,
-    operation: impl FnOnce(&mut TpmDevice, TpmHandle) -> Result<T>,
-) -> Result<T> {
-    let [handle] = device
-        .transmit_authorized(load, &mut TpmPassword(&[]))?
-        .unmarshal::<TpmLoadResponse>()?
-        .handles;
-    let result = operation(device, handle);
-    flush_after(device, handle, result)
 }
 
 fn coordinate(bytes: &[u8]) -> Result<[u8; 32]> {
@@ -80,22 +62,15 @@ impl Key {
         ensure!(bytes.len() <= MAX_KEY_FILE_SIZE, "TPMKey exceeds 64 KiB");
         let key = TpmKeyFile::from_bytes(&bytes)?;
         ensure!(
-            key.kind() != TpmKeyType::Importable,
-            "importable TPMKeys are not supported; use `tpm2sh import --loadable` with the original private key on the target TPM"
+            key.kind() == TpmKeyType::Loadable
+                && !key.rsa_parent()
+                && TpmHt::from_handle(key.parent().value()) == Some(TpmHt::Persistent),
+            "expected a loadable TPMKey under a persistent ECC parent"
         );
-        ensure!(
-            key.kind() == TpmKeyType::Loadable && !key.rsa_parent(),
-            "expected a loadable TPMKey under an ECC parent"
-        );
-        ensure!(!key.empty_auth(), "set the TPMKey password to the card PIN");
         let (public, rest) = Tpm2bPublic::unmarshal(key.public())?;
         ensure!(rest.is_empty(), "trailing public data");
         let (private, rest) = Tpm2bPrivate::unmarshal(key.private())?;
         ensure!(rest.is_empty(), "trailing private data");
-        ensure!(
-            public.auth_policy.is_empty() && key.policy().is_empty() && key.auth_policy().is_none(),
-            "policy authorization is not supported"
-        );
         let (material, subkey) = Self::card_public(&public, certificate)?;
         let slot = subkey.slot;
         let fingerprint = subkey.key.fingerprint().as_bytes().try_into()?;
@@ -107,19 +82,20 @@ impl Key {
                 .as_secs(),
         )?
         .to_be_bytes();
-        let usage = if slot == Slot::Decrypt {
-            TpmaObject::DECRYPT
-        } else {
-            TpmaObject::SIGN_ENCRYPT
+        let (usage, command) = match slot {
+            Slot::Sign | Slot::Authenticate => (TpmaObject::SIGN_ENCRYPT, TpmCc::Sign),
+            Slot::Decrypt if public.object_type == TpmAlgId::Rsa => {
+                (TpmaObject::DECRYPT, TpmCc::RsaDecrypt)
+            }
+            Slot::Decrypt => (TpmaObject::DECRYPT, TpmCc::EcdhZGen),
         };
-        let attrs = public.object_attributes;
         ensure!(
-            attrs.contains(usage | TpmaObject::USER_WITH_AUTH)
-                && !attrs.contains(TpmaObject::RESTRICTED)
-                && !attrs.contains(TpmaObject::NO_DA),
-            "expected an unrestricted {slot} key with dictionary attack protection (--lock)"
+            public.object_attributes == (usage | TpmaObject::ADMIN_WITH_POLICY),
+            "expected a policy-only {slot} key (import with --loadable --lock and no password)"
         );
         Ok(Self {
+            policy: Policy::check(&key, &public, command)?,
+            name: tpm_make_name(&public)?,
             slot,
             attributes: Self::card_attributes(&public, slot)?,
             fingerprint,
@@ -217,55 +193,36 @@ impl Key {
         device: &mut TpmDevice,
         operation: impl FnOnce(&mut TpmDevice, TpmHandle) -> Result<T>,
     ) -> Result<T> {
-        let parent = self.load.handles[0].value();
-        let parent_type = TpmHt::from_handle(parent);
-        if parent_type == Some(TpmHt::Persistent) {
-            return load_and_execute(device, &self.load, operation);
-        }
-        ensure!(
-            parent_type == Some(TpmHt::Transient) || parent == TpmRh::Owner.value(),
-            "unsupported TPMKey parent"
-        );
-
-        let primary_handle = {
-            let command = tpm2_cli::storage_primary_command(TpmRh::Owner);
-            let response = device.transmit_authorized(&command, &mut TpmPassword(&[]))?;
-            match response.unmarshal::<TpmCreatePrimaryResponse>() {
-                Ok(response) => response.handles[0],
-                Err(err) => {
-                    let handle = response
-                        .rc()
-                        .is_ok_and(|rc| rc == TpmRc::Fmt0(TpmRcBase::Success))
-                        .then(|| {
-                            response
-                                .body()
-                                .get(..4)
-                                .and_then(|bytes| TpmHandle::unmarshal(bytes).ok())
-                                .map(|(handle, _)| handle)
-                        })
-                        .flatten();
-                    if let Some(handle) = handle {
-                        let _ = device.flush_context(handle);
-                    }
-                    return Err(err.into());
-                }
-            }
+        let loaded = device
+            .transmit_authorized(&self.load, &mut TpmPassword(&[]))?
+            .unmarshal::<TpmLoadResponse>()?;
+        let [handle] = loaded.handles;
+        let result = if loaded.name == self.name {
+            operation(device, handle)
+        } else {
+            Err(anyhow::anyhow!("loaded key Name mismatch"))
         };
-        let mut load = self.load.clone();
-        load.handles[0] = primary_handle;
-        let result = load_and_execute(device, &load, operation);
-        flush_after(device, primary_handle, result)
+        let flush = device.flush_context(handle);
+        let value = result?;
+        flush?;
+        Ok(value)
     }
 
-    pub fn execute(&self, device: &mut TpmDevice, pin: &[u8], data: &[u8]) -> Result<ApduResponse> {
+    pub fn execute(
+        &self,
+        device: &mut TpmDevice,
+        auth: &mut TpmPolicySession,
+        data: &[u8],
+    ) -> Result<ApduResponse> {
         let rsa = self.load.in_public.object_type == TpmAlgId::Rsa;
+        let names = std::slice::from_ref(&self.name);
         self.with_loaded(device, |device, handle| {
-            let mut auth = TpmPassword(pin);
+            self.policy.restrict(device, auth)?;
             if self.slot == Slot::Decrypt {
                 return if rsa {
-                    rsa_decrypt(device, handle, &mut auth, data)
+                    rsa_decrypt(device, handle, auth, names, data)
                 } else {
-                    ecdh(device, handle, &mut auth, data)
+                    ecdh(device, handle, auth, names, data)
                 };
             }
             let digest = if rsa {
@@ -295,7 +252,7 @@ impl Key {
                 },
             };
             let response = device
-                .transmit_authorized(&command, &mut auth)?
+                .transmit_authorized_with(&command, auth, &names)?
                 .unmarshal::<TpmSignResponse>()?;
             Ok(match response.signature.signature {
                 TpmuSignature::Ecdsa(s) if !rsa && s.hash == SIGNING_HASH => {
@@ -314,7 +271,8 @@ impl Key {
 fn rsa_decrypt(
     device: &mut TpmDevice,
     handle: TpmHandle,
-    auth: &mut TpmPassword<'_>,
+    auth: &mut TpmPolicySession,
+    names: &[Tpm2bName],
     data: &[u8],
 ) -> Result<ApduResponse> {
     let command = TpmRsaDecryptCommand {
@@ -330,7 +288,7 @@ fn rsa_decrypt(
         label: Tpm2bData::default(),
     };
     let mut response = device
-        .transmit_authorized(&command, auth)?
+        .transmit_authorized_with(&command, auth, &names)?
         .unmarshal::<TpmRsaDecryptResponse>()?;
     let result = ApduResponse::success(&response.message);
     response.message.as_mut().zeroize();
@@ -340,7 +298,8 @@ fn rsa_decrypt(
 fn ecdh(
     device: &mut TpmDevice,
     handle: TpmHandle,
-    auth: &mut TpmPassword<'_>,
+    auth: &mut TpmPolicySession,
+    names: &[Tpm2bName],
     data: &[u8],
 ) -> Result<ApduResponse> {
     let point = data
@@ -357,7 +316,7 @@ fn ecdh(
         },
     };
     let mut response = device
-        .transmit_authorized(&command, auth)?
+        .transmit_authorized_with(&command, auth, &names)?
         .unmarshal::<TpmEcdhZGenResponse>()?;
     let result = coordinate(&response.out_point.x).map(|mut x| {
         let reply = ApduResponse::success(&x);

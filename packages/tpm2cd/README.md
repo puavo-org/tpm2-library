@@ -6,8 +6,57 @@ requires a TPM and a virtual PC/SC reader. The reader driver is not bundled.
 Use the default OpenSSL backend. AWS-LC and AWS-LC-FIPS builds omit
 `tpm2cd` and build `tpm2sh` without OpenPGP import.
 
+`tpm2cd` validates the public certificate in process, matches each TPMKey
+to a subkey and checks its PIN policy against the TPM. It needs no secret
+key backup, `gpg` executable or GnuPG keyring.
+
 The reader protocol carries PINs and decrypted data in cleartext. On Linux,
 use the [isolated reader][reader].
+
+## Provision a signing subkey
+
+Keep the Certify key offline as described in the [kernel maintainer guide].
+Use a GnuPG `--export-secret-subkeys` backup and the matching public
+certificate (`gpg --export`). On the target machine, boot a trusted offline
+environment. The importer sees the private subkeys in memory.
+
+This example uses GnuPG as the card client. It assumes a protected TPM
+owner hierarchy, a persistent P-256 storage parent at `81000001` and an
+unused PIN index. Use a single-purpose v4 RSA or NIST P-256 subkey.
+Ed25519 and cv25519 are not supported.
+
+```sh
+cargo build -p tpm2sh
+gpg --show-keys --with-subkey-fingerprint card.pgp
+# Set SIGN_FPR to the full fingerprint of the [S] subkey, not the primary.
+target/debug/tpm2sh pin 81000001 01500041
+target/debug/tpm2sh import --loadable --lock --subkey "$SIGN_FPR" \
+    --policy 'secret(01500041) and cc(sign)' \
+    -I /media/backup/subkeys.pgp -O sign.tpm 81000001
+```
+
+`tpm2sh pin` asks for the TPM owner authorization, then for a new card
+PIN and confirmation. Use that PIN when the card client prompts you.
+`tpm2sh import` prompts on the controlling terminal for the backup
+passphrase only if the selected subkey is encrypted. Omit
+`--prompt-password`: it sets separate TPM key authorization, which
+`tpm2cd` rejects.
+
+Unmount the backup and keep it offline. On Linux, follow the
+[isolated reader][reader] instructions to install `card.pgp` and `sign.tpm`
+and start `tpm2cd.service`. In the signing user's dedicated GnuPG home,
+import only the public certificate and set
+`personal-digest-preferences SHA256` in `gpg.conf`.
+Check that the card fingerprint matches and the signing subkey shows
+`ssb>` before signing a test tag in a disposable repository:
+
+```sh
+gpg --import card.pgp
+gpg --card-status
+gpg --list-secret-keys --with-subkey-fingerprint
+git tag -s -u "${SIGN_FPR}!" -m test card-test
+git verify-tag card-test
+```
 
 ## OpenPGP request path
 
@@ -37,5 +86,7 @@ flowchart TB
 ```
 
 [tpm2cd(1)]: man/man1/tpm2cd.1
+[kernel maintainer guide]:
+  https://docs.kernel.org/process/maintainer-pgp-guide.html
 [reader]:
   https://github.com/puavo-org/tpm2-library/tree/main/packages/tpm2cd/systemd

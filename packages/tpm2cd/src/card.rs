@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use crate::key::{Key, Slot};
+use crate::{
+    key::{Key, Slot},
+    policy::CardPin,
+};
+use anyhow::{Context, ensure};
 use std::time::{Duration, Instant};
-use tpm2_device::{TpmDevice, TpmDeviceError};
+use tpm2_device::{TpmDevice, TpmDeviceError, TpmPolicySession, TpmSession};
 use tpm2_protocol::data::TpmRcBase;
 use zeroize::Zeroizing;
 
@@ -90,9 +94,18 @@ fn payload(bytes: &[u8]) -> Option<&[u8]> {
     body.get(..size)
 }
 
-struct Pin {
-    bytes: Zeroizing<Vec<u8>>,
+struct Verified {
+    session: TpmPolicySession,
     received: Instant,
+}
+
+impl Verified {
+    fn flush(self, device: &mut TpmDevice) -> Result<(), u16> {
+        self.session.flush(device).map_err(|error| {
+            log::error!("flushing PIN session: {error}");
+            UNKNOWN
+        })
+    }
 }
 
 pub struct Card {
@@ -102,17 +115,44 @@ pub struct Card {
     application: Vec<u8>,
     discretionary: Vec<u8>,
     selected: bool,
-    pins: [Option<Pin>; 2],
+    pin: CardPin,
+    verified: [Option<Verified>; 2],
     signatures: u32,
+}
+
+fn is_pin_auth_error(error: &anyhow::Error) -> bool {
+    let rc = error.chain().find_map(|cause| match cause.downcast_ref() {
+        Some(TpmDeviceError::TpmRc(rc)) => Some(rc.base()),
+        _ => None,
+    });
+    matches!(rc, Some(TpmRcBase::BadAuth | TpmRcBase::AuthUnavailable))
+}
+
+impl Drop for Card {
+    fn drop(&mut self) {
+        self.reset();
+    }
 }
 
 impl Card {
     pub fn new(keys: [Option<Key>; 3], mut device: TpmDevice) -> anyhow::Result<Self> {
+        let binding = keys
+            .iter()
+            .flatten()
+            .next()
+            .context("missing card key")?
+            .policy
+            .binding;
+        let pin = CardPin::open(&mut device, binding)?;
         let mut fingerprints = Vec::new();
         let mut times = Vec::new();
         let mut discretionary = tlv(0xc0, &[0; 10]);
         for (tag, key) in (0xc1..=0xc3).zip(&keys) {
             if let Some(key) = key {
+                ensure!(
+                    key.policy.binding == binding,
+                    "card keys must share the same PIN index and parent"
+                );
                 key.with_loaded(&mut device, |_, _| Ok(()))?;
                 fingerprints.extend(key.fingerprint);
                 times.extend(key.created);
@@ -138,23 +178,32 @@ impl Card {
             application,
             discretionary,
             selected: false,
-            pins: [None, None],
+            pin,
+            verified: [None, None],
             signatures: 0,
         })
     }
 
+    fn clear(&mut self, index: usize) -> Result<(), u16> {
+        self.verified[index]
+            .take()
+            .map_or(Ok(()), |verified| verified.flush(&mut self.device))
+    }
+
     pub fn reset(&mut self) {
         self.selected = false;
-        self.pins = [None, None];
+        for index in 0..self.verified.len() {
+            let _ = self.clear(index);
+        }
     }
 
     pub fn expire(&mut self) {
-        for pin in &mut self.pins {
-            if pin
+        for index in 0..self.verified.len() {
+            if self.verified[index]
                 .as_ref()
                 .is_some_and(|p| p.received.elapsed() >= Duration::from_secs(30))
             {
-                *pin = None;
+                let _ = self.clear(index);
             }
         }
     }
@@ -201,23 +250,12 @@ impl Card {
                 let key = self.keys[slot as usize].as_ref().ok_or(NOT_FOUND)?;
                 Ok(ApduResponse::success(&key.public))
             }
-            (0x20, 0x81 | 0x82) => {
-                let pin = &mut self.pins[usize::from(*p2 - 0x81)];
-                if data.is_empty() {
-                    if pin.is_none() {
-                        return Err(0x63c1);
-                    }
-                } else {
-                    *pin = None;
-                    if !(6..=32).contains(&data.len()) {
-                        return Err(0x6700);
-                    }
-                    // The TPM checks PW1 on the private command, not on VERIFY.
-                    *pin = Some(Pin {
-                        bytes: Zeroizing::new(data.to_vec()),
-                        received: Instant::now(),
-                    });
+            (0x20, 0x81 | 0x82) => self.verify(usize::from(*p2 - 0x81), data),
+            (0x20, 0xff81 | 0xff82) => {
+                if !rest.is_empty() {
+                    return Err(0x6700);
                 }
+                self.clear(usize::from(*p2 - 0x81))?;
                 Ok(ApduResponse::status(SUCCESS))
             }
             (0x2a, 0x9e9a) => self.operate(Slot::Sign, data),
@@ -227,49 +265,77 @@ impl Card {
         }
     }
 
-    fn operate(&mut self, slot: Slot, data: &[u8]) -> Reply {
-        let key = self.keys[slot as usize].as_ref().ok_or(NOT_FOUND)?;
-        // PW1 (81) authorizes one signature. scdaemon shares PW1 (82)
-        // between decryption and authentication until reset or expiry.
-        let cached = &mut self.pins[usize::from(slot != Slot::Sign)];
-        let pin = cached.as_ref().ok_or(DENIED)?;
-        match Self::remaining_pin_tries(&mut self.device) {
-            Ok(1..) => {}
-            remaining => {
-                *cached = None;
-                return Err(remaining.err().unwrap_or(BLOCKED));
+    fn verify(&mut self, index: usize, data: &[u8]) -> Reply {
+        if !data.is_empty() {
+            self.clear(index)?;
+        }
+        let remaining = self.remaining_pin_tries()?;
+        if remaining == 0 {
+            self.clear(index)?;
+            return Err(BLOCKED);
+        }
+        if data.is_empty() {
+            return self.verified[index]
+                .as_ref()
+                .map(|_| ApduResponse::status(SUCCESS))
+                .ok_or(0x63c0 | u16::from(remaining));
+        }
+        if !tpm2_cli::PinIndex::valid_pin(data) {
+            return Err(0x6700);
+        }
+        let session = match self.pin.verify(&mut self.device, data) {
+            Ok(session) => session,
+            Err(error) if is_pin_auth_error(&error) => {
+                return Err(match self.remaining_pin_tries()? {
+                    0 => BLOCKED,
+                    n => 0x63c0 | u16::from(n),
+                });
             }
-        }
-        let result = key.execute(&mut self.device, &pin.bytes, data);
-        if slot == Slot::Sign || result.is_err() {
-            *cached = None;
-        }
-        let reply = result.map_err(|e| {
-            log::error!("TPM operation failed: {e:#}");
-            let lockout = e.chain().any(|cause| {
-                matches!(
-                    cause.downcast_ref(),
-                    Some(TpmDeviceError::TpmRc(rc)) if rc.base() == TpmRcBase::Lockout
-                )
-            });
-            if lockout { BLOCKED } else { DENIED }
-        })?;
+            Err(error) => {
+                log::error!("authorizing card PIN: {error:#}");
+                return Err(UNKNOWN);
+            }
+        };
+        self.verified[index] = Some(Verified {
+            session,
+            received: Instant::now(),
+        });
+        Ok(ApduResponse::status(SUCCESS))
+    }
+
+    fn operate(&mut self, slot: Slot, data: &[u8]) -> Reply {
+        let index = usize::from(slot != Slot::Sign);
+        let mut verified = self.verified[index].take().ok_or(DENIED)?;
+        let result = self.operate_once(slot, &mut verified.session, data);
+        verified.flush(&mut self.device)?;
+        let reply = result?;
         if slot == Slot::Sign {
             self.signatures = self.signatures.saturating_add(1).min(0xff_ffff);
         }
         Ok(reply)
     }
 
-    fn remaining_pin_tries(device: &mut TpmDevice) -> Result<u8, u16> {
-        let remaining = device.remaining_auth_tries().map_err(|e| {
-            log::error!("reading TPM PIN retry count: {e}");
+    fn operate_once(&mut self, slot: Slot, session: &mut TpmPolicySession, data: &[u8]) -> Reply {
+        if self.remaining_pin_tries()? == 0 {
+            return Err(BLOCKED);
+        }
+        let key = self.keys[slot as usize].as_ref().ok_or(NOT_FOUND)?;
+        key.execute(&mut self.device, session, data)
+            .map_err(|error| {
+                log::error!("TPM operation failed: {error:#}");
+                DENIED
+            })
+    }
+
+    fn remaining_pin_tries(&mut self) -> Result<u8, u16> {
+        self.pin.remaining(&mut self.device).map_err(|error| {
+            log::error!("reading TPM PIN retry count: {error:#}");
             UNKNOWN
-        })?;
-        Ok(u8::try_from(remaining).unwrap_or(u8::MAX))
+        })
     }
 
     fn pin_status(&mut self) -> Result<Vec<u8>, u16> {
-        let remaining = Self::remaining_pin_tries(&mut self.device)?;
+        let remaining = self.remaining_pin_tries()?;
         Ok(vec![0, 32, 0, 0, remaining, 0, 0])
     }
 
