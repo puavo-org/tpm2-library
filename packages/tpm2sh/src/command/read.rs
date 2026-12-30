@@ -378,6 +378,10 @@ impl Read {
         let limit = MAX_NV_BUFFER_SIZE.min(max_read_size as usize);
         anyhow::ensure!(limit != 0, "TPM reported a zero NV buffer size");
         let auth_handle = Self::resolve_nv_auth(nv_public.attributes, handle);
+        anyhow::ensure!(
+            auth_handle != Some(handle) || !nv_public.attributes.contains(TpmaNv::PIN_FAIL),
+            "tpm2sh cannot authorize reads with a PIN index: {handle:08x}"
+        );
         let auth = auth_handle.map(|h| session.auth_for(h));
         let mut bytes = Zeroizing::new(Vec::with_capacity(data_size));
         while bytes.len() < data_size {

@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-mod terminal;
-
-use self::terminal::NoEcho;
 use super::Import;
+use crate::command::terminal::NoEcho;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use openssl::{
     bn::{BigNum, BigNumContext},

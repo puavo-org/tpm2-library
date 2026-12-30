@@ -308,6 +308,23 @@ Use
 .B challenge
 on the verifier with independently trusted roots.
 .TP
+.B pin \fR[\fB\-\-unblock\fR] \fIparent index
+Define a PIN_FAIL NV index with three attempts for
+.BR tpm2cd (1).
+Use a persistent P-256 storage parent and a previously unused NV index.
+Set a strong TPM owner authorization first and keep it separate from the
+card and PIN.
+The command prompts on the controlling terminal for the hexadecimal owner
+authorization and a new PIN of 8 to 32 printable ASCII characters.
+The TPM must support PIN_FAIL and salted sessions.
+.IP
+With
+.BR \-\-unblock ,
+reset the failure count on an existing compatible index using owner
+authorization, without changing its PIN.
+The owner can also replace the index; protect that authorization as
+carefully as the signing key.
+.TP
 .B create \fR[\fB\-\-ak\fR | \fB\-\-enrollment \fIfile\fR] \fIparent algorithm
 Create a child object under
 .I parent

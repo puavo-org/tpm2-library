@@ -331,6 +331,18 @@ tpm_struct! {
 }
 
 tpm_struct! {
+    /// Retry counter and limit for a PIN index (`TPMS_NV_PIN_COUNTER_PARAMETERS`).
+    #[derive(Debug, PartialEq, Eq, Clone, Default, Copy)]
+    wire: TpmsNvPinCounterParametersWire,
+    pub struct TpmsNvPinCounterParameters {
+        /// Current number of counted authorizations.
+        pub pin_count: TpmUint32,
+        /// Maximum count before authorization is blocked.
+        pub pin_limit: TpmUint32,
+    }
+}
+
+tpm_struct! {
     /// The public area of an NV index (`TPMS_NV_PUBLIC`).
     #[derive(Debug, PartialEq, Eq, Clone, Default, Copy)]
     wire: TpmsNvPublicWire,

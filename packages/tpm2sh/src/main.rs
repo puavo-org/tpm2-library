@@ -127,6 +127,21 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     };
     let auth = build_auth_map(cli.auth)?;
     let vtpm_dir = cli.vtpm.or_else(|| env_path("TPM2SH_VTPM"));
+    if matches!(command, cli::Command::Pin(_)) {
+        ensure!(
+            auth.is_empty(),
+            UsageError("pin accepts neither --auth nor TPM2SH_AUTH")
+        );
+        ensure!(
+            vtpm_dir.is_none(),
+            UsageError("pin accepts neither --vtpm nor TPM2SH_VTPM")
+        );
+        #[cfg(windows)]
+        ensure!(
+            !cli.device.specified(),
+            UsageError("pin does not accept --pipe")
+        );
+    }
     #[cfg(unix)]
     let mut device = cli.device.open("TPM2SH_DEVICE").map_err(|err| match err {
         tpm2_cli::DeviceError::Missing => {

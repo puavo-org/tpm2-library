@@ -9,6 +9,7 @@
 mod device;
 #[cfg(feature = "openssl")]
 pub mod openpgp;
+mod pin;
 mod primary;
 #[cfg(windows)]
 #[path = "host/windows/storage.rs"]
@@ -18,6 +19,7 @@ mod windows;
 use anyhow::{Context, Result};
 use argh::{EarlyExit, FromArgs};
 pub use device::{Device, DeviceError};
+pub use pin::PinIndex;
 pub use primary::{default_symmetric, storage_primary_command, storage_primary_template};
 use std::{
     path::{Path, PathBuf},

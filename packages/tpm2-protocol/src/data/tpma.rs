@@ -96,6 +96,7 @@ tpm_bitflags! {
         const COUNTER = 0x0000_0010, "COUNTER";
         const BITS = 0x0000_0020, "BITS";
         const EXTEND = 0x0000_0040, "EXTEND";
+        const PIN_FAIL = 0x0000_0080, "PIN_FAIL";
         const POLICY_DELETE = 0x0000_0400, "POLICY_DELETE";
         const WRITELOCKED = 0x0000_0800, "WRITELOCKED";
         const WRITEALL = 0x0000_1000, "WRITEALL";

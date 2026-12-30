@@ -143,6 +143,7 @@ commands! {
     Import(command::Import),
     Load(command::Load),
     PcrEvent(command::PcrEvent),
+    Pin(command::Pin),
     Quote(command::Quote),
     Random(command::Random),
     Read(command::Read),

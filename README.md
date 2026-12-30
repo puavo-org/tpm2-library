@@ -39,7 +39,7 @@ flowchart TB
 
     sh --> app & device & service & policy & vtpm & tpmkey
     cd --> app & device & tpmkey
-    app --> device
+    app --> device & policy
     device & policy & vtpm --> crypto
     crypto & service & tpmkey --> protocol
 ```
