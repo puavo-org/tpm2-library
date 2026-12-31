@@ -562,7 +562,6 @@ impl Task for Activate {
                     }
                 }
                 .map_err(device_err)?;
-                response.validate(cc)?;
                 let (parameters, _) = response.parameters_and_auth(cc)?;
                 let recovered = Tpm2b::<ACTIVATION_SECRET_SIZE>::cast(parameters)?;
                 ensure!(!recovered.is_empty(), "empty credential response");
