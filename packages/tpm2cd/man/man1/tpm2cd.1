@@ -1,16 +1,11 @@
-.TH TPM2CD 1 "2026-12-30" "tpm2cd 1.10.0" "User Commands"
+.TH TPM2CD 1 "2026-12-31" "tpm2cd 1.10.0" "User Commands"
 .SH NAME
-tpm2cd \- present TPM-backed OpenPGP subkeys as a virtual smartcard
+tpm2cd \- present TPM-backed OpenPGP subkeys as a virtual smart card
 .SH SYNOPSIS
 .SY tpm2cd
 .RI [ options ]
 .I certificate
 .BI "(\-s " key " | \-e " key " | \-a " key ")..."
-.YS
-.SY tpm2cd
-.RI [ options ]
-.I certificate key
-.RI [ key " ...]"
 .YS
 .SY tpm2cd
 .RB ( \-h " | " \-\-help " | " help " | " \-V " | " \-\-version )
@@ -27,18 +22,26 @@ AWS-LC and AWS-LC-FIPS builds omit the daemon and provide
 .B tpm2sh
 without OpenPGP subkey import.
 .P
-Supply one exported public OpenPGP certificate in binary or ASCII armor
-and one to three loadable TPMKey files in PEM or DER format.
-The daemon validates the certificate in process without
+The
+.I certificate
+file must contain one public OpenPGP certificate in binary or ASCII armor.
+The daemon validates the certificate without invoking
 .B gpg
-or a GnuPG keyring. Keep the secret subkey backup offline.
+or reading a GnuPG keyring.
 .P
-Each TPMKey must match a version 4 public subkey with exactly one of the
-signing, encryption or authentication usages. Supply at most one key per slot.
-Before opening the TPM, the daemon checks each key option against that usage.
-Alternatively, omit the key options and pass the TPMKey files in any order
-after the certificate.
-.SH KEYS
+Each
+.I key
+is a loadable TPMKey file in PEM or DER format.
+Specify at least one of
+.BR \-\-sign ,
+.BR \-\-encrypt
+or
+.BR \-\-auth .
+.SS Key requirements
+Each key must match a single-purpose version 4 subkey.
+Before opening the TPM, the daemon rejects duplicate slots and subkeys
+whose usage does not match the slot.
+.P
 Import the existing subkeys with
 .B tpm2sh import \-\-loadable \-\-lock \-\-subkey
 under the same persistent P-256 storage parent with empty authorization.
@@ -59,13 +62,13 @@ decryption uses RSAES or ECDH.
 .SH OPTIONS
 .TP
 .BI "\-s, \-\-sign " key
-TPMKey file for the signing subkey.
+Select the signing subkey.
 .TP
 .BI "\-e, \-\-encrypt " key
-TPMKey file for the encryption subkey in the card's decryption slot.
+Assign the encryption subkey to the decryption slot.
 .TP
 .BI "\-a, \-\-auth " key
-TPMKey file for the authentication subkey.
+Select the authentication subkey.
 .TP
 .BI "\-\-port " port
 Connect to the experimental vpcd interface at 127.0.0.1 on this TCP port

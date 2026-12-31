@@ -27,17 +27,16 @@ use zeroize::{Zeroize, Zeroizing};
 #[derive(FromArgs)]
 #[argh(
     description = "Present TPM-backed OpenPGP subkeys as a virtual smartcard.",
-    usage = "[options] <certificate> [<key>...] | -V",
-    note = "Pass one to three loadable TPMKeys as arguments or with -s, -e or -a.",
+    usage = "[options] <certificate> (-s <key> | -e <key> | -a <key>)... | -V",
+    note = "Specify one loadable TPMKey per selected slot.",
     help_triggers("-h", "--help", "help")
 )]
 struct Options {
     #[argh(
         positional,
-        arg_name = "certificate",
         description = "public OpenPGP certificate (binary or ASCII armor)"
     )]
-    files: Vec<PathBuf>,
+    certificate: Option<PathBuf>,
     #[argh(option, short = 's', arg_name = "key", description = "TPMKey")]
     sign: Option<PathBuf>,
     #[argh(option, short = 'e', arg_name = "key", description = "TPMKey")]
@@ -85,48 +84,46 @@ struct Options {
 
 impl Options {
     fn read_keys(&self) -> Result<[Option<Key>; 3]> {
-        let [certificate, paths @ ..] = self.files.as_slice() else {
-            return Err(tpm2_cli::UsageError("specify the certificate and the TPMKeys").into());
-        };
-        let mut named = [
+        let certificate = self
+            .certificate
+            .as_ref()
+            .ok_or(tpm2_cli::UsageError("specify the OpenPGP certificate"))?;
+        let slots = [
             (Slot::Sign, self.sign.as_ref()),
             (Slot::Decrypt, self.encrypt.as_ref()),
             (Slot::Authenticate, self.authenticate.as_ref()),
-        ]
-        .into_iter()
-        .filter_map(|(slot, path)| path.map(|path| (path, Some(slot))))
-        .peekable();
-        if named.peek().is_some() {
-            ensure!(
-                paths.is_empty(),
-                tpm2_cli::UsageError("do not mix positional TPMKeys with key options")
-            );
-        } else {
-            ensure!(
-                (1..=3).contains(&paths.len()),
-                tpm2_cli::UsageError("specify one to three TPMKeys")
-            );
-        }
+        ];
+        ensure!(
+            slots.iter().any(|(_, path)| path.is_some()),
+            tpm2_cli::UsageError("specify at least one of --sign, --encrypt or --auth")
+        );
         let certificate = tpm2_cli::openpgp::Certificate::read_public(
             std::fs::File::open(certificate).with_context(|| certificate.display().to_string())?,
         )?;
         let mut keys: [Option<Key>; 3] = Default::default();
-        let positional = paths.iter().map(|path| (path, None));
-        for (path, expected) in positional.chain(named) {
+        for (expected, path) in slots {
+            let Some(path) = path else { continue };
             let key = Key::read(path, &certificate).with_context(|| path.display().to_string())?;
-            let slot = key.slot;
-            if let Some(expected) = expected {
+            ensure!(
+                key.slot == expected,
+                "{}: expected {expected} key, found {} key",
+                path.display(),
+                key.slot
+            );
+            keys[expected as usize] = Some(key);
+        }
+        let mut present = slots
+            .into_iter()
+            .filter_map(|(slot, path)| path.zip(keys[slot as usize].as_ref()));
+        if let Some((first_path, first)) = present.next() {
+            for (path, key) in present {
                 ensure!(
-                    slot == expected,
-                    "{}: expected {expected} key, found {slot} key",
+                    key.policy.binding == first.policy.binding,
+                    "{} and {} must share the same parent, PIN index and NV Name",
+                    first_path.display(),
                     path.display()
                 );
             }
-            ensure!(
-                keys[slot as usize].replace(key).is_none(),
-                "{}: more than one {slot} key",
-                path.display()
-            );
         }
         Ok(keys)
     }

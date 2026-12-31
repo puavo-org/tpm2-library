@@ -5,7 +5,7 @@ use crate::{
     key::{Key, Slot},
     policy::CardPin,
 };
-use anyhow::{Context, ensure};
+use anyhow::Context;
 use std::time::{Duration, Instant};
 use tpm2_device::{TpmDevice, TpmDeviceError, TpmPolicySession, TpmSession};
 use tpm2_protocol::data::TpmRcBase;
@@ -149,10 +149,6 @@ impl Card {
         let mut discretionary = tlv(0xc0, &[0; 10]);
         for (tag, key) in (0xc1..=0xc3).zip(&keys) {
             if let Some(key) = key {
-                ensure!(
-                    key.policy.binding == binding,
-                    "card keys must share the same PIN index and parent"
-                );
                 key.with_loaded(&mut device, |_, _| Ok(()))?;
                 fingerprints.extend(key.fingerprint);
                 times.extend(key.created);
