@@ -562,7 +562,7 @@ macro_rules! tpm_dispatch {
         tpm_dispatch!(@owned_impls TpmCommandValue { $($variant),+ });
 
         impl TpmCommandValue {
-            /// Marshals a command body into a writer.
+            /// Appends a complete command frame, including any authorizations.
             ///
             /// # Errors
             ///
@@ -580,9 +580,13 @@ macro_rules! tpm_dispatch {
         }
 
         /// A borrowed TPM command frame selected by command code.
+        ///
+        /// Dispatch checks frame and authorization structure. Use
+        /// [`TpmCommand::unmarshal`](crate::frame::TpmCommand::unmarshal) to
+        /// decode and check the typed body.
         pub enum TpmCommandView<'a> {
             $(
-                #[doc = concat!("A frame validated as [`", stringify!($cmd), "`].")]
+                #[doc = concat!("A frame for [`", stringify!($cmd), "`].")]
                 $variant(&'a $crate::frame::TpmCommand),
             )*
         }
@@ -642,7 +646,7 @@ macro_rules! tpm_dispatch {
         tpm_dispatch!(@owned_impls TpmResponseValue { $($variant),+ });
 
         impl TpmResponseValue {
-            /// Marshals a response body into a writer.
+            /// Appends a complete response frame or a header-only TPM error.
             ///
             /// # Errors
             ///
@@ -675,9 +679,12 @@ macro_rules! tpm_dispatch {
         )*
 
         /// A borrowed TPM response frame selected by command code.
+        ///
+        /// The caller supplies the original command code. Dispatch checks frame
+        /// and authorization structure without decoding typed parameters.
         pub enum TpmResponseView<'a> {
             $(
-                #[doc = concat!("A frame validated as [`", stringify!($resp), "`].")]
+                #[doc = concat!("A frame for [`", stringify!($resp), "`].")]
                 $variant(&'a $crate::frame::TpmResponse),
             )*
         }

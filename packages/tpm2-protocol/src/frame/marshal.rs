@@ -78,7 +78,10 @@ fn checked_add(lhs: usize, rhs: usize, offset: usize) -> TpmResult<usize> {
     })
 }
 
-/// Marshals a TPM command into a writer and returns the total bytes written.
+/// Appends a complete command frame to `writer`.
+///
+/// Use [`TpmSt::NoSessions`] for an empty slice and [`TpmSt::Sessions`] for
+/// a nonempty one. The change in [`crate::TpmWriter::len`] gives the length.
 ///
 /// # Errors
 ///

@@ -22,10 +22,7 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is shorter than the TPML count field.
-    /// Returns [`TooManyItems`](crate::TpmError::TooManyItems) when
-    /// the declared item count exceeds `CAPACITY`.
+    /// Propagates count errors from [`Self::validate`].
     pub fn cast(buf: &[u8]) -> TpmResult<&Self> {
         Self::validate(buf)?;
 
@@ -38,8 +35,7 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when the TPML header is malformed, the declared
-    /// count exceeds `CAPACITY`, or the typed item area is malformed.
+    /// Propagates errors from [`Self::validate_items`].
     pub fn cast_items<T: TpmCast + ?Sized>(buf: &[u8]) -> TpmResult<&Self> {
         Self::validate_items::<T>(buf)?;
 
@@ -52,7 +48,7 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when the first typed TPML value is malformed.
+    /// Propagates errors from [`Self::validate_prefix_items`].
     pub fn cast_prefix_items<T: TpmCast + ?Sized>(buf: &[u8]) -> TpmResult<(&Self, &[u8])> {
         let wire_len = Self::validate_prefix_items::<T>(buf)?;
         let (head, tail) = buf.split_at(wire_len);
@@ -66,10 +62,7 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
     ///
     /// # Errors
     ///
-    /// Returns [`UnexpectedEnd`](crate::TpmError::UnexpectedEnd) when
-    /// `buf` is shorter than the TPML count field.
-    /// Returns [`TooManyItems`](crate::TpmError::TooManyItems) when
-    /// the declared item count exceeds `CAPACITY`.
+    /// Propagates count errors from [`Self::validate`].
     pub fn cast_mut(buf: &mut [u8]) -> TpmResult<&mut Self> {
         Self::validate(buf)?;
 
@@ -82,8 +75,7 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when the TPML header is malformed, the declared
-    /// count exceeds `CAPACITY`, or the typed item area is malformed.
+    /// Propagates errors from [`Self::validate_items`].
     pub fn cast_items_mut<T: TpmCast + ?Sized>(buf: &mut [u8]) -> TpmResult<&mut Self> {
         Self::validate_items::<T>(buf)?;
 
@@ -96,7 +88,7 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when the first typed TPML value is malformed.
+    /// Propagates errors from [`Self::validate_prefix_items`].
     pub fn cast_prefix_items_mut<T: TpmCast + ?Sized>(
         buf: &mut [u8],
     ) -> TpmResult<(&mut Self, &mut [u8])> {
@@ -166,8 +158,8 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when the count field is missing or exceeds
-    /// `CAPACITY`.
+    /// Returns [`TpmError::UnexpectedEnd`] for a short count field or
+    /// [`TpmError::TooManyItems`] if the count exceeds `CAPACITY`.
     pub fn validate(buf: &[u8]) -> TpmResult<()> {
         Self::validate_header(buf).map(|_| ())
     }
@@ -176,7 +168,8 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when the TPML header or typed item area is malformed.
+    /// Propagates errors from [`Self::validate_prefix_items`] and returns
+    /// [`TpmError::TrailingData`] if bytes remain after the declared items.
     pub fn validate_items<T: TpmCast + ?Sized>(buf: &[u8]) -> TpmResult<()> {
         let wire_len = Self::validate_prefix_items::<T>(buf)?;
         crate::ensure_no_trailing_data(buf, wire_len)
@@ -186,7 +179,9 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
     ///
     /// # Errors
     ///
-    /// Returns `Err(TpmError)` when the TPML header or typed item area is malformed.
+    /// Propagates count errors from [`Self::validate`] and item errors relative
+    /// to the start of the list. Returns [`TpmError::IntegerTooLarge`] if an
+    /// item parser returns a remainder longer than its input.
     pub fn validate_prefix_items<T: TpmCast + ?Sized>(buf: &[u8]) -> TpmResult<usize> {
         Self::validate_prefix_fields::<T>(buf)
     }

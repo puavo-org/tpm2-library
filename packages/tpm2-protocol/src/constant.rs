@@ -36,10 +36,11 @@ pub const MAX_SIGNATURE_CTX_SIZE: usize = 255;
 pub const MAX_SIGNATURE_HINT_SIZE: usize = 57;
 /// Size of the largest supported symmetric key (AES-256).
 pub const MAX_SYM_KEY_BYTES: usize = 32;
-/// `TPM_GENERATED_VALUE`, the magic number that starts every structure the
-/// TPM signs.
+/// Magic value at the start of [`TpmsAttest`](crate::data::TpmsAttest).
 pub const TPM_GENERATED_VALUE: u32 = 0xFF54_4347;
-/// Size of the largest command or response frame.
+/// Frame buffer size used by `tpm2-device` and `tpm2-service`, in bytes.
+/// Frame casts check the length in the header against the supplied slice;
+/// they do not enforce this limit.
 pub const TPM_MAX_COMMAND_SIZE: usize = 4096;
 /// Size of the largest PCR selection bitmap, which covers PCRs 0 to 31.
 pub const TPM_PCR_SELECT_MAX: u8 = 4;

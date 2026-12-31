@@ -131,12 +131,12 @@ macro_rules! tpm_struct {
         }
 
         impl $name {
-            /// Casts a command frame into a typed wire view for this command.
+            /// Borrows a command after checking its envelope and command code.
+            /// This does not decode parameters or check authorization entries.
             ///
             /// # Errors
             ///
-            /// Returns `Err(TpmError)` when the frame is malformed or
-            /// has a different command code.
+            /// Returns an error for an invalid envelope or a different code.
             pub fn cast_frame(buf: &[u8]) -> $crate::TpmResult<&$crate::frame::TpmCommand> {
                 let command = <$crate::frame::TpmCommand>::cast(buf)?;
 
@@ -148,12 +148,12 @@ macro_rules! tpm_struct {
                 Ok(command)
             }
 
-            /// Casts a mutable command frame into a typed mutable wire view for this command.
+            /// Mutably borrows a command after checking its envelope and code.
+            /// This does not decode parameters or check authorization entries.
             ///
             /// # Errors
             ///
-            /// Returns `Err(TpmError)` when the frame is malformed or
-            /// has a different command code.
+            /// Returns an error for an invalid envelope or a different code.
             pub fn cast_frame_mut(
                 buf: &mut [u8],
             ) -> $crate::TpmResult<&mut $crate::frame::TpmCommand> {
@@ -200,7 +200,9 @@ macro_rules! tpm_struct {
         }
 
         impl $name {
-            /// Casts a response frame into a typed wire view for this response.
+            /// Borrows a response after checking only its envelope. The reply
+            /// does not identify the command. Use `TpmResponse::unmarshal` to
+            /// decode a successful reply with the expected body type.
             ///
             /// # Errors
             ///
@@ -209,7 +211,8 @@ macro_rules! tpm_struct {
                 <$crate::frame::TpmResponse>::cast(buf)
             }
 
-            /// Casts a mutable response frame into a typed mutable wire view for this response.
+            /// Mutably borrows a response after checking only its envelope.
+            /// This does not check the body against the expected response type.
             ///
             /// # Errors
             ///

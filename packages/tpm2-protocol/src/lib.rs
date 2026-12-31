@@ -4,8 +4,9 @@
 
 //! Encode and decode TPM 2.0 messages in caller-supplied storage.
 //!
-//! The crate uses `core` and `zeroize` without an allocator. Malformed input
-//! returns [`TpmError`].
+//! The `no_std` library uses `core` and `zeroize`. Wire views borrow bytes;
+//! owned bodies use fixed-capacity fields. Decoding errors are [`TpmError`]
+//! values, distinct from a TPM status code ([`data::TpmRc`]).
 //!
 //! # Inspect a command and its reply
 //!
@@ -34,8 +35,13 @@
 //! ```
 //!
 //! `validate` accepts well-formed error replies, so check
-//! [`frame::TpmResponse::rc`] for the result. The caller verifies session
-//! HMACs.
+//! [`frame::TpmResponse::rc`] for the result. For dispatch by command code,
+//! [`frame::TpmResponseView::cast_frame`] separates a rejection from a
+//! successful frame. Neither path verifies session HMACs.
+//!
+//! Decode typed bodies with [`frame::TpmCommand::unmarshal`] or
+//! [`frame::TpmResponse::unmarshal`]. Match the response type to the request,
+//! e.g. `response.unmarshal::<TpmSelfTestResponse>()` for `TPM2_SelfTest`.
 //!
 //! # Read a stream of frames
 //!
@@ -46,9 +52,13 @@
 //!
 //! # Encode a value
 //!
-//! Use [`TpmSized::len`] bytes for one value or [`TpmSized::SIZE`] bytes
-//! for any value of its type. Wrap the slice in a [`TpmWriter`], call
-//! [`TpmMarshal::marshal`] and send [`TpmWriter::as_bytes`].
+//! [`TpmSized::len`] gives the encoded length of a value. [`TpmSized::SIZE`]
+//! is a bound, not the number of bytes to send. Wrap the output slice in a
+//! [`TpmWriter`], call [`TpmMarshal::marshal`], then [`TpmWriter::as_bytes`].
+//!
+//! A command or response body does not include a frame header. To encode a
+//! complete message, allow space for the header and any session data and use
+//! [`frame::tpm_marshal_command`] or [`frame::tpm_marshal_response`].
 
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -59,7 +69,7 @@
 
 /// Wire integers, sized buffers and counted lists.
 pub mod basic;
-/// Constants and size limits from the TPM specification.
+/// TPM constants and implementation limits for wire types and buffers.
 pub mod constant;
 /// TPM data structures, unions, and algorithm identifiers.
 pub mod data;
