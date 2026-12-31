@@ -91,7 +91,6 @@ fn oracle(raw: u32) -> Option<(TpmRc, String)> {
 
     let n = ((raw >> 8) & 0xf) as u8;
     let index = match (raw & P_BIT != 0, n) {
-        (true, 0) => return None,
         (false, 0) => None,
         (true, n) => Some(TpmRcIndex::Parameter(n)),
         (false, n @ 1..=7) => Some(TpmRcIndex::Handle(n)),
