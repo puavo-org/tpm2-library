@@ -4,10 +4,12 @@
 
 //! Read and write ASN.1 [TPMKey] files without opening a TPM.
 //!
-//! [`TpmKeyFile::from_pem`] reads a `TSS2 PRIVATE KEY` block, as written by
-//! `tpm2sh seal` and `tpm2sh create`, and [`TpmKeyFile::from_der`] reads binary
-//! input. [`TpmKeyFile::to_pem`] and [`TpmKeyFile::to_der`] preserve the parent
-//! handle and the policies.
+//! [`TpmKeyFile::from_bytes`] accepts PEM or binary input. For a known format,
+//! [`TpmKeyFile::from_pem`] reads a `TSS2 PRIVATE KEY` block as written by
+//! `tpm2sh seal` and `tpm2sh create`, and [`TpmKeyFile::from_der`] reads one
+//! BER or DER value. [`TpmKeyFile::to_pem`] and [`TpmKeyFile::to_der`] preserve
+//! the parent handle and policies. The example uses an empty private area to
+//! illustrate the encoding, not a sealed object that a TPM can load.
 //!
 //! ```
 //! use tpm2_protocol::data::{
@@ -58,15 +60,20 @@
 //! [`TpmKeyFile::policy`] returns the main policy and
 //! [`TpmKeyFile::auth_policy`] the optional alternatives, set with
 //! [`TpmKeyFile::with_policy`] and [`TpmKeyFile::with_auth_policy`]. A
-//! `TPM2_PolicyOR` digest list refers to the alternatives by position, so
-//! preserve their order when rewriting a file.
+//! `tpm2sh` file can use these entries for `TPM2_PolicyOR` branches as well
+//! as signed policies. For `TPM2_PolicyOR`, preserve the order of the branches
+//! so each still corresponds to the digest at the same position in the list.
 //!
 //! A [`TpmKeyPolicyCommand`] stores the command code separately from the body.
-//! The body holds the command parameters without the frame header, handles
-//! and authorization area, which the caller supplies when replaying it.
+//! Its `CommandPolicy` body is not a wire frame or necessarily the command's
+//! wire parameters. For example, `tpm2sh` stores `TPM2_PolicyPCR` as the PCR
+//! selection followed by the raw digest and `TPM2_PolicyOR` as concatenated
+//! branch digests. The caller reconstructs the TPM command for replay.
+//!
+//! Encoding and decoding check the command code and require an empty body for
 //! `TPM2_PolicyAuthValue`, `TPM2_PolicyPassword`, `TPM2_PolicyGetDigest` and
-//! `TPM2_PolicyPhysicalPresence` have empty bodies. Two commands use field
-//! sequences specific to [TPMKey]:
+//! `TPM2_PolicyPhysicalPresence`. Other supported bodies are opaque to this
+//! crate. In particular, [TPMKey] specifies these field sequences:
 //!
 //! - `TPM2_PolicyAuthorize`: `TPM2B_PUBLIC`, `TPM2B_DIGEST`, `TPMT_SIGNATURE`.
 //! - `TPM2_PolicySecret`: `TPM_HANDLE`, `TPM2B_NAME`, `TPM2B_DIGEST`.
@@ -99,7 +106,7 @@ use zeroize::{Zeroize, Zeroizing};
 /// `id-loadablekey` OID `2.23.133.10.1.3`: a key to be loaded with `TPM2_Load`.
 pub const OID_LOADABLE_KEY: ObjectIdentifier =
     ObjectIdentifier::new_unchecked(Cow::Borrowed(&[2, 23, 133, 10, 1, 3]));
-/// `id-importablekey` OID `2.23.133.10.1.4`: a key to be loaded with `TPM2_Import`.
+/// `id-importablekey` OID `2.23.133.10.1.4`: import before loading.
 pub const OID_IMPORTABLE_KEY: ObjectIdentifier =
     ObjectIdentifier::new_unchecked(Cow::Borrowed(&[2, 23, 133, 10, 1, 4]));
 /// `id-sealedkey` OID `2.23.133.10.1.5`: data to be extracted with `TPM2_Unseal`.
@@ -107,6 +114,8 @@ pub const OID_SEALED_DATA: ObjectIdentifier =
     ObjectIdentifier::new_unchecked(Cow::Borrowed(&[2, 23, 133, 10, 1, 5]));
 
 /// Maximum encoded `TPMKey` file size accepted by the command-line tools.
+///
+/// The slice decoders do not enforce this limit. Bound the input while reading.
 pub const MAX_KEY_FILE_SIZE: usize = 64 * 1024;
 
 /// The type of the TPM key as defined by the OID.
@@ -115,7 +124,7 @@ pub const MAX_KEY_FILE_SIZE: usize = 64 * 1024;
 pub enum TpmKeyType {
     /// `id-loadablekey`: Key to be loaded with `TPM2_Load`.
     Loadable,
-    /// `id-importablekey`: Key to be loaded with `TPM2_Import`.
+    /// `id-importablekey`: Import the duplicate, then load the result.
     Importable,
     /// `id-sealedkey`: Data to be extracted with `TPM2_Unseal`.
     SealedData,
@@ -280,7 +289,8 @@ impl TpmKeyFile {
         self
     }
 
-    /// Records whether the parent uses RSA.
+    /// Selects an RSA primary for a hierarchy parent. Encoding rejects a true
+    /// `rsaParent` flag unless the parent is a permanent handle.
     #[must_use]
     pub fn with_rsa_parent(mut self, rsa_parent: bool) -> Self {
         self.rsa_parent = rsa_parent;
@@ -392,7 +402,9 @@ impl TpmKeyFile {
         result
     }
 
-    /// Decodes a PEM or DER encoded `TPMKey` file.
+    /// Tries PEM first, then binary BER or DER if PEM parsing fails.
+    /// A parsed PEM block with the wrong tag or an invalid payload is an
+    /// error, not a reason to reinterpret the input as binary.
     ///
     /// # Errors
     ///
