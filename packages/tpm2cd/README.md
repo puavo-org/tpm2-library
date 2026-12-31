@@ -1,17 +1,14 @@
 # tpm2cd
 
-[tpm2cd(1)] presents TPM-backed OpenPGP subkeys as a read-only card. It
-requires a TPM and a virtual PC/SC reader. The reader driver is not bundled.
+[tpm2cd(1)] presents TPM-backed OpenPGP subkeys as a read-only smart card.
+It requires the default OpenSSL backend, a TPM and a separately installed
+virtual PC/SC reader. FIDO2 support is planned.
 
-Use the default OpenSSL backend. AWS-LC and AWS-LC-FIPS builds omit
-`tpm2cd` and build `tpm2sh` without OpenPGP import.
+Each private-key operation requires fresh PIN verification. A correct PIN
+does not establish physical presence or confirm what the user intended to
+sign. A touch sensor can establish presence without identifying the user.
 
-`tpm2cd` validates the public certificate in process, matches each TPMKey
-to a subkey and checks its PIN policy against the TPM. It needs no secret
-key backup, `gpg` executable or GnuPG keyring.
-
-The reader protocol carries PINs and decrypted data in cleartext. On Linux,
-use the [isolated reader][reader].
+The reader protocol carries PINs and decrypted data in cleartext.
 
 ## Provision a signing subkey
 
@@ -60,8 +57,9 @@ The helper must print only the password.
 Unmount the backup and keep it offline. On Linux, follow the
 [isolated reader][reader] instructions to install `card.pgp` and `sign.tpm`
 and start `tpm2cd.service`. In the signing user's dedicated GnuPG home,
-import only the public certificate and set
-`personal-digest-preferences SHA256` in `gpg.conf`.
+select the reader as described in [tpm2cd(1)], set
+`personal-digest-preferences SHA256` in `gpg.conf` and import only the
+public certificate.
 Check that the card fingerprint matches and the signing subkey shows
 `ssb>` before signing a test tag in a disposable repository:
 
@@ -72,6 +70,19 @@ gpg --list-secret-keys --with-subkey-fingerprint
 git tag -s -u "${SIGN_FPR}!" -m test card-test
 git verify-tag card-test
 ```
+
+## Repeat a decryption or SSH authentication
+
+GnuPG 2.4.7 remembers PIN verification after the card has consumed it.
+Before the next decryption or SSH authentication, run this command in the
+same GnuPG home and check for an `OK` response:
+
+```sh
+gpg-connect-agent 'scd passwd --clear OPENPGP.2' /bye
+```
+
+This clears the verification state without changing the PIN or retry count.
+Signing uses a separate verification.
 
 ## OpenPGP request path
 

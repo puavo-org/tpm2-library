@@ -12,15 +12,9 @@ tpm2cd \- present TPM-backed OpenPGP subkeys as a virtual smart card
 .YS
 .SH DESCRIPTION
 .B tpm2cd
-runs in the foreground and presents a read-only OpenPGP card to clients
-such as GnuPG through a virtual PC/SC reader (vpcd).
-Start the reader separately. Restart the daemon after a disconnect.
-.P
-.B tpm2cd
-requires the default OpenSSL backend.
-AWS-LC and AWS-LC-FIPS builds omit the daemon and provide
-.B tpm2sh
-without OpenPGP subkey import.
+presents a read-only OpenPGP card to clients such as GnuPG.
+It runs in the foreground, connects to a running virtual PC/SC reader
+(vpcd) and exits when the connection closes.
 .P
 The
 .I certificate
@@ -56,12 +50,16 @@ commands in
 .P
 Each SHA-256 policy must require the same initialized PIN_FAIL NV index
 through PolicySecret, then restrict the command with PolicyCommandCode.
-Use cc(sign) for signing and authentication, cc(rsadecrypt) for RSA
-decryption or cc(ecdhzgen) for ECDH.
-The daemon rejects password authorization, alternate policy branches,
-unexpected attributes and mismatches with the live index or policy digest.
-To change a key's policy, import the original subkey again.
-Editing the TPMKey file cannot change the TPM object's policy.
+The command restriction is
+.B cc(sign)
+for signing and authentication,
+.B cc(rsadecrypt)
+for RSA decryption or
+.B cc(ecdhzgen)
+for ECDH.
+The daemon rejects subkeys with password authorization, alternate policy
+branches, unexpected attributes or a mismatched PIN index or policy digest.
+Changing the policy requires reimporting the original subkey.
 .P
 The TPM must support the selected key type: RSA (2048, 3072 or 4096 bits
 with exponent 65537) or NIST P-256.
@@ -128,6 +126,16 @@ Print usage information and exit.
 .TP
 .BR \-V , " \-\-version"
 Print the version and exit.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+An operation failed.
+.TP
+.B 2
+Invalid command-line arguments.
 .SH ENVIRONMENT
 .TP
 .B TPM2CD_DEVICE
@@ -136,52 +144,41 @@ Default Unix TPM device path. Empty values are ignored.
 .B RUST_LOG
 Log filter. The default level is
 .BR info .
-.SH GNUPG READER CONFIGURATION
-Import only the public certificate into the GnuPG home that uses the
-virtual reader. Use a separate home if another reader holds those keys.
-For the first default virtual slot on Linux, set the following in
-.IR scdaemon.conf :
+.SH NOTES
+.SS GnuPG reader selection
+For the first default virtual slot on Linux, the
+.I scdaemon.conf
+settings are:
 .EX
 disable-ccid
 pcsc-shared
 reader-port Virtual PCD 00 00
 .EE
-Restart scdaemon after changing its configuration.
-Set
-.B personal-digest-preferences SHA256
-in the dedicated home's
-.I gpg.conf
-so that GnuPG requests a supported signing digest.
-.P
-GnuPG 2.4.7 remembers PIN verification across decryption and SSH
-authentication requests. The card consumes it after one operation.
-Before the next decryption or SSH authentication, run in the same GnuPG home:
-.EX
-gpg\-connect\-agent 'scd passwd \-\-clear OPENPGP.2' /bye
-.EE
-Check for an OK response. This clears verification without changing the PIN
-or the retry count. Signing uses a separate verification.
-.SH SECURITY NOTES
+Changes take effect when scdaemon restarts.
+GnuPG 2.4.7 caches verification for decryption and SSH authentication
+beyond the lifetime of the card's policy session.
+.SS Reader security
 The vpcd protocol carries PINs and decrypted data in cleartext.
-Although the daemon connects over loopback, stock vpcd listens on all IPv4
+The daemon connects over loopback. Stock vpcd listens on all IPv4
 interfaces. Isolate the reader and its clients on shared hosts.
+.SS PIN verification
+The TPM checks the PIN on VERIFY.
+The first private-key operation consumes the TPM policy session even if
+the operation fails. An unused session expires after 30 seconds or on
+card reset, whichever comes first. The daemon does not cache the PIN.
 .P
-The TPM checks the PIN at VERIFY.
-The daemon retains a TPM policy session for one private operation, at
-most 30 seconds or until card reset, whichever comes first.
-It does not cache the PIN.
-Three consecutive failures block the index for all slots, including
-after restart.
+Three consecutive PIN failures block the index for all slots.
+The lockout persists across restarts.
 Successful PIN verification clears the failure count before lockout.
 The TPM owner can reset or replace the index.
 Protect the owner authorization separately and restrict access to the TPM:
 other clients can exhaust the retries.
 The PIN does not establish physical presence or confirm what is signed.
-.P
-For SSH authentication, verify the card's authentication fingerprint
-before exporting the public key. Keep the agent socket private: a separate
-GnuPG home does not isolate processes running as the same user.
-Revoke access on the SSH server, not by deleting the local TPMKey.
+.SS SSH authentication
+Verify the card's authentication fingerprint before exporting the public key.
+Keep the agent socket private. A separate GnuPG home does not isolate
+processes running as the same user.
+Revoke SSH access on the server.
 .SH SEE ALSO
 .BR gpg (1),
 .BR scdaemon (1),
