@@ -5,10 +5,27 @@ Rust libraries and tools for the Trusted Platform Module (TPM) 2.0.
 - [tpm2sh](packages/tpm2sh) manages TPM keys, seals data and runs a software
   TPM ([manual][sh]).
 - [tpm2cd](packages/tpm2cd) presents TPM-backed OpenPGP subkeys as a read-only
-  smart card through a virtual PC/SC reader ([manual][cd], [setup guide][card]).
+  smart card through a virtual PC/SC reader ([manual][cd]).
 
 Download binaries from [Releases] or [build from source](#build).
 Run `tpm2sh --help` to list commands or `tpm2cd --help` for card options.
+
+With access to a TPM, run `tpm2sh read` to list objects, sessions and
+non-volatile indices. To provision a signing subkey, follow the
+[card setup guide][card].
+
+## Machine-bound keys
+
+With `tpm2cd`, you can sign on a workstation without attaching a token.
+The imported copy of your OpenPGP subkey requires a storage parent fixed
+to that workstation's TPM. The original backup remains usable. The
+[card policy][cd] requires a PIN and restricts each key to one TPM command.
+
+For sealed data, an organization can delegate approval of new boot states
+to a policy signer. After a kernel update, the signer can use
+`tpm2sh seal --approve` to append a signed branch for the new boot
+measurements without resealing the data. See “Signed branches” and
+“Kernel trusted keys” in [tpm2sh(1)][sh].
 
 ## Libraries
 
@@ -49,12 +66,12 @@ flowchart TB
 
 ## Build
 
-Install Rust 1.95 or later, `pkg-config`, and the OpenSSL development files.
-On Linux, `tpm2sh` also needs the development files for shared libcurl
+Install Rust 1.95 or later, `pkg-config`, `libclang` and the OpenSSL development
+files. On Linux, `tpm2sh` also requires development files for shared libcurl
 built with OpenSSL.
 
-Run `make` to build the workspace. To install both tools and their manuals,
-run `make install`. See `make help` for the target list.
+Run `make` to build the workspace and `make install` to install both tools
+and their manuals. See `make help` for the target list.
 
 Build the API documentation with `cargo doc --workspace --no-deps`.
 
