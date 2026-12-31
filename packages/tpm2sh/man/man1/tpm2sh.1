@@ -10,7 +10,8 @@ tpm2sh \- manage TPM 2.0 objects and measurements or serve a software TPM
 .SY tpm2sh
 .B serve
 .BI "\-\-state " directory
-.BI "(\-\-socket " path " [\-\-startup\-clear] | \-\-vtpm\-proxy | \-\-pipe " name ")"
+.BI "(\-\-socket " path " [\-\-startup\-clear] | \-\-vtpm\-proxy |"
+.BI "\-\-pipe " name ")"
 .BI "[\-\-ca\-cert " file " \-\-ca\-key " file "]"
 .RB [ \-\-daemon
 .RB [ \-\-pid\-file
@@ -26,36 +27,75 @@ tpm2sh \- manage TPM 2.0 objects and measurements or serve a software TPM
 .YS
 .SH DESCRIPTION
 .B tpm2sh
-manages TPM 2.0 keys, signs messages, seals data and verifies attestations.
+runs one command and exits.
+It can manage keys, seal data, measure events and verify attestations.
+.B serve
+runs a software TPM instead of connecting to one.
+The client context cache
+.RB ( \-\-vtpm )
+is separate from the server's persistent state, even for a guest.
+.P
+Put global options before the command and command options after it.
+Pass each option value as a separate argument, not as
+.BR \-\-option=value .
+Command arguments must be valid UTF-8.
+Use
+.B \-\-
+after the command to end option processing before positional arguments.
+.SS Commands without a client TPM
+.BR return\-code ,
+.BR challenge ,
+.BR enroll ,
+.BR verify ,
+.BR "seal \-\-approve" ,
+and, on Linux,
+.B load \-\-kernel
+ignore the client device and context directory and reject
+.BR \-\-auth\-cmd .
+The kernel may itself use a TPM for a trusted key.
+.B serve
+and
+.B selftest
+also reject explicit global device and cache options.
+.SS Build variants
+Select exactly one cryptographic backend.
+The default Cargo feature is
+.BR openssl .
+Disable default features to select
+.B aws\-lc
+or
+.BR aws\-lc\-fips .
+Neither alternative supports OpenPGP import.
+The FIPS build checks that FIPS mode is active before executing a command.
 .SH OPTIONS
-Global options precede the command.
-.BR selftest " and " serve
-reject the global options
-.BR \-\-vtpm ,
-.BR \-\-auth\-cmd
-and the platform's device selector
-.RB ( \-\-device
-on Linux and macOS or
-.B \-\-pipe
-on Windows).
 .TP
 .BI "\-d, \-\-device " device
-On Unix, open this TPM character device instead of the path in
-.BR TPM2SH_DEVICE .
-Linux defaults to
+On Unix, open the specified TPM character device for reading and writing.
+Without this option, use a nonempty
+.BR TPM2SH_DEVICE ,
+then, on Linux only,
 .IR /dev/tpmrm0 .
-On other Unix systems, set the option or the environment variable.
+On macOS there is no default device.
+A QEMU control socket is not a TPM character device.
 .TP
 .BI "\-\-pipe " name
-On Windows, connect to the local software TPM pipe instead of opening a TPM 2.0
-context through TPM Base Services (TBS). Windows policy can restrict which
-commands TBS submits. Give the server's pipe name without a path prefix.
+On Windows, connect to the local software TPM pipe instead of opening a
+TPM 2.0 context through TPM Base Services (TBS).
+Windows policy can restrict which commands TBS submits.
+Use a single name without a path prefix, slash, backslash or colon.
+To create rather than connect to the pipe, put this option after
+.BR serve .
 .TP
 .BI "\-\-vtpm " directory
-Save contexts and assign virtual handles to transient objects. Reuse the same
-directory across invocations: the resource manager releases transient objects
-when the device closes. A TPM reset can invalidate saved contexts. Keep the
-TPMKey file and the information needed to restore its parent.
+Save transient object contexts and assign virtual handles in
+.IR directory .
+This overrides
+.BR TPM2SH_VTPM .
+Without either setting, handles are physical and no policy is cached.
+A resource manager can release transient objects when the device closes.
+Reuse the same cache with the same TPM across invocations.
+A TPM reset can invalidate saved contexts.
+Keep the TPMKey file and the information needed to restore its parent.
 .IP
 The command creates the directory if needed. Use a private, writable directory
 on a filesystem that supports advisory file locking. A command fails immediately
@@ -64,42 +104,67 @@ if another instance is using the cache. Do not remove or replace the
 file while the cache may be in use.
 .TP
 .BI "\-A, \-\-auth\-cmd " source
-Authorize an existing handle.
+Authorize an existing handle, not the new object being created.
 Use
 .IR handle [ :hmac ][ :hex ]= command .
-The command supplies a password unless
-.B :hmac
-selects a SHA-256 HMAC session, which requires a nonzero value.
-The session is unsalted except for
-.BR pin .
+The target is an eight-digit hexadecimal handle or
+.BR owner ,
+.BR endorsement ,
+.BR platform ,
+.B null
+or
+.BR lockout .
+By default the command supplies a password as text.
 Add
+.B :hmac
+to request a SHA-256 HMAC session or
 .B :hex
-to decode hexadecimal output.
-For example:
-.BR "\-A 'owner:hmac=pass show tpm/owner'" .
+to decode hexadecimal output, or both in that order.
+For example, if the password manager prints only the required value:
+.IP
+.EX
+tpm2sh \-A \[aq]owner:hmac=pass show tpm/owner\[aq] random \-\-bind owner 16
+.EE
 .IP
 Specify at most one
 .B \-\-auth\-cmd
 per handle.
 A hierarchy name and its numeric handle refer to the same target.
 If a target appears more than once, no authorization command runs.
-Explicit authorization selects password or HMAC access when the object
-allows it.
+Otherwise, except for
+.BR pin ,
+the helpers run before the TPM opens, even for unused handles.
+A command-line entry replaces a valid
+.B TPM2SH_AUTH
+entry for the same handle.
+.IP
+With no explicit authorization,
+.B tpm2sh
+replays a cached transient object's policy if present or uses an empty
+password otherwise.
+Explicit authorization selects password or HMAC access instead of replay.
 If the cached policy requires
 .BR authvalue() ,
-the command supplies the authorization value for the policy session.
+either form supplies the value for the policy session instead.
 See
 .B PASSWORD INPUT
 for command syntax.
 .TP
 .BR \-h , " \-\-help", " help"
-Print usage information and exit.
-Put the help argument before or after a command to show help for that command.
+List commands in this build and exit.
+For command options, put the help argument before or after the command,
+as in
+.BI "tpm2sh help " command .
 .TP
 .BR \-V , " \-\-version"
 Print the version and exit.
 .SH COMMANDS
-Write handles as eight hexadecimal digits.
+Write handles as eight hexadecimal digits without a prefix.
+Object handles are transient or persistent.
+.B create
+and
+.B import
+require an object handle as the parent.
 The
 .B seal
 and
@@ -115,10 +180,26 @@ For a hierarchy parent,
 .B tpm2sh
 creates the TCG H-2 ECC NIST P-256 storage primary in the selected hierarchy.
 Use the same parent to seal and load an object.
+.P
+In the forms below,
+.I creation-options
+stands for the object creation options under
+.BR "COMMAND OPTIONS" .
+.I password-options
+stands for
+.BI "\-\-password\-cmd " command
+and
+.BI "\-\-password\-format " format
+used separately or together.
 .SS Inspection
 .TP
 .B algorithm
-List the algorithms supported by the TPM.
+List candidate key templates, one per line, for SHA-256, SHA-384 and
+SHA-512 Name algorithms advertised by the TPM.
+The list does not test every combination or cover all hashes.
+If the TPM rejects the RSA probe as an unknown TPM2_TestParms command,
+.B tpm2sh
+warns and omits RSA and keyed hash templates.
 .TP
 .B read \fR[\fB\-\-no\-cache\fR | \fIhandle\fR]
 Without a handle, list objects, sessions and non-volatile (NV) indices.
@@ -126,9 +207,16 @@ The listing includes NV metadata but not the contents of NV indices.
 With an object handle, show its properties.
 With an NV index, print its contents in hexadecimal or, for an X.509
 certificate, in PEM format.
+For NV reads, use the first permitted authorization handle in this order:
+index, platform, owner.
+The command cannot satisfy a read policy or authorize a read with a
+PIN_FAIL index.
+An empty index produces a warning and no data.
+.IP
 When listing transient objects,
 .B \-\-no\-cache
-selects physical handles.
+shows physical rather than cached handles.
+It does not disable cache locking and cannot be combined with a handle.
 .TP
 .B read \-\-public \fR[\fB\-\-der\fR] [\fB\-O\fI file\fR] \fIhandle
 Export a transient or persistent RSA or ECC public key as SubjectPublicKeyInfo.
@@ -148,10 +236,9 @@ A change in the PCR update counter between reads aborts the command.
 Decode a TPM return code without opening a TPM. Use decimal or prefix
 hexadecimal with
 .BR 0x .
-For example,
-.B "tpm2sh return\-code 0x101"
-prints
-.BR TPM_RC_FAILURE .
+An unknown code is a usage error.
+A recognized code prints its symbolic description and exits successfully,
+even if it denotes a TPM error.
 .SS Credential activation
 .TP
 .B challenge \fIenrollment\fB \-\-state \fIfile
@@ -163,10 +250,12 @@ On the verifier, check the endorsement key (EK) certificate in the request from
 .B create \-\-enrollment
 and issue an activation challenge without opening a TPM.
 .IP
-Select the CA directory with
+Use separate paths for the enrollment request, state and challenge.
+Specify the CA directory with
 .B \-\-ca
-or
+or set
 .BR TPM2SH_CA .
+There is no default trust store.
 Install independently trusted manufacturer roots in
 .IR roots/ ,
 untrusted intermediate certificates in
@@ -175,33 +264,55 @@ and certificate revocation lists (CRLs) in
 .IR crls/ .
 Only
 .I roots/
-is required and establishes trust.
-Use a PEM bundle or one DER object per file (1 MiB for certificates,
-16 MiB for CRLs).
-OpenSSL builds use strict chain verification at authentication level 2.
+establishes trust and must contain at least one regular file.
+Only regular files directly in each directory are read.
+Use a PEM bundle or one DER object per file (at most 1 MiB for a
+certificate file or 16 MiB for a CRL file).
+Chain verification uses strict checks and an issuer depth limit of eight.
+OpenSSL builds also set authentication level 2.
+With either AWS-LC backend, non-root certificates must use RSA PKCS#1
+or ECDSA signatures with SHA-256, SHA-384 or SHA-512.
+If a CA certificate has extended key usage, it must permit EK certificates
+or any purpose.
 .IP
-Fetch missing issuers from authority information access URLs.
-Require a current signed CRL or OCSP response for the EK and each intermediate.
-If no local CRL applies, try OCSP before CRL distribution points.
+By default, try to fetch missing issuers from authority information
+access URLs.
+Require a current signed CRL or OCSP response for the EK and each
+intermediate.
+If no usable local CRL covers a certificate, try OCSP before CRL
+distribution points.
 An OCSP response without nextUpdate expires after 24 hours.
-Reject revoked certificates and missing or invalid evidence.
-.IP
-Requests use HTTP or HTTPS on standard ports without redirects or proxies.
-The limit is 12 requests per challenge and 8 seconds per request.
-Downloads are used for one challenge and are not cached on disk.
+Revocation or lack of valid evidence fails verification.
 .B \-\-offline
-restricts verification to files in the configured CA directory.
+disables downloads, so provide the entire chain and current CRLs locally.
 .IP
-The EK must be an X.509 v3 end entity with critical basic constraints,
-authority key identifier and critical key usage for decryption only:
-key encipherment for RSA-2048 (exponent 65537) or key agreement for NIST P-256.
+Downloads use HTTP or HTTPS on standard ports without redirects or proxies.
+The client excludes loopback and private network destinations.
+Each challenge allows 12 requests, with a 3-second connection timeout
+and an 8-second total timeout per request.
+Downloads do not populate the CA directory.
+Downloads require libcurl with asynchronous DNS.
+On Linux with
+.BR aws\-lc\-fips ,
+HTTPS also requires libcurl 8.14 or later with OpenSSL 3 and a working
+FIPS provider.
+.IP
+The EK certificate must be an X.509 v3 end entity with a positive serial
+number, critical basic constraints, a noncritical authority key identifier
+and critical key usage for decryption only: key encipherment for RSA-2048
+(exponent 65537) or key agreement for NIST P-256.
 The subject alternative name must identify the TPM manufacturer, model
-and firmware version in one directory name.
+and firmware version in exactly one directory name.
+An empty subject requires a critical subject alternative name.
 If present, extended key usage must include the TCG EK certificate purpose
 (2.23.133.8.1), and subject directory attributes must specify TPM family 2.0.
+Neither optional extension may be critical.
 .IP
 Save the expected 32-byte response and attestation key (AK) public area in
-a new private state file for each challenge. Keep this file on the verifier.
+a new private state file for each challenge.
+Keep this file on the verifier.
+Check the command's exit status before sending the challenge: output can
+precede final publication of the state file.
 Send only the encrypted challenge to the client. It is bound to the AK Name
 and uses the tpm2-tools version 1 credential format.
 .TP
@@ -211,12 +322,15 @@ and uses the tpm2-tools version 1 credential format.
 .br
 On the client, read the binary challenge from standard input or
 .BR \-I .
+Use the same
+.B \-\-vtpm
+directory as for the EK and AK.
+The cache must contain the AK and identify its TCG low-range EK parent.
 Authorize the AK with its password, HMAC or cached policy.
-The parent of the AK in the vTPM cache must be a TCG low-range EK.
 For the EK, the command runs PolicySecret with the endorsement hierarchy.
 Supply any hierarchy authorization with
 .B \-A
-for handle 4000000b.
+for handle 4000000b, not the EK handle.
 Write the recovered secret as raw bytes. With
 .BR \-O ,
 create a private file.
@@ -224,10 +338,12 @@ create a private file.
 .B enroll \fIstate\fB \-O \fIfile
 .RB [ \-I " \fIresponse\fR]"
 .br
-Without opening a TPM, read the raw activation response from standard input or
+Without opening a TPM, read the 32-byte activation response from standard
+input or
 .B \-I
 and check it against the pending state written by
 .BR "challenge \-\-state" .
+Use distinct paths for the state, response and key record.
 A mismatch leaves the state intact.
 On a match, consume the pending state before publishing the trusted AK record
 in a new file specified by
@@ -245,11 +361,14 @@ Sign a verifier nonce and a PCR digest with a restricted attestation key.
 The nonce must contain 16 to 64 bytes encoded in hexadecimal.
 Select PCRs 0 through 23 from SHA-256, SHA-384 or SHA-512 banks, for example
 .BR sha256:0,7+sha384:2 .
+Use decimal indices, commas between indices and a plus sign between banks.
 Each bank and each index within a bank may appear only once.
 .IP
 Write the TPM2B_ATTEST and TPMT_SIGNATURE response parameters of TPM2_Quote.
 .B \-\-pcr\-values
-writes the quoted PCRs to a new text file in selection order.
+writes the quoted PCRs to a separate new text file before writing the quote.
+This file may remain if writing the quote fails.
+Banks follow selection order, with indices in ascending order in each bank.
 Each line holds one PCR as
 .IR bank : index ,
 a space and the digest in hexadecimal, for example
@@ -274,7 +393,8 @@ trusted boot and transferred over an authenticated channel.
 .B \-\-baseline
 must list exactly the quoted PCRs in
 .B read \-\-pcrs
-format, in any order.
+format, once each, in any order.
+Use a UTF-8 text file of at most 64 KiB with no blank lines.
 Do not use the client's current readings as the baseline.
 Success produces no output.
 .IP
@@ -290,7 +410,10 @@ EFI actions, EFI driver configuration variables and EFI GPT events.
 Other event data and event types are not authenticated by the quote.
 .SS Keys and sealed data
 .TP
-.B create\-primary \fR[\fB\-H\fI hierarchy\fR] [\fB\-\-ek\fR] \fIalgorithm
+.B create\-primary \fR[\fIcreation-options\fR] \
+[\fB\-H\fI hierarchy\fR] \fIalgorithm
+.TQ
+.B create\-primary \-\-ek \fR[\fB\-H endorsement\fR] \fIalgorithm
 Create a primary key and print its handle.
 The argument to
 .BR \-H " or " \-\-hierarchy
@@ -310,7 +433,9 @@ selects the endorsement hierarchy and a TCG low-range EK template:
 (NV index 01c0000a).
 The template uses AES-128-CFB and PolicySecret for the endorsement hierarchy.
 Do not specify
-password options,
+password options (including
+.BR \-\-no\-password ),
+.BR \-\-policy\-mode ,
 .BR \-\-policy ,
 .BR \-\-lock
 or a different hierarchy.
@@ -326,6 +451,12 @@ Use
 on the verifier with independently trusted roots.
 .TP
 .B pin \fR[\fB\-\-status\fR | \fB\-\-unblock\fR] \fIparent index
+All forms reject
+.BR \-\-vtpm ,
+.BR TPM2SH_VTPM ,
+.B TPM2SH_AUTH
+and the Windows client option
+.BR \-\-pipe .
 By default, define a PIN_FAIL NV index with three attempts for
 .BR tpm2cd (1).
 Use a persistent P-256 storage parent and a previously unused NV index.
@@ -335,14 +466,12 @@ The TPM must support PIN_FAIL and salted sessions.
 .IP
 The parent must use SHA-256 as its Name algorithm, AES-128-CFB for
 wrapping and TPM_ALG_NULL for both the ECC scheme and the KDF.
-The required attributes are
-.BR fixedTPM ,
-.BR fixedParent ,
-.BR sensitiveDataOrigin ,
-.BR restricted ,
+It requires the
+.BR fixedTPM , " fixedParent" , " sensitiveDataOrigin" , " restricted" ,
 .B decrypt
 and
-.BR userWithAuth .
+.B userWithAuth
+attributes.
 To create a compatible parent, use
 .B create\-primary
 with the
@@ -361,16 +490,18 @@ for hexadecimal output.
 The command runs once after the parent and index checks.
 If it fails, the operation stops without prompting.
 Both methods use a salted HMAC session.
-.B pin
-rejects other authorization sources, including
-.BR TPM2SH_AUTH .
 .IP
 When provisioning, enter and confirm a new PIN of 8 to 32 printable
 ASCII characters on the controlling terminal.
 .IP
 With
 .BR \-\-status ,
-show how many attempts remain and whether the PIN is blocked.
+print the number of attempts left on a
+.B remaining:
+line, then
+.B blocked: yes
+or
+.BR "blocked: no" .
 This query rejects
 .BR \-\-auth\-cmd ,
 does not prompt and does not change the counter.
@@ -391,7 +522,9 @@ All card slots share one index. See
 .BR tpm2cd (1)
 for the policy required by each slot.
 .TP
-.B create \fR[\fB\-\-ak\fR | \fB\-\-enrollment \fIfile\fR] \fIparent algorithm
+.B create \fR[\fIcreation-options\fR] [\fB\-\-ak\fR] \
+[\fB\-\-enrollment \fIfile\fR] \
+[\fB\-\-description \fItext\fR] [\fB\-O \fIfile\fR] \fIparent algorithm
 Create a child object under
 .I parent
 and write a PEM-encoded TPMKey file.
@@ -411,16 +544,19 @@ and writes a new request file for
 .BR challenge :
 a TSS2 PUBLIC KEY PEM block containing the AK TPM2B_PUBLIC, followed by
 a CERTIFICATE block containing the EK certificate.
-Before creating the AK, the command checks that
-.I parent
-is a TCG low-range EK whose public key matches the certificate at
-NV index 01c00002 (RSA) or 01c0000a (ECC).
+Use a low-range EK as the parent.
+Before creating the AK, the command compares the parent's public key
+identifier with the certificate at NV index 01c00002 (RSA) or 01c0000a
+(ECC).
+This comparison does not establish trust in the certificate.
 With
 .BR \-O ,
 the request and key must use separate new files.
 If writing the key fails, the request file may remain.
 .TP
-.B import \fR[\fB\-\-loadable\fR] [\fB\-\-subkey \fIfingerprint\fR] \
+.B import \fR[\fIcreation-options\fR] [\fB\-\-loadable\fR] \
+[\fB\-\-subkey \fIfingerprint\fR [\fB\-\-passphrase\-cmd \fIcommand\fR]] \
+[\fB\-\-description \fItext\fR] [\fB\-I \fIfile\fR] [\fB\-O \fIfile\fR] \
 \fIparent\fR [\fIalgorithm\fR]
 Wrap a private key under
 .I parent
@@ -429,9 +565,12 @@ With
 .BR \-\-loadable ,
 import the key immediately and write a loadable TPMKey file instead.
 .IP
-For PEM input, the default template uses the first supported RSA or EC
-private key's type and size, the parent's Name algorithm, and the
-unrestricted scheme
+For PEM input, supply an unencrypted RSA or EC key.
+The first block labeled PRIVATE KEY, RSA PRIVATE KEY or EC PRIVATE KEY
+is selected.
+An explicit template must match the key type and RSA size or ECC curve.
+The default template uses the selected private key's type and size,
+the parent's Name algorithm, and the unrestricted scheme
 .BR :null .
 .IP
 With the default OpenSSL backend,
@@ -457,7 +596,14 @@ must match this template.
 For an encrypted subkey, read the backup passphrase from the controlling
 terminal or use
 .BI "\-\-passphrase\-cmd " command .
-The backup passphrase is independent of the new object's password.
+The backup passphrase is limited to 1024 bytes and is independent of the
+new object's password.
+.B \-\-passphrase\-cmd
+requires an encrypted subkey.
+Non-OpenSSL builds reject
+.B \-\-subkey
+even though it appears in the help, and omit
+.BR \-\-passphrase\-cmd .
 .IP
 For card keys, use
 .B \-\-loadable
@@ -467,7 +613,9 @@ with the slot policy specified in
 .BR tpm2cd (1).
 This policy requires no separate object password.
 .TP
-.B seal \fR[\fB\-\-data\fI hex\fR] \fIparent hash
+.B seal \fR[\fIcreation-options\fR] \
+[\fB\-I \fIfile\fR | \fB\-\-data \fIhex\fR] \
+[\fB\-\-description \fItext\fR] [\fB\-O \fIfile\fR] \fIparent hash
 Seal the input under
 .I parent
 and write a PEM-encoded TPMKey file.
@@ -475,14 +623,22 @@ and write a PEM-encoded TPMKey file.
 selects the object's Name algorithm, for example
 .BR sha256 .
 .TP
-.B seal \fIparent hash\fB \-\-approve \fIfile\fB \-\-policy \fIbranch\fR ...
+.B seal \-\-approve \fIfile\fB \-\-policy \fIbranch\fR ... \
+[\fB\-O \fIfile\fR] \fIparent hash
 Append signed branches to an existing sealed TPMKey file without opening a TPM.
 Supply the original parent, object hash, signing key, and signer Name hash.
 Use an explicit composite digest for each PCR assertion.
 This form assumes 24 PCRs per bank and preserves the sealed data, object
 attributes, and common policy.
+Supply one or more signed branches and no plain expressions.
+Do not specify payload, password, description, lock or policy mode options.
+By default the updated PEM goes to standard output.
+Use
+.B \-O
+with the original path to replace the file or a different path to keep
+both versions.
 .TP
-.BI "load " parent
+.B load \fR[\fB\-I \fIfile\fR] \fIparent
 Read a PEM or DER TPMKey file, load the object under
 .IR parent ,
 and print its handle.
@@ -491,7 +647,8 @@ Use
 .B \-\-vtpm
 to retain the embedded policy for replay in a later invocation.
 .TP
-.B load \fIparent\fB \-\-kernel \fIname
+.B load \-\-kernel \fIname\fR [\fB\-I \fIfile\fR] \
+[\fB\-\-no\-password\fR | \fIpassword-options\fR] \fIparent
 On Linux, add sealed data to the caller's user keyring as a trusted key named
 .IR name .
 Print the key serial number.
@@ -524,7 +681,7 @@ sign the hexadecimal digest directly.
 Its length must match the signing hash.
 Write raw bytes for RSA or a DER sequence of two integers for ECDSA.
 .TP
-.BI "unseal " handle
+.B unseal \fR[\fB\-O \fIfile\fR] \fIhandle
 Print the unsealed data as hexadecimal digits followed by a newline.
 With
 .BR \-O ,
@@ -532,7 +689,11 @@ write the original bytes to a new private file.
 .SS Object management
 .TP
 .BI "evict " "transient persistent"
-Save a persistent copy of the transient object at the specified handle.
+Save a persistent copy of the transient object at an unused handle.
+Authorize the owner hierarchy for 81000000 through 817fffff or the
+platform hierarchy for 81800000 through 81ffffff.
+The same ranges apply when removing persistent objects with
+.BR delete .
 With a cache, retire the transient record and keep its descendants.
 .TP
 .BI "delete " pattern
@@ -540,15 +701,20 @@ Flush matching sessions and transient objects, evict matching persistent
 objects, and remove matching cache entries and their transient descendants.
 Persistent descendants must be matched separately.
 If a requested persistent eviction cannot be verified, leave the cache intact.
-Report each deleted handle once.
+Report each deleted handle once, even on partial failure.
+No match produces no output.
+The pattern also applies to physical handles when a cache is active.
+It does not delete NV indices or TPMKey files.
 A question mark matches one hexadecimal digit.
 A single asterisk matches the remaining digits needed to fill a handle.
 Quote patterns to prevent shell expansion.
 .SS Measurements
 .TP
-.B extend \fR[\fB\-\-data\fI hex\fR] \fIbank\fB:\fIindex
+.B extend \fR[\fB\-I \fIfile\fR | \fB\-\-data \fIhex\fR] \fIbank\fB:\fIindex
 Extend one platform configuration register (PCR) in the selected bank
 with a precomputed digest.
+Use an allocated index in the range and notation given for
+.BR pcr\-event .
 For example,
 .B sha256:11
 requires 32 bytes and leaves the other banks unchanged.
@@ -557,27 +723,33 @@ For authorization, specify the PCR handle with
 PCR 11 has handle
 .BR 0000000b .
 .TP
-.B extend \fR[\fB\-\-data\fI hex\fR] \fInvindex
+.B extend \fR[\fB\-I \fIfile\fR | \fB\-\-data \fIhex\fR] \fInvindex
 Extend an existing NV extend index in one operation.
 The TPM hashes the old value followed by the input using the index's
 Name algorithm.
 Among permitted write handles, prefer one with supplied authorization.
 The search order is index, owner, then platform.
+Supplying index authorization when the index disallows it is an error.
+Policy-only writes are not supported.
 .IP
 Both forms of
 .B extend
 read binary input verbatim and produce no output on success.
 .TP
-.B pcr\-event \fR[\fB\-\-data\fI hex\fR] \fIindex
+.B pcr\-event \fR[\fB\-I \fIfile\fR | \fB\-\-data \fIhex\fR] \fIindex
 Hash the input event in each active bank, extend PCR
 .IR index ,
-and print the event digests.
+and print the event digests, not the updated PCR values.
+Each result has the form
+.IR bank : index : hex ;
+a plus sign separates results on the same line.
 Specify an index from 0 to 31 in decimal or in hexadecimal prefixed with
 .BR 0x .
 .SS Other commands
 .TP
-.B random \fR[\fB\-\-bind\fI hierarchy\fR] \fIcount
-Read 1 to 65535 bytes from the TPM and print them in hexadecimal.
+.B random \fR[\fB\-\-bind \fIhierarchy\fR] [\fB\-O \fIfile\fR] \fIcount
+Specify a decimal count from 1 to 65535.
+Read that many bytes from the TPM and print them in hexadecimal.
 With
 .BR \-O ,
 write binary data to a new private file.
@@ -600,8 +772,10 @@ terminates the command.
 .TP
 .B reset\-lock
 Reset the dictionary attack lockout counter.
+This requires lockout hierarchy authorization and does not unblock a card PIN.
 .TP
-.B selftest \fR[\fB\-\-seed\fI n\fR] [\fB\-\-cases\fI n\fR] [\fB\-\-steps\fI n\fR]
+.B selftest \fR[\fB\-\-seed\fI n\fR] [\fB\-\-cases\fI n\fR] \
+[\fB\-\-steps\fI n\fR]
 Run shell tests on an isolated software TPM without using the host TPM
 or kernel keyring. Available only on Linux with the
 .B selftest
@@ -614,13 +788,27 @@ To replay a run, pass its seed in decimal or
 .BR 0x \-prefixed
 hexadecimal to
 .BR \-\-seed .
-The seed is random if omitted.
+The seed is an unsigned 64-bit integer, random if omitted.
+The case and step counts are unsigned 32-bit decimal integers.
 .TP
 .B serve
-Run the software TPM on Linux, macOS, or Windows without opening a host TPM.
-Choose one endpoint supported by the host; see
-.BR SYNOPSIS .
-.IP
+Run the software TPM on Linux, macOS or Windows without opening a host TPM.
+See
+.B SYNOPSIS
+for the invocation and
+.B SOFTWARE TPM
+for configuration and limits.
+.SH SOFTWARE TPM
+.B serve
+requires a state directory, a profile and exactly one endpoint:
+.B \-\-socket
+(Linux or macOS),
+.B \-\-vtpm\-proxy
+(Linux) or
+.B \-\-pipe
+(Windows).
+By default the server stays in the foreground.
+.SS Profile
 Read a KDL profile of up to 16 KiB, such as
 .IR packages/tpm2sh/examples/finineon/profile.kdl .
 The profile requires three blocks named after TPM2_GetCapability categories:
@@ -633,7 +821,7 @@ The profile requires three blocks named after TPM2_GetCapability categories:
 The parser rejects unknown or duplicate nodes, named arguments, type
 annotations and unsupported features. It reports the line and column
 when it can locate the error.
-.IP
+.P
 The
 .B properties
 block holds
@@ -648,56 +836,63 @@ and
 .BI "platform\-specification " "family level revision year day" .
 These nodes set library (TPM_PT_LEVEL, TPM_PT_REVISION, TPM_PT_YEAR and
 TPM_PT_DAY_OF_YEAR) and platform (TPM_PT_PS_*) metadata, respectively.
-All fields are unsigned 32-bit integers. Use the wire encoding for revisions
+The numeric fields are unsigned 32-bit integers.
+Use the wire encoding for revisions
 (for example, 159 for library revision 1.59). Number days from 1 through
 365 or 366, depending on the year. Use year 0 and day 0 only for an
 unspecified platform date.
-.IP
+.P
 Use case-sensitive TCG names.
 Omit the TPM_ALG_ prefix in the
 .B algorithms
 block and the TPM_CC_ prefix in the
 .B commands
 block. Entries in both blocks take no arguments.
-.IP
+.P
 The software TPM always enables HMAC, KEYEDHASH, AES with 128-bit keys, CFB
 and SHA256.
 It also enables Startup, Shutdown, SelfTest, GetCapability, GetRandom,
 PCR_Read and PCR_Extend.
 Listing any of these algorithms or commands is an error.
-.IP
+.P
 Optional hashes are SHA1, SHA384 and SHA512.
-.IP
+.P
 The optional
 .B pcrs
 block (TPM_CAP_PCRS) lists the allocated banks. Use one enabled hash name per
 node, without the TPM_ALG_ prefix or arguments. Each bank has 24 PCRs.
 Omit the block to allocate only SHA256.
-.IP
+.P
 Enable RSA with RSASSA and RSAPSS, ECC with ECDSA and ECDH, or both.
 RSA uses 2048-bit keys and ECC uses the NIST P-256 curve.
-.IP
+.P
 List command dependencies explicitly. For example, Quote requires Load, Load
 requires Create, and Create requires CreatePrimary. Enable NV_Read and
-NV_ReadPublic together.
-.IP
+NV_ReadPublic together, and ContextSave and ContextLoad together.
+.SS EK provisioning
 To provision a new state, pass a PEM manufacturer CA certificate with
 .B \-\-ca\-cert
 and its unencrypted PEM signing key with
 .BR \-\-ca\-key .
 The profile must enable CreatePrimary, PolicySecret and NV_Read.
+The certificate and key must match and each file must fit in 64 KiB.
 The server issues one low-range EK certificate per enabled key family.
 The certificate records the manufacturer ID, vendor string as the TPM model
 and both firmware words as the TPM version.
 The server discards the CA key before opening the endpoint.
 Omit both options on subsequent starts.
-.IP
+.P
 Read the DER certificates from NV indices 01c00002 (RSA) and 01c0000a (ECC)
 using the index or owner handle with an empty password.
 The indices are write-locked.
 Without provisioning, the indices are absent.
-.IP
-The server creates and locks the state directory. Use a private path
+.SS State directory
+The server creates and locks the state directory.
+On Unix, the directory must belong to the effective user and must not
+be writable by group or others.
+An existing state file must be a regular file owned by that user with
+mode 0600 and a single hard link.
+Use a private path
 with no permissions or ACLs that let other users modify it or read its
 contents. On Windows, let the server create the directory on a drive
 with persistent ACLs, such as NTFS.
@@ -707,10 +902,12 @@ atomically and rejects corrupt state at startup.
 Protect the file and backups: they contain unencrypted hierarchy keys.
 Use a new directory when changing the profile or state format. Whitespace,
 comments and node order do not affect profile identity.
-.IP
+.SS QEMU socket
 For a QEMU endpoint on Linux or macOS, use
 .BR \-s " or " \-\-socket
 with an unused Unix socket path in a private directory.
+Keep the path short: on macOS, the absolute path must fit in a Unix
+socket address even when a relative path is supplied.
 On macOS, the socket's parent directory must belong to the current user
 and have no group or other permission bits. Do not grant access through
 ACLs.
@@ -721,7 +918,7 @@ Use
 only if guest firmware skips TPM startup.
 This issues Startup(CLEAR) at locality 0 on cold boot and leaves
 Startup(STATE) to the guest after Shutdown(STATE).
-.IP
+.SS Linux device
 .B \-\-vtpm\-proxy
 requires the Linux tpm_vtpm_proxy driver, access to
 .B /dev/vtpmx
@@ -729,14 +926,14 @@ and CAP_SYS_ADMIN.
 The server prints the assigned /dev/tpmN path to standard output.
 Registration is asynchronous. Wait for /dev/tpmrmN to appear before use.
 The kernel starts the TPM. Stopping the server removes both device nodes.
-.IP
+.SS Windows named pipe
 On Windows,
 .BI "\-\-pipe " name
 creates a local named pipe. Give the name without a path prefix.
 Only the server owner can connect. The TPM starts with the server, which
 accepts successive clients until stopped. The pipe is not a QEMU backend
 and does not register with TBS.
-.IP
+.SS Linux daemon
 On Linux, with
 .BR \-\-daemon ,
 the server opens its state and starts listening on the socket or creates
@@ -750,14 +947,20 @@ It logs to syslog with the daemon facility as
 The command exits with status 0 once the server is ready, so QEMU can
 start immediately, and reports setup failures on standard error.
 .B \-\-pid\-file
-writes the server PID before the command exits and removes the file when
-the server stops.
+requires
+.B \-\-daemon
+and a new file.
+The daemon writes its PID before reporting readiness and removes the file
+on orderly shutdown.
 SIGINT, SIGTERM and SIGHUP stop the server after the command in progress.
-.IP
+.SS Supported operations and limits
+The following capabilities depend on the algorithms, banks and commands
+enabled in the profile.
 PCR_Event extends every allocated bank; PCR_Extend targets the banks named
 in the command.
 PCR_Reset accepts PCRs 16 and 23 at localities 0 to 3, PCRs 17 to 19 at
 locality 4 and PCRs 20 to 22 at localities 2 to 4.
+.P
 CreatePrimary supports ECC P-256 and RSA-2048 storage templates with
 AES-128-CFB.
 With PolicySecret enabled, CreatePrimary also accepts TCG low-range
@@ -766,6 +969,7 @@ PolicySecret accepts the endorsement hierarchy, zero expiration and an
 empty cpHash.
 ActivateCredential requires separate authorizations for the AK and EK.
 An AK with ADMIN_WITH_POLICY requires a policy bound to ActivateCredential.
+.P
 Storage primaries and sealed objects support SHA-1, SHA-256, SHA-384 and
 SHA-512 Names. Quote supports ECDSA on P-256 and RSASSA or RSA-PSS on
 RSA-2048. The signing hash must match the key's SHA-256, SHA-384 or SHA-512
@@ -775,7 +979,7 @@ keys with user authorization under the owner's P-256 SHA-256 storage primary.
 LoadExternal accepts public P-256 and RSA-2048 signing keys under the owner
 hierarchy. PolicyAuthorize retains PolicyCommandCode restrictions.
 A PCR update invalidates an outstanding PCR assertion.
-.IP
+.P
 The software TPM supports three unbound HMAC, policy or trial sessions using
 SHA-512, SHA-384, SHA-256 or legacy SHA-1.
 Guests can salt sessions with an ECC P-256 storage primary and use AES-128-CFB
@@ -790,6 +994,7 @@ Encrypted, authenticated contexts survive state resume but not Startup(CLEAR)
 or a new server process.
 Session contexts, binding, RSA salting and dictionary attack protection are
 not supported.
+.P
 The software TPM offers three transient and seven persistent slots.
 Reuse the same directory to retain persistent handles and the owner,
 endorsement and platform keys across server restarts.
@@ -814,23 +1019,29 @@ or
 from
 .IR file .
 The default is standard input.
+Files are read verbatim.
+For both
+.B \-I
+and
+.BR \-O ,
+a lone
+.B \-
+is a file name, not a standard stream.
 For valid UTF-8 on standard input,
-.BR import ,
 .BR load ,
 .BR pcr\-event ,
-and
 .B seal
-strip leading and trailing whitespace.
-Binary OpenPGP input to
+and PEM input to
 .B import
-is not trimmed.
-For other inputs, use a file to preserve every byte.
-Limits: 256 bytes for
-.BR seal ,
-1024 bytes for
-.BR pcr\-event ,
-and 64 KiB per private key, signing key or TPMKey file, including TPMKey output.
-Commands that trim standard input allow two extra bytes for a final CRLF.
+strip leading and trailing whitespace.
+These paths allow two extra input bytes before trimming, for a final CRLF.
+Use a file to preserve every byte, including whitespace in binary data
+that happens to be valid UTF-8.
+.IP
+Limits are 256 bytes for sealed data, 1024 bytes for an event or NV
+extension and 64 KiB per private key input, signing key or TPMKey file,
+including TPMKey output.
+The TPM may impose smaller limits.
 .TP
 .BI "\-\-data " hex
 Supply hexadecimal input to
@@ -838,10 +1049,16 @@ Supply hexadecimal input to
 .BR pcr\-event ,
 or
 .BR seal .
-Choose one input source:
-.BR \-\-data ,
-.BR \-I ,
-or standard input.
+Use two digits per byte without a prefix or separators.
+This option and
+.B \-I
+are mutually exclusive, as are
+.B \-\-digest
+and
+.B \-I
+for
+.BR sign .
+If neither option selects a payload, read it from standard input.
 .TP
 .BI "\-O, \-\-output " file
 Write to a file instead of standard output.
@@ -882,17 +1099,30 @@ The following options apply to
 and
 .BR seal .
 .P
-By default, an object without a policy requires a password.
-Authorize the parent separately with
+Without a policy, set a password unless
+.B \-\-no\-password
+is given.
+With a policy, set a password only for
+.B authvalue()
+or
+.BR "\-\-policy\-mode or\-password" .
+Otherwise password options are invalid.
+Authorize the parent or hierarchy separately with
 .BR \-A .
+For exceptions, see
+.B create\-primary \-\-ek
+and
+.BR "seal \-\-approve" .
 .TP
 .B \-\-no\-password
 Set an empty authorization value. Do not combine with a policy.
 .TP
 .BI "\-\-policy\-mode " mode
-The default,
+Requires
+.BR \-\-policy .
+The default mode,
 .BR only ,
-requires the policy.
+requires policy authorization.
 .B or\-password
 allows either the password or the policy to authorize the object.
 This mode conflicts with
@@ -919,22 +1149,49 @@ See
 .BR POLICIES .
 .TP
 .B \-\-lock
-Enable dictionary attack protection for the new object.
+Request dictionary attack protection for the new object.
+By default ordinary objects have the noDA attribute.
+.B create\-primary \-\-ek
+uses a fixed template instead.
 .SH ALGORITHMS
-For an RSA or ECC key, specify the key type, size or curve, Name algorithm,
-and optional scheme.
-For example,
+For an RSA or ECC key, use
+.BI rsa\- bits : hash
+or
+.BI ecc\- curve : hash
+with an optional scheme suffix.
+Use lowercase names such as
+.BR nist\-p256 ,
+.B sha256
+and
+.BR sha384 .
+The hash selects the Name algorithm.
+The TPM, backend and command must all support the chosen template.
+.P
+With no suffix,
 .B rsa\-2048:sha256
 and
 .B ecc\-nist\-p256:sha256
-specify restricted storage keys.
+specify restricted storage keys with AES-128-CFB wrapping.
 Append
 .B :null
-for an unrestricted signing and decryption key, or specify a scheme such as
-.B :rsassa
-for RSA or
-.B :ecdsa
+for an unrestricted signing and decryption key.
+For a fixed scheme the parser accepts
+.BR :rsassa ,
+.BR :rsapss ,
+.B :rsaes
+and
+.B :oaep
+for RSA, or
+.BR :ecdsa ,
+.BR :ecdh ,
+.BR :ecdaa ,
+.BR :ecschnorr ,
+.B :sm2
+and
+.B :ecmqv
 for ECC.
+Only RSASSA, RSA-PSS and ECDSA can be used with
+.BR sign .
 .P
 Keyed hash templates include
 .BR keyedhash\-hmac:sha256 ,
@@ -947,8 +1204,16 @@ Use
 .B and
 for consecutive requirements and
 .B or
-for two to eight alternative PCR branches.
-Put shared requirements after the parenthesized alternatives.
+for one group of two to eight alternative PCR branches.
+Only PCR assertions may precede the group or occur inside it.
+.B and
+binds more tightly than
+.BR or .
+Put shared requirements after the parenthesized alternatives, for example:
+.P
+.EX
+\-\-policy \[aq](pcr(sha256:7) or pcr(sha256:11)) and cc(unseal)\[aq]
+.EE
 .P
 A cached policy can contain up to 24 replay commands, counting one PolicyOR
 per PCR alternative. The entire record, including the saved context and
@@ -961,8 +1226,8 @@ Use
 for one assertion spanning two banks.
 Append a colon and a hexadecimal digest before the closing parenthesis to
 specify the expected state explicitly.
-Compute that digest over the concatenated binary PCR values in selection
-order using the object's Name algorithm.
+Hash the concatenated binary PCR values using the object's Name algorithm,
+in bank selection order and ascending index order within each bank.
 .TP
 .B cc(unseal)
 Restrict authorization to TPM2_Unseal.
@@ -971,6 +1236,9 @@ Use lowercase command names with underscores removed, as in
 .TP
 .B secret(80000000)
 Require authorization of the object identified by handle 80000000.
+Specify a numeric handle even for a hierarchy.
+An optional policy reference is hexadecimal, as in
+.BR secret(80000000,copy_ref:0102) .
 For a written NV index, the policy binds the verified Name of the index.
 .B tpm2sh
 can create this policy but cannot replay NV authorization.
@@ -995,8 +1263,13 @@ commands accept signed alternatives in the form
 Each occurrence signs one branch.
 Specify all signed branches first, using the same RSA or EC private key and
 signer Name hash.
-The signer hash and the object's Name algorithm are independent.
-Use a key path without colons.
+Choose the signer and object Name hashes independently from
+.BR sha1 ,
+.BR sha256 ,
+.B sha384
+or
+.BR sha512 .
+Do not use colons in the key path except for an absolute Windows drive prefix.
 .P
 A signed expression may combine PCR assertions and at most one
 .B cc()
@@ -1010,45 +1283,95 @@ or
 assertions.
 .P
 The main policy starts with PolicyAuthorize and a null signature.
-Each authPolicy entry ends with a signature from the same key and the same
-policyRef.
-.B tpm2sh
-uses an empty policyRef when signing.
+Each authPolicy entry ends with a signature from the same key and the
+same policyRef (empty when signed by
+.BR tpm2sh ).
 The TPM verifies the signature over the approved policy digest and policyRef.
 The first matching branch authorizes execution of the common suffix.
+Signed policies are limited to 24 commands across the main policy and all
+branches, including PolicyAuthorize commands.
 .SH PASSWORD INPUT
-When an object requires a password,
+For a new object password,
+.B \-\-password\-cmd
+takes precedence over standard input.
+Without a helper,
 .B tpm2sh
-prompts without echo if standard input is a terminal and asks for
-confirmation when setting a new password.
-Otherwise it reads the password from standard input.
-The password must fit the object's Name digest (32 bytes for SHA-256).
+prompts without echo on the controlling terminal if standard input is a
+terminal and asks for confirmation when setting a new password.
+Otherwise it reads the password once from standard input.
+The decoded value must fit the object's Name digest (32 bytes for SHA-256).
+An existing handle's authorization helper may supply up to 64 decoded bytes.
+.P
+.B seal
+and
+.B import
+reject the use of standard input for both a password and a payload.
 Use
 .B \-I
-for the payload when supplying a password on standard input.
-To pipe the payload instead, supply the password with
-.BR \-\-password\-cmd .
+for the payload or
+.B \-\-password\-cmd
+for the password.
+The PIN and encrypted OpenPGP backup use separate prompts, independent of
+standard input.
 .P
-Password, passphrase and handle authorization commands run without a shell.
-They receive no standard input.
-Use shell quoting to group arguments.
+Password, passphrase and handle authorization helpers use POSIX shell word
+quoting to group arguments but run without a shell or expansion.
+On Windows, do not use batch files.
+The helper receives no standard input, its standard error is discarded and
+.B TPM2SH_AUTH
+is removed from its environment.
 Do not put secrets in command arguments.
-The command must exit successfully.
-Supply one nonempty line on standard input or command output.
-An authorization value consisting entirely of zero bytes is invalid.
-One final LF or CRLF is ignored.
-A failed command does not cause a prompt or a retry.
+.P
+Supply one nonempty line followed by end of file on redirected standard
+input or helper output.
+One final LF or CRLF is ignored; other line breaks are rejected.
+An all-zero secret is invalid.
+Helper failure or invalid output stops the operation without prompting
+or retrying.
 .SH KERNEL TRUSTED KEYS
 .B load \-\-kernel
-checks the embedded policy and its digest before passing the sealed object
-to the kernel.
-The kernel must support the policy commands in the file.
-The command limit in
-.B POLICIES
-counts the main policy and all authPolicy entries for kernel keys.
-The DER-encoded TPMKey, including those entries, must fit in 2048 bytes.
-The policy digest uses the object's Name algorithm (SHA-1, SHA-256,
-SHA-384, or SHA-512).
+substitutes the requested parent, removes the optional description,
+retains both policy sequences and encodes the result as DER.
+It calls
+.BR add_key (2)
+with
+.B load
+and the hexadecimal DER blob, optionally followed by
+.BI blobauth= value .
+.SS Kernel compatibility
+The 2048-byte limit on the resulting DER blob is a
+.B tpm2sh
+check, not a guarantee of kernel support.
+Check the target kernel's
+.B MAX_BLOB_SIZE
+in
+.IR include/keys/trusted\-type.h ;
+upstream definitions include 1152 and 512 bytes, depending on configuration.
+The kernel may reject a file that passes the checks below.
+.P
+The upstream Linux TPM 2.0 trusted-key backend in
+.I security/keys/trusted\-keys/trusted_tpm2.c
+uses an externally supplied policy session handle
+.RB ( policyhandle )
+for policy authorization.
+.B tpm2sh
+does not supply one.
+Do not assume the kernel can replay embedded policies.
+For such a key, use a kernel with the required replay support, or use
+.B load
+with a context cache followed by
+.B unseal
+for user-space recovery.
+.SS Checks before submission
+Reject transient parents, import secrets and TPMKey files marked as having
+an RSA parent.
+For a key with an embedded policy,
+.B tpm2sh
+checks the policy structure and compares its computed digest with the
+object's authPolicy.
+It accepts SHA-1, SHA-256, SHA-384 or SHA-512 as the policy Name algorithm
+and counts at most 24 commands across the main policy and all authPolicy
+entries.
 .P
 For fixed alternatives, the main policy starts with PolicyOR.
 Each of its two to eight digests must match the corresponding authPolicy
@@ -1057,18 +1380,16 @@ Place common authorization and locality requirements after PolicyOR.
 Regenerate files with inline PolicyRestart branches.
 Signed entries may contain PCR, counter/timer, and command code assertions
 before their final PolicyAuthorize.
+These checks do not execute the policy.
 .SS Passwords
-.B load \-\-kernel
-reads the password when required and passes it to the kernel as
-.BR blobauth .
-After stripping trailing zero bytes,
+When the key needs a password,
 .B tpm2sh
-encodes a 20-byte value as 40 hexadecimal digits.
+strips trailing zero bytes and passes the result as
+.BR blobauth .
+It encodes a 20-byte value as 40 hexadecimal digits.
 Other values must consist of at most 64 printable ASCII characters excluding
-spaces.
-The kernel reserves length 40 for hexadecimal input.
-Older kernels limit the authorization value to 20 bytes.
-Use PolicyAuthValue for embedded authorization.
+spaces and cannot be exactly 40 characters long.
+Check the kernel's own authorization length limit.
 .P
 Use
 .B \-I
@@ -1078,23 +1399,30 @@ When reading a TPMKey from standard input, specify
 or
 .BR \-\-no\-password .
 The latter fails if the key requires a password.
-.B \-\-password\-format
-also applies to kernel trusted keys.
+Do not combine it with
+.B \-\-password\-cmd
+or
+.BR \-\-password\-format .
+Both password options fail if the key does not need a password.
 .SH EXIT STATUS
 .TP
 .B 0
 Success.
 .TP
 .B 1
-The command failed.
+An operation failed, for example opening a device, reading a secret,
+checking a certificate, verifying a quote or writing a file.
 .TP
 .B 2
-Missing command or invalid command arguments.
+Missing command, argument parsing failure or usage error.
+Not every failure involving an option is a usage error.
 .TP
 .B 130
-Interrupted by SIGINT, SIGTERM or SIGHUP.
+Interrupted after the signal handler was installed (SIGINT, SIGTERM or
+SIGHUP on Unix).
+An orderly signal shutdown of
 .B serve
-exits with status 0 when a signal stops it.
+returns 0 instead.
 .SH ENVIRONMENT
 .BR selftest ,
 .BR serve ,
@@ -1104,18 +1432,32 @@ and other commands that do not open a client TPM ignore
 and
 .BR TPM2SH_VTPM .
 .TP
+.B RUST_LOG
+Filter log messages.
+The default level is
+.BR info .
+.TP
 .B TPM2SH_AUTH
-One hexadecimal authorization entry:
+One authorization entry:
 .IB handle : hex
 or
 .IB handle :hmac: hex .
-This value is not a command.
-The
+The handle may also be a hierarchy name as for
+.BR \-A .
+The value is hexadecimal, not a command, and may encode up to 64 bytes.
+The HMAC form requires a nonzero value.
+An empty or whitespace-only variable is ignored.
+.IP
+The client parses this entry before running authorization helpers.
+A malformed entry fails even if
 .B \-\-auth\-cmd
-option takes precedence for the same handle.
+would replace it.
+An entry for another handle remains in effect.
+Unset this variable before running
+.BR pin .
 .TP
 .B TPM2SH_CA
-CA directory for
+Nonempty CA directory path for
 .B challenge
 unless overridden by
 .BR \-\-ca .
@@ -1143,14 +1485,31 @@ Stop the server before making a backup.
 .IB directory / handle .bin
 Cached object context and policy for the eight-digit hexadecimal virtual
 handle.
-A guest's context cache is separate from the host's TPM state.
+.SH DIAGNOSTICS
+Diagnostics go to standard error unless the server has detached.
+.TP
+.B invalid handle
+Check the device and cache directory.
+After a reset, reload the TPMKey under its original parent and use the new
+handle.
+.TP
+.B policy denied
+Check the command restriction and current PCR values against the policy.
+An explicit password cannot replace a policy-only authorization.
+.TP
+.B dictionary attack lockout is active
+See
+.BR reset\-lock .
 .SH NOTES
-An unbound HMAC session authenticates commands and responses but leaves
-parameters in cleartext, including activation secrets and unsealed data.
-Only
+A password session sends the password in cleartext.
+HMAC sessions authenticate commands and responses.
+Without parameter encryption, activation secrets and unsealed data travel
+in cleartext.
+Unsalted sessions permit offline guessing of weak passwords.
 .B random \-\-bind
-encrypts response parameters. Unsalted sessions permit offline guessing of
-weak passwords.
+encrypts returned random bytes.
+.B pin
+uses salted sessions.
 .P
 Other processes may have access to command arguments and environment
 variables.
@@ -1165,6 +1524,34 @@ and
 create private files. On Unix, the creation mode is 0600, subject to the umask.
 On Windows, the files have owner-only access control lists (ACLs) and require
 a volume with persistent ACLs, such as NTFS.
+.SH EXAMPLES
+Decode a TPM error without connecting to a TPM:
+.P
+.EX
+tpm2sh return\-code 0x101
+TPM_RC_FAILURE
+.EE
+.P
+Inspect PCRs without changing them, then save an unsigned baseline to a
+new file during a trusted boot:
+.P
+.EX
+tpm2sh read \-\-pcrs sha256:0,2,7
+tpm2sh read \-\-pcrs sha256:0,2,7 \-O baseline.txt
+.EE
+.P
+Seal the two test bytes 41 and 42 with an empty password, load the file
+and print the recovered bytes as hexadecimal.
+Run in a new private directory on a test TPM with an empty owner
+authorization and P-256 storage support.
+Do not use this policy-free example for secrets.
+.P
+.EX
+export TPM2SH_VTPM="$PWD/cache"
+tpm2sh seal owner sha256 \-\-no\-password \-\-data 4142 \-O test.pem
+handle=$(tpm2sh load owner \-I test.pem)
+tpm2sh unseal "$handle"
+.EE
 .SH SEE ALSO
 .BR openssl (1),
 .BR qemu\-system\-x86_64 (1),
