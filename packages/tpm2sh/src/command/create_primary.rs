@@ -5,7 +5,7 @@
 use crate::{
     cli::{Hierarchy, Task},
     command::{
-        common::{Password, parse_creation_attributes, resolve_public_template},
+        common::{ObjectAuth, resolve_public_template},
         ek::EndorsementKey,
         load::replay_policy,
         policy::{self, ObjectPolicy, PolicyArg},
@@ -19,8 +19,7 @@ use tpm2_device::TpmDevice;
 use tpm2_policy_language::{TpmPolicyContext, TpmPolicyExpression};
 use tpm2_protocol::{
     data::{
-        Tpm2bAuth, Tpm2bPublic, TpmAlgId, TpmEccCurve, TpmRh, TpmsEccPoint, TpmuPublicId,
-        TpmuPublicParms,
+        Tpm2bPublic, TpmAlgId, TpmEccCurve, TpmRh, TpmsEccPoint, TpmuPublicId, TpmuPublicParms,
     },
     frame::{TpmCreatePrimaryCommand, TpmCreatePrimaryResponse},
 };
@@ -47,9 +46,21 @@ pub struct CreatePrimary {
     #[argh(positional)]
     pub algorithm: TpmPublicTemplate,
 
-    /// new key password (hex)
-    #[argh(option, arg_name = "hex")]
-    pub password: Option<Password>,
+    /// read the object password from a command instead of stdin
+    #[argh(option, arg_name = "command")]
+    password_cmd: Option<tpm2_cli::SecretCommand>,
+
+    /// object password encoding: text (default) or hex
+    #[argh(option, arg_name = "format")]
+    password_format: Option<crate::command::common::PasswordFormat>,
+
+    /// set an empty object password
+    #[argh(switch)]
+    no_password: bool,
+
+    /// policy mode: only (default), or-password (allow either)
+    #[argh(option, arg_name = "mode")]
+    policy_mode: Option<crate::command::common::PolicyMode>,
 
     /// expression or hash:key.pem:expression (repeatable)
     #[argh(option)]
@@ -65,10 +76,13 @@ impl Task for CreatePrimary {
         if self.ek {
             ensure!(
                 matches!(self.hierarchy, None | Some(Hierarchy::Endorsement))
-                    && self.password.is_none()
+                    && self.password_cmd.is_none()
+                    && self.password_format.is_none()
+                    && !self.no_password
+                    && self.policy_mode.is_none()
                     && self.policy.is_empty()
                     && !self.lock,
-                "--ek requires the endorsement hierarchy and forbids --password, --policy and --lock"
+                "--ek requires the endorsement hierarchy and forbids password options, --policy and --lock"
             );
             let supported = match self.algorithm.public_parms() {
                 TpmuPublicParms::Rsa(rsa) => rsa.key_bits.value() == 2048,
@@ -82,7 +96,9 @@ impl Task for CreatePrimary {
                 "--ek requires rsa-2048:sha256 or ecc-nist-p256:sha256"
             );
         }
-        policy::validate(&self.policy)
+        policy::validate(&self.policy)?;
+        self.object_auth()?
+            .validate(self.password_cmd.as_ref(), self.password_format, false)
     }
 
     fn run(
@@ -97,6 +113,17 @@ impl Task for CreatePrimary {
 }
 
 impl CreatePrimary {
+    fn object_auth(&self) -> Result<ObjectAuth> {
+        if self.ek {
+            return Ok(ObjectAuth::Policy);
+        }
+        ObjectAuth::new(
+            self.policy.iter().map(PolicyArg::requires_password),
+            self.no_password,
+            self.policy_mode,
+        )
+    }
+
     pub(crate) fn ek_unique(algorithm: TpmAlgId) -> Result<TpmuPublicId> {
         Ok(match algorithm {
             TpmAlgId::Rsa => TpmuPublicId::Rsa([0; 256].as_slice().try_into()?),
@@ -119,15 +146,11 @@ impl CreatePrimary {
         ObjectPolicy::from_compiled(&compiled, &context, alg)
     }
 
-    /// Builds the TPM2_CreatePrimary command.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if argument parsing or policy resolution fails.
     fn build_command(
         &self,
         task_state: &TaskState,
         device: &mut TpmDevice,
+        object_auth: ObjectAuth,
     ) -> Result<(TpmCreatePrimaryCommand, ObjectPolicy)> {
         let primary_handle = if self.ek {
             TpmRh::Endorsement
@@ -135,12 +158,8 @@ impl CreatePrimary {
             self.hierarchy.unwrap_or_default().into()
         };
 
-        let object_attributes = parse_creation_attributes(
-            self.password.is_some(),
-            self.ek || !self.policy.is_empty(),
-            self.ek || self.lock,
-            &self.algorithm,
-        );
+        let object_attributes =
+            object_auth.creation_attributes(self.ek || self.lock, &self.algorithm);
 
         let policy = if self.ek {
             Self::ek_policy()?
@@ -148,7 +167,7 @@ impl CreatePrimary {
             ObjectPolicy::compile(&self.policy, task_state, device, self.algorithm.name_alg())?
         };
         let mut public_area =
-            resolve_public_template(&self.algorithm, object_attributes, policy.key_digest()?)?;
+            resolve_public_template(&self.algorithm, object_attributes, policy.digest)?;
         if self.ek {
             public_area.unique = Self::ek_unique(public_area.object_type)?;
         }
@@ -168,11 +187,15 @@ impl CreatePrimary {
         writer: &mut dyn std::io::Write,
         device: &mut TpmDevice,
     ) -> Result<()> {
-        let (mut cmd, policy) = self.build_command(task_state, device)?;
+        let object_auth = self.object_auth()?;
+        let (mut cmd, policy) = self.build_command(task_state, device, object_auth)?;
         let policy_blob = replay_policy(&policy.common, &policy.paths, cmd.in_public.name_alg)?;
         let auth = task_state.auth_for(cmd.handles[0]);
-        cmd.in_sensitive.inner.user_auth =
-            Tpm2bAuth::try_from(self.password.as_deref().unwrap_or_default())?;
+        cmd.in_sensitive.inner.user_auth = object_auth.read(
+            self.password_cmd.as_ref(),
+            self.password_format,
+            tpm2_crypto::TpmHash::try_from(cmd.in_public.name_alg)?.size(),
+        )?;
         let result = task_state.execute(device, &cmd, Some(&auth));
         cmd.in_sensitive.inner.user_auth.zeroize();
         let resp = result?.unmarshal::<TpmCreatePrimaryResponse>()?;

@@ -23,7 +23,7 @@ session() {
 
 	ek=$(tpm2sh create-primary --ek rsa-2048:sha256)
 	tpm2sh create "$ek" ecc-nist-p256:sha256:ecdsa -O ak.tpm \
-		--enrollment enrollment.pem >&2
+		--no-password --enrollment enrollment.pem >&2
 	ak=$(tpm2sh load "$ek" -I ak.tpm)
 	send enrollment.pem
 	recv > challenge.bin

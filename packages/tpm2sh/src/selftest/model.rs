@@ -7,7 +7,7 @@ use super::{Outcome, PARENT, PCR, Shell, catch_panic, rollback::Journal};
 use crate::{TEARDOWN, command::HandleClass, handle::TransientHandle};
 use anyhow::{Context, Result, anyhow, ensure};
 use rand::{RngExt, SeedableRng, rngs::Xoshiro256PlusPlus, seq::IndexedRandom};
-use std::{path::Path, rc::Rc};
+use std::{io::Write, path::Path, rc::Rc};
 use tpm2_protocol::data::TpmPt;
 
 /// The policy of sealed objects bound to the PCR.
@@ -203,19 +203,21 @@ impl<'a> Case<'a> {
     }
 
     fn password(&mut self) -> Option<Vec<u8>> {
-        match self.rng.random_range(0..4_u8) {
-            0 => None,
-            1 => Some(self.bytes(20, 20)),
+        let mut bytes = match self.rng.random_range(0..4_u8) {
+            0 => return None,
+            1 => self.bytes(20, 20),
             2 => {
                 let len = self.rng.random_range(1..=16);
-                Some(
-                    (0..len)
-                        .map(|_| self.rng.random_range(0x21..=0x7e))
-                        .collect(),
-                )
+                (0..len)
+                    .map(|_| self.rng.random_range(0x21..=0x7e))
+                    .collect()
             }
-            _ => Some(self.bytes(1, 16)),
+            _ => self.bytes(1, 16),
+        };
+        if bytes.iter().all(|&b| b == 0) {
+            *bytes.first_mut()? = 1;
         }
+        Some(bytes)
     }
 
     fn path(&self, slot: usize) -> Result<String> {
@@ -259,7 +261,8 @@ impl<'a> Case<'a> {
         };
         let path = self.path(slot)?;
         let data = hex::encode(&secret.data);
-        let password = secret.password.as_deref().map(hex::encode);
+        let mut password;
+        let helper;
         let mut args = vec![
             "seal",
             parent.handle(),
@@ -269,8 +272,16 @@ impl<'a> Case<'a> {
             "-O",
             &path,
         ];
-        if let Some(password) = &password {
-            args.extend(["--password", password]);
+        if let Some(bytes) = &secret.password {
+            password = tempfile::NamedTempFile::new_in("/tmp")?;
+            password.write_all(hex::encode(bytes).as_bytes())?;
+            helper = format!("/bin/cat {}", password.path().display());
+            args.extend(["--password-cmd", &helper, "--password-format", "hex"]);
+            if policy {
+                args.extend(["--policy-mode", "or-password"]);
+            }
+        } else if !policy {
+            args.push("--no-password");
         }
         if policy {
             args.extend(["--policy", POLICY]);

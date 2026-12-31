@@ -6,9 +6,7 @@
 
 use crate::{
     cli::Task,
-    command::common::{
-        ChildParent, Password, PreparedChild, parse_creation_attributes, resolve_public_template,
-    },
+    command::common::{ChildParent, ObjectAuth, PreparedChild, resolve_public_template},
     command::credential::{AttestationKey, Enrollment},
     command::ek::EndorsementKey,
     command::policy::{self, ObjectPolicy, PolicyArg},
@@ -25,7 +23,7 @@ use tpm2_crypto::TpmPublicTemplate;
 use tpm2_device::TpmDevice;
 use tpm2_protocol::{
     basic::TpmHandle,
-    data::{Tpm2bAuth, TpmaObject, TpmsSensitiveCreate},
+    data::{TpmaObject, TpmsSensitiveCreate},
 };
 use tpm2_tpmkey::TpmKeyType;
 
@@ -62,9 +60,21 @@ pub struct Create {
     #[argh(option, short = 'O')]
     pub output: Option<PathBuf>,
 
-    /// new object password (hex)
-    #[argh(option, arg_name = "hex")]
-    pub password: Option<Password>,
+    /// read the object password from a command instead of stdin
+    #[argh(option, arg_name = "command")]
+    password_cmd: Option<tpm2_cli::SecretCommand>,
+
+    /// object password encoding: text (default) or hex
+    #[argh(option, arg_name = "format")]
+    password_format: Option<crate::command::common::PasswordFormat>,
+
+    /// set an empty object password
+    #[argh(switch)]
+    no_password: bool,
+
+    /// policy mode: only (default), or-password (allow either)
+    #[argh(option, arg_name = "mode")]
+    policy_mode: Option<crate::command::common::PolicyMode>,
 
     /// expression or hash:key.pem:expression (repeatable)
     #[argh(option)]
@@ -87,7 +97,9 @@ impl Task for Create {
             self.enrollment.is_none() || self.enrollment != self.output,
             "separate key and enrollment files required"
         );
-        policy::validate(&self.policy)
+        policy::validate(&self.policy)?;
+        self.object_auth()?
+            .validate(self.password_cmd.as_ref(), self.password_format, false)
     }
 
     fn run(
@@ -102,6 +114,14 @@ impl Task for Create {
 }
 
 impl Create {
+    fn object_auth(&self) -> Result<ObjectAuth> {
+        ObjectAuth::new(
+            self.policy.iter().map(PolicyArg::requires_password),
+            self.no_password,
+            self.policy_mode,
+        )
+    }
+
     fn is_ak(&self) -> bool {
         self.ak || self.enrollment.is_some()
     }
@@ -125,12 +145,8 @@ impl Create {
         task_state: &TaskState,
         device: &mut TpmDevice,
     ) -> Result<PreparedChild> {
-        let mut object_attributes = parse_creation_attributes(
-            self.password.is_some(),
-            !self.policy.is_empty(),
-            self.lock,
-            &self.algorithm,
-        );
+        let auth = self.object_auth()?;
+        let mut object_attributes = auth.creation_attributes(self.lock, &self.algorithm);
         if self.is_ak() {
             object_attributes |= TpmaObject::RESTRICTED;
         }
@@ -138,10 +154,14 @@ impl Create {
         let policy =
             ObjectPolicy::compile(&self.policy, task_state, device, self.algorithm.name_alg())?;
         let public_area =
-            resolve_public_template(&self.algorithm, object_attributes, policy.key_digest()?)?;
+            resolve_public_template(&self.algorithm, object_attributes, policy.digest)?;
 
         let sensitive = TpmsSensitiveCreate {
-            user_auth: Tpm2bAuth::try_from(self.password.as_deref().unwrap_or_default())?,
+            user_auth: auth.read(
+                self.password_cmd.as_ref(),
+                self.password_format,
+                tpm2_crypto::TpmHash::try_from(self.algorithm.name_alg())?.size(),
+            )?,
             ..Default::default()
         };
         Ok(PreparedChild {

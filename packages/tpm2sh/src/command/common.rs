@@ -3,24 +3,13 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
 use crate::{
-    command::{
-        load::{KERNEL_BLOBAUTH_HEX_SIZE, KERNEL_BLOBAUTH_MAX_SIZE, fits_kernel_blobauth},
-        policy::ObjectPolicy,
-    },
+    command::policy::ObjectPolicy,
     handle::{NamedHierarchy, Parent, parse_handle},
-    io::read_bounded,
     pcr::read_all_pcrs,
     task::{Auth, TaskState},
 };
 use anyhow::{Context, Result, anyhow, ensure};
-use std::{
-    collections::HashMap,
-    fmt,
-    fs::File,
-    io::IsTerminal,
-    path::{Path, PathBuf},
-    str::FromStr,
-};
+use std::{collections::HashMap, fmt, str::FromStr};
 use tpm2_crypto::{TpmHash, TpmPublicTemplate};
 use tpm2_device::TpmDevice;
 use tpm2_policy_language::TpmPolicyContext;
@@ -75,78 +64,126 @@ impl<const LIMIT: usize> fmt::Debug for HexInput<LIMIT> {
     }
 }
 
-pub enum SealedPassword {
-    Hex(Password),
-    File(PathBuf),
+#[derive(Clone, Copy)]
+pub(super) enum ObjectAuth {
+    Empty,
+    Password,
+    Policy,
+    PolicyAndPassword,
+    PasswordOrPolicy,
 }
 
-pub enum SealedPasswordBytes<'a> {
-    Hex(&'a [u8]),
-    File(Zeroizing<Vec<u8>>),
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumString)]
+#[strum(serialize_all = "kebab-case")]
+pub(super) enum PasswordFormat {
+    Text,
+    Hex,
 }
 
-impl AsRef<[u8]> for SealedPasswordBytes<'_> {
-    fn as_ref(&self) -> &[u8] {
-        match self {
-            Self::Hex(password) => password,
-            Self::File(bytes) => bytes,
-        }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumString)]
+#[strum(serialize_all = "kebab-case")]
+pub(super) enum PolicyMode {
+    Only,
+    OrPassword,
 }
 
-impl SealedPassword {
-    /// Borrows the hex password or reads the password file.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the password file cannot be read or its contents
-    /// are not valid for a kernel trusted key.
-    pub fn resolve(&self) -> Result<SealedPasswordBytes<'_>> {
-        match self {
-            Self::Hex(password) => Ok(SealedPasswordBytes::Hex(password)),
-            Self::File(path) => Self::read_file(path).map(SealedPasswordBytes::File),
-        }
-    }
-
-    fn read_file(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
-        let file = File::open(path)
-            .with_context(|| format!("opening password file {}", path.display()))?;
-        ensure!(
-            !file.is_terminal(),
-            "refusing to read a password from a terminal"
-        );
-        // Allow a final CRLF before checking the password length.
-        let mut bytes = read_bounded(file, KERNEL_BLOBAUTH_MAX_SIZE + 2)?;
-        if bytes.last() == Some(&b'\n') {
-            bytes.pop();
-            if bytes.last() == Some(&b'\r') {
-                bytes.pop();
-            }
+impl ObjectAuth {
+    pub fn new(
+        mut policies: impl ExactSizeIterator<Item = bool>,
+        no_password: bool,
+        policy_mode: Option<PolicyMode>,
+    ) -> Result<Self> {
+        if policies.len() == 0 {
+            ensure!(policy_mode.is_none(), "--policy-mode requires --policy");
+            return Ok(if no_password {
+                Self::Empty
+            } else {
+                Self::Password
+            });
         }
         ensure!(
-            !bytes.is_empty() && fits_kernel_blobauth(&bytes),
-            "expected 1 to {KERNEL_BLOBAUTH_MAX_SIZE} printable ASCII characters without spaces, except length {}",
-            2 * KERNEL_BLOBAUTH_HEX_SIZE
+            !no_password,
+            "--no-password cannot be combined with --policy"
         );
-        Ok(bytes)
-    }
-}
-
-impl fmt::Debug for SealedPassword {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("<redacted>")
-    }
-}
-
-impl FromStr for SealedPassword {
-    type Err = anyhow::Error;
-
-    fn from_str(input: &str) -> Result<Self> {
-        if let Some(path) = input.strip_prefix("file:") {
-            Ok(Self::File(path.into()))
+        if policies.any(|requires_password| requires_password) {
+            ensure!(
+                policies.len() == 0,
+                "place authvalue() last, outside any or group"
+            );
+            ensure!(
+                policy_mode != Some(PolicyMode::OrPassword),
+                "--policy-mode or-password conflicts with authvalue()"
+            );
+            Ok(Self::PolicyAndPassword)
+        } else if policy_mode == Some(PolicyMode::OrPassword) {
+            Ok(Self::PasswordOrPolicy)
         } else {
-            Ok(Self::Hex(input.parse().context("invalid hex password")?))
+            Ok(Self::Policy)
         }
+    }
+
+    fn needs_password(self) -> bool {
+        matches!(
+            self,
+            Self::Password | Self::PolicyAndPassword | Self::PasswordOrPolicy
+        )
+    }
+
+    pub fn validate(
+        self,
+        command: Option<&tpm2_cli::SecretCommand>,
+        format: Option<PasswordFormat>,
+        stdin_payload: bool,
+    ) -> Result<()> {
+        if self.needs_password() {
+            ensure!(
+                !stdin_payload || command.is_some(),
+                "password and payload cannot both use stdin; specify --input or --password-cmd"
+            );
+        } else {
+            ensure!(
+                command.is_none() && format.is_none(),
+                "password options require password authorization"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn read(
+        self,
+        command: Option<&tpm2_cli::SecretCommand>,
+        format: Option<PasswordFormat>,
+        limit: usize,
+    ) -> Result<Tpm2bAuth> {
+        if !self.needs_password() {
+            return Ok(Tpm2bAuth::default());
+        }
+        let bytes = tpm2_cli::read_secret(
+            command,
+            "New TPM object password: ",
+            Some("Confirm new TPM object password: "),
+            limit,
+            format == Some(PasswordFormat::Hex),
+        )
+        .context("reading TPM object password")?;
+        Ok(Tpm2bAuth::try_from(bytes.as_slice())?)
+    }
+
+    pub fn attributes(self, lock: bool) -> TpmaObject {
+        let auth = match self {
+            Self::Empty | Self::Password => TpmaObject::USER_WITH_AUTH,
+            Self::Policy | Self::PolicyAndPassword => TpmaObject::ADMIN_WITH_POLICY,
+            Self::PasswordOrPolicy => TpmaObject::USER_WITH_AUTH | TpmaObject::ADMIN_WITH_POLICY,
+        };
+        if lock { auth } else { auth | TpmaObject::NO_DA }
+    }
+
+    pub fn creation_attributes(self, lock: bool, alg: &TpmPublicTemplate) -> TpmaObject {
+        self.attributes(lock)
+            | alg.usage_attributes()
+            | TpmaObject::FIXED_TPM
+            | TpmaObject::FIXED_PARENT
+            | TpmaObject::SENSITIVE_DATA_ORIGIN
     }
 }
 
@@ -212,57 +249,6 @@ pub fn build_auth_map(
 fn parse_password(hex: &str) -> Result<Tpm2bAuth> {
     let password: Password = hex.parse().context("invalid password")?;
     Ok(Tpm2bAuth::try_from(&*password)?)
-}
-
-pub(super) fn parse_auth_attributes(
-    has_password: bool,
-    has_policy: bool,
-    lock: bool,
-) -> TpmaObject {
-    let mut attributes = TpmaObject::empty();
-
-    if !lock {
-        attributes |= TpmaObject::NO_DA;
-    }
-    if has_password || !has_policy {
-        attributes |= TpmaObject::USER_WITH_AUTH;
-    }
-    if has_policy {
-        attributes |= TpmaObject::ADMIN_WITH_POLICY;
-    }
-
-    attributes
-}
-
-/// Creates object attributes for `TPM2_Create` / `TPM2_CreatePrimary`.
-///
-/// Usage bits (`DECRYPT`, `SIGN_ENCRYPT`, `RESTRICTED`) come from the
-/// algorithm string. Created objects also get `FIXED_TPM`, `FIXED_PARENT`,
-/// and `SENSITIVE_DATA_ORIGIN`.
-pub(super) fn parse_creation_attributes(
-    has_password: bool,
-    has_policy: bool,
-    lock: bool,
-    alg: &TpmPublicTemplate,
-) -> TpmaObject {
-    TpmaObject::FIXED_TPM
-        | TpmaObject::FIXED_PARENT
-        | TpmaObject::SENSITIVE_DATA_ORIGIN
-        | parse_import_attributes(has_password, has_policy, lock, alg)
-}
-
-/// Creates object attributes for `TPM2_Import`.
-///
-/// Imported keys are not TPM-generated, so they omit `FIXED_TPM`,
-/// `FIXED_PARENT`, and `SENSITIVE_DATA_ORIGIN`. Usage bits come from the
-/// algorithm string.
-pub(super) fn parse_import_attributes(
-    has_password: bool,
-    has_policy: bool,
-    lock: bool,
-    alg: &TpmPublicTemplate,
-) -> TpmaObject {
-    parse_auth_attributes(has_password, has_policy, lock) | alg.usage_attributes()
 }
 
 pub(super) fn policy_context(device: &mut TpmDevice) -> Result<TpmPolicyContext> {

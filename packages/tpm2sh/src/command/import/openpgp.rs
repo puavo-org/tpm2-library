@@ -17,9 +17,7 @@ use sequoia_openpgp::{
     types::{Curve, PublicKeyAlgorithm},
 };
 use tpm2_cli::openpgp::{Certificate, Selector, Slot, Subkey};
-use tpm2_crypto::{TpmHash, TpmPublicTemplate};
-use tpm2_protocol::data::TpmAlgId;
-use zeroize::Zeroizing;
+use tpm2_crypto::TpmPublicTemplate;
 
 impl Import {
     pub(super) fn parse_openpgp(&self, input: &[u8]) -> Result<(PKey<Private>, TpmPublicTemplate)> {
@@ -39,7 +37,13 @@ impl Import {
         let convert =
             |secret: &mpi::SecretKeyMaterial| Self::openpgp_private_key(key.mpis(), secret);
         let private = match key.secret() {
-            SecretKeyMaterial::Unencrypted(secret) => secret.map(convert)?,
+            SecretKeyMaterial::Unencrypted(secret) => {
+                ensure!(
+                    self.passphrase_cmd.is_none(),
+                    "--passphrase-cmd requires an encrypted subkey"
+                );
+                secret.map(convert)?
+            }
             SecretKeyMaterial::Encrypted(secret) => {
                 ensure!(
                     secret.s2k().is_supported() && secret.algo().is_supported(),
@@ -48,13 +52,19 @@ impl Import {
                 cert.policy()
                     .s2k(secret.s2k(), S2KContext::Key)
                     .context("OpenPGP backup KDF exceeds import limits")?;
-                let password = tpm2_cli::prompt_secret("OpenPGP backup passphrase: ")?;
-                ensure!(
-                    password.len() <= 1024,
-                    "OpenPGP backup passphrase exceeds 1024 bytes"
-                );
-                let passphrase = Password::from(password.as_bytes());
-                drop(password);
+                let passphrase = if let Some(command) = &self.passphrase_cmd {
+                    let bytes = command
+                        .read(1024, false)
+                        .context("reading OpenPGP backup passphrase")?;
+                    Password::from(bytes.as_slice())
+                } else {
+                    let password = tpm2_cli::prompt_secret("OpenPGP backup passphrase: ")?;
+                    ensure!(
+                        password.len() <= 1024,
+                        "OpenPGP backup passphrase exceeds 1024 bytes"
+                    );
+                    Password::from(password.as_bytes())
+                };
                 let secret = secret.decrypt_with_policy(key, &passphrase, cert.policy(), S2KContext::Key)
                     .map_err(|_| anyhow!("cannot unlock selected OpenPGP subkey: wrong passphrase or invalid backup"))?;
                 secret.map(convert)?
@@ -146,17 +156,5 @@ impl Import {
             }
             _ => bail!("OpenPGP public and private key algorithms do not match"),
         }
-    }
-
-    pub(super) fn prompt_new_password(name_alg: TpmAlgId) -> Result<Zeroizing<String>> {
-        let max = TpmHash::try_from(name_alg)?.size();
-        let password = tpm2_cli::prompt_secret("New TPM key password: ")?;
-        ensure!(
-            !password.is_empty() && password.len() <= max,
-            "new TPM key password must be 1 to {max} bytes"
-        );
-        let confirmed = tpm2_cli::prompt_secret("Confirm new TPM key password: ")?;
-        ensure!(password == confirmed, "new TPM key passwords do not match");
-        Ok(password)
     }
 }

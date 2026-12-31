@@ -57,21 +57,44 @@ fn parse_expression(input: &str) -> Result<TpmPolicyExpression> {
 pub(super) struct PlainPolicy {
     input: Box<str>,
     has_pcr: bool,
+    pub(super) requires_password: bool,
 }
 
 impl FromStr for PlainPolicy {
     type Err = anyhow::Error;
 
     fn from_str(input: &str) -> Result<Self> {
-        let has_pcr = parse_expression(input)?.has_pcr();
+        let expression = parse_expression(input)?;
+        let has_pcr = expression.has_pcr();
+        let requires_password = Self::check_auth_value(&expression, true)?;
         Ok(Self {
             input: input.into(),
             has_pcr,
+            requires_password,
         })
     }
 }
 
 impl PlainPolicy {
+    fn check_auth_value(expression: &TpmPolicyExpression, last: bool) -> Result<bool> {
+        match expression {
+            TpmPolicyExpression::AuthValue => {
+                ensure!(last, "place authvalue() last, outside any or group");
+                Ok(true)
+            }
+            TpmPolicyExpression::And(terms) | TpmPolicyExpression::Or(terms) => {
+                let common = last && matches!(expression, TpmPolicyExpression::And(_));
+                for (index, term) in terms.iter().enumerate() {
+                    if Self::check_auth_value(term, common && index + 1 == terms.len())? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            _ => Ok(false),
+        }
+    }
+
     fn parse(expressions: &[&Self], context: &TpmPolicyContext) -> Result<TpmPolicyExpression> {
         let terms = expressions
             .iter()
@@ -86,6 +109,12 @@ impl PlainPolicy {
 pub(super) enum PolicyArg {
     Plain(PlainPolicy),
     Signed(SignedBranch),
+}
+
+impl PolicyArg {
+    pub fn requires_password(&self) -> bool {
+        matches!(self, Self::Plain(plain) if plain.requires_password)
+    }
 }
 
 #[derive(Debug)]
@@ -341,20 +370,6 @@ impl ObjectPolicy {
             common,
             paths,
         })
-    }
-
-    pub fn key_digest(&self) -> Result<Tpm2bDigest> {
-        ensure!(
-            self.auth_value().is_none(),
-            "authvalue() is supported only by seal"
-        );
-        Ok(self.digest)
-    }
-
-    pub fn auth_value(&self) -> Option<usize> {
-        self.common
-            .iter()
-            .position(|cmd| cmd.cc() == TpmCc::PolicyAuthValue)
     }
 }
 

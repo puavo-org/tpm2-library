@@ -6,7 +6,7 @@ use crate::{
     cli::Task,
     command::{
         Load,
-        common::{ChildParent, PreparedChild, SealedPassword, parse_auth_attributes},
+        common::{ChildParent, ObjectAuth, PreparedChild},
         policy::{self, ObjectPolicy, PolicyArg},
     },
     handle::Parent,
@@ -20,7 +20,7 @@ use tpm2_crypto::{TpmHash, TpmPublicTemplate};
 use tpm2_device::TpmDevice;
 use tpm2_protocol::{
     constant::MAX_SENSITIVE_DATA,
-    data::{Tpm2bAuth, Tpm2bSensitiveData, TpmaObject, TpmsSensitiveCreate},
+    data::{Tpm2bSensitiveData, TpmaObject, TpmsSensitiveCreate},
 };
 use tpm2_tpmkey::TpmKeyType;
 
@@ -57,9 +57,21 @@ pub struct Seal {
     #[argh(option, short = 'O')]
     pub output: Option<PathBuf>,
 
-    /// object password (hex or file:PATH)
-    #[argh(option)]
-    pub password: Option<SealedPassword>,
+    /// read the object password from a command instead of stdin
+    #[argh(option, arg_name = "command")]
+    password_cmd: Option<tpm2_cli::SecretCommand>,
+
+    /// object password encoding: text (default) or hex
+    #[argh(option, arg_name = "format")]
+    password_format: Option<crate::command::common::PasswordFormat>,
+
+    /// set an empty object password
+    #[argh(switch)]
+    no_password: bool,
+
+    /// policy mode: only (default), or-password (allow either)
+    #[argh(option, arg_name = "mode")]
+    policy_mode: Option<crate::command::common::PolicyMode>,
 
     /// expression or hash:key.pem:expression (repeatable)
     #[argh(option)]
@@ -88,7 +100,10 @@ impl Task for Seal {
             ensure!(
                 self.input.is_none()
                     && self.data.is_none()
-                    && self.password.is_none()
+                    && self.password_cmd.is_none()
+                    && !self.no_password
+                    && self.password_format.is_none()
+                    && self.policy_mode.is_none()
                     && self.description.is_none()
                     && !self.lock,
                 "--approve cannot change sealed data or object attributes"
@@ -101,6 +116,12 @@ impl Task for Seal {
                 !self.policy.is_empty() && all_signed,
                 "--approve requires signed --policy arguments"
             );
+        } else {
+            self.object_auth()?.validate(
+                self.password_cmd.as_ref(),
+                self.password_format,
+                self.input.is_none() && self.data.is_none(),
+            )?;
         }
         policy::validate(&self.policy)
     }
@@ -137,6 +158,14 @@ impl Task for Seal {
 }
 
 impl Seal {
+    fn object_auth(&self) -> Result<ObjectAuth> {
+        ObjectAuth::new(
+            self.policy.iter().map(PolicyArg::requires_password),
+            self.no_password,
+            self.policy_mode,
+        )
+    }
+
     /// Resolves the sensitive data to be sealed.
     fn resolve_data(&self) -> Result<Tpm2bSensitiveData> {
         let bytes = match self.data.as_deref() {
@@ -154,39 +183,15 @@ impl Seal {
     ) -> Result<PreparedChild> {
         let policy =
             ObjectPolicy::compile(&self.policy, task_state, device, self.hash_algorithm.into())?;
-        let auth_value = policy.auth_value();
-        let password = self.password.as_ref();
-        let from_file = matches!(password, Some(SealedPassword::File(_)));
-        if let Some(index) = auth_value {
-            ensure!(
-                index + 1 == policy.common.len(),
-                "place authvalue() last, outside any or group"
-            );
-        } else if !self.policy.is_empty() {
-            ensure!(
-                !from_file,
-                "a password file with --policy requires authvalue()"
-            );
-        }
-        let resolved = password.map(SealedPassword::resolve).transpose()?;
-        let bytes = resolved.as_ref().map_or(&[][..], AsRef::as_ref);
-        ensure!(
-            auth_value.is_none() || bytes.iter().any(|&b| b != 0),
-            "authvalue() requires a nonempty --password"
-        );
-        ensure!(
-            !from_file || bytes.len() <= self.hash_algorithm.size(),
-            "password exceeds the object's Name digest size"
-        );
-        let user_auth = Tpm2bAuth::try_from(bytes)?;
+        let auth = self.object_auth()?;
+        let user_auth = auth.read(
+            self.password_cmd.as_ref(),
+            self.password_format,
+            self.hash_algorithm.size(),
+        )?;
         let sensitive_data = self.resolve_data()?;
-        let object_attributes = TpmaObject::FIXED_TPM
-            | TpmaObject::FIXED_PARENT
-            | parse_auth_attributes(
-                password.is_some() && auth_value.is_none(),
-                !self.policy.is_empty(),
-                self.lock,
-            );
+        let object_attributes =
+            TpmaObject::FIXED_TPM | TpmaObject::FIXED_PARENT | auth.attributes(self.lock);
         let template = TpmPublicTemplate::new()
             .with_name_alg(self.hash_algorithm)
             .with_object_attributes(object_attributes)

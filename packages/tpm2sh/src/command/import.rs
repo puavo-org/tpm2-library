@@ -7,7 +7,7 @@ mod openpgp;
 
 use crate::{
     cli::Task,
-    command::common::{Password, configure_public_template, parse_import_attributes},
+    command::common::{ObjectAuth, configure_public_template},
     command::policy::{ObjectPolicy, PlainPolicy},
     command::wrap::OuterWrap,
     error::device_err,
@@ -71,17 +71,29 @@ pub struct Import {
     subkey: Option<[u8; 20]>,
 
     #[cfg(feature = "openssl")]
-    /// prompt for new TPM key authorization (OpenPGP only)
-    #[argh(switch)]
-    prompt_password: bool,
+    /// read the encrypted OpenPGP backup passphrase from a command
+    #[argh(option, arg_name = "command")]
+    passphrase_cmd: Option<tpm2_cli::SecretCommand>,
 
     /// PEM output file (default: stdout)
     #[argh(option, short = 'O')]
     pub output: Option<PathBuf>,
 
-    /// new key password (hex; PEM only)
-    #[argh(option, arg_name = "hex")]
-    pub password: Option<Password>,
+    /// read the object password from a command instead of stdin
+    #[argh(option, arg_name = "command")]
+    password_cmd: Option<tpm2_cli::SecretCommand>,
+
+    /// object password encoding: text (default) or hex
+    #[argh(option, arg_name = "format")]
+    password_format: Option<crate::command::common::PasswordFormat>,
+
+    /// set an empty object password
+    #[argh(switch)]
+    no_password: bool,
+
+    /// policy mode: only (default), or-password (allow either)
+    #[argh(option, arg_name = "mode")]
+    policy_mode: Option<crate::command::common::PolicyMode>,
 
     /// policy expression (repeat for AND)
     #[argh(option)]
@@ -136,10 +148,14 @@ impl Task for Import {
         );
         #[cfg(feature = "openssl")]
         ensure!(
-            !self.prompt_password || self.password.is_none(),
-            "--prompt-password and --password cannot be combined"
+            self.passphrase_cmd.is_none() || self.subkey.is_some(),
+            "--passphrase-cmd requires --subkey"
         );
-        Ok(())
+        self.object_auth()?.validate(
+            self.password_cmd.as_ref(),
+            self.password_format,
+            self.input.is_none(),
+        )
     }
 
     fn run(
@@ -169,13 +185,17 @@ impl Task for PreparedImport<'_> {
         if self.format == ImportFormat::Pem && options.algorithm.is_none() {
             public.name_alg = TpmHash::try_from(name_alg)?.into();
         }
+        ensure!(
+            self.sensitive.auth_value.len() <= TpmHash::try_from(public.name_alg)?.size(),
+            "password exceeds the object's Name digest size"
+        );
         let policy = ObjectPolicy::plain(
             options.policy.iter().map(Ok),
             task_state,
             device,
             public.name_alg,
         )?;
-        public.auth_policy = policy.key_digest()?;
+        public.auth_policy = policy.digest;
         let object_name = tpm_make_name(&public)?;
         let (parent_public, _) = device.read_public(parent_handle).map_err(device_err)?;
         let (duplicate, in_sym_seed) =
@@ -248,6 +268,14 @@ impl Import {
         Ok((duplicate?, in_sym_seed))
     }
 
+    fn object_auth(&self) -> Result<ObjectAuth> {
+        ObjectAuth::new(
+            self.policy.iter().map(|p| p.requires_password),
+            self.no_password,
+            self.policy_mode,
+        )
+    }
+
     fn parse_fingerprint(text: &str) -> Result<[u8; 20], String> {
         hex::FromHex::from_hex(text)
             .map_err(|_| "expected a full 40-digit OpenPGP v4 fingerprint".to_owned())
@@ -271,19 +299,10 @@ impl Import {
                     self.subkey.is_none(),
                     "--subkey requires an OpenPGP secret-key backup"
                 );
-                #[cfg(feature = "openssl")]
-                ensure!(
-                    !self.prompt_password,
-                    "--prompt-password requires OpenPGP input"
-                );
                 (Self::parse_pem(&input)?, None)
             }
             #[cfg(feature = "openssl")]
             ImportFormat::OpenPgp => {
-                ensure!(
-                    self.password.is_none(),
-                    "use --prompt-password instead of --password for OpenPGP import"
-                );
                 let (key, template) = self.parse_openpgp(&input)?;
                 (key, Some(template))
             }
@@ -294,21 +313,16 @@ impl Import {
         };
         drop(input);
 
-        let (public, mut sensitive) = self.prepare_key(&key, template)?;
+        let auth = self.object_auth()?;
+        let (public, mut sensitive) = self.prepare_key(&key, template, auth)?;
         drop(key);
-        #[cfg(feature = "openssl")]
-        let prompted = self
-            .prompt_password
-            .then(|| Self::prompt_new_password(public.name_alg))
-            .transpose()?;
-        #[cfg(feature = "openssl")]
-        let password = prompted
-            .as_ref()
-            .map(|value| value.as_bytes())
-            .or(self.password.as_deref());
-        #[cfg(not(feature = "openssl"))]
-        let password = self.password.as_deref();
-        sensitive.auth_value = Tpm2bAuth::try_from(password.unwrap_or_default())?;
+        let limit = if format == ImportFormat::Pem && self.algorithm.is_none() {
+            tpm2_protocol::constant::MAX_DIGEST_SIZE
+        } else {
+            TpmHash::try_from(public.name_alg)?.size()
+        };
+        sensitive.auth_value =
+            auth.read(self.password_cmd.as_ref(), self.password_format, limit)?;
         Ok(PreparedImport {
             options: self,
             public,
@@ -339,22 +353,14 @@ impl Import {
         &self,
         key: &PKey<Private>,
         template: Option<TpmPublicTemplate>,
+        auth: ObjectAuth,
     ) -> Result<(TpmtPublic, Tpm2bSensitive)> {
-        #[cfg(feature = "openssl")]
-        let has_password = self.password.is_some() || self.prompt_password;
-        #[cfg(not(feature = "openssl"))]
-        let has_password = self.password.is_some();
         let resolve = |shape| -> Result<_> {
             let template = match template {
                 Some(template) => template,
                 None => self.resolve_pem_template(shape)?,
             };
-            let attributes = parse_import_attributes(
-                has_password,
-                !self.policy.is_empty(),
-                self.lock,
-                &template,
-            );
+            let attributes = auth.attributes(self.lock) | template.usage_attributes();
             Ok(configure_public_template(
                 &template,
                 attributes,

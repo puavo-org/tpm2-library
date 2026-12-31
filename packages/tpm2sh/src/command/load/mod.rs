@@ -3,8 +3,6 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
 pub(super) mod policy;
-#[cfg(target_os = "linux")]
-use crate::command::common::SealedPassword;
 use crate::{
     cli::Task,
     handle::Parent,
@@ -49,11 +47,14 @@ pub(super) fn replay_policy(
     Ok(policy)
 }
 
+#[cfg(target_os = "linux")]
 /// The `blobauth` length decoded from hex by the kernel.
 pub(crate) const KERNEL_BLOBAUTH_HEX_SIZE: usize = 20;
+#[cfg(target_os = "linux")]
 /// The longest `blobauth` passed verbatim to the kernel.
 pub(crate) const KERNEL_BLOBAUTH_MAX_SIZE: usize = 64;
 
+#[cfg(target_os = "linux")]
 /// Returns `true` if `bytes` can be passed verbatim as `blobauth`.
 pub(crate) fn fits_kernel_blobauth(bytes: &[u8]) -> bool {
     bytes.len() <= KERNEL_BLOBAUTH_MAX_SIZE
@@ -84,16 +85,38 @@ pub struct Load {
     pub kernel: Option<String>,
 
     #[cfg(target_os = "linux")]
-    /// password for --kernel (hex or file:PATH)
-    #[argh(option)]
-    pub password: Option<SealedPassword>,
+    /// read the trusted key password from a command
+    #[argh(option, arg_name = "command")]
+    password_cmd: Option<tpm2_cli::SecretCommand>,
+
+    #[cfg(target_os = "linux")]
+    /// object password encoding: text (default) or hex
+    #[argh(option, arg_name = "format")]
+    password_format: Option<crate::command::common::PasswordFormat>,
+
+    #[cfg(target_os = "linux")]
+    /// require a trusted key that needs no password
+    #[argh(switch)]
+    no_password: bool,
 }
 
 impl Task for Load {
     #[cfg(target_os = "linux")]
     fn validate(&self) -> Result<()> {
-        if self.password.is_some() && self.kernel.is_none() {
-            return Err(anyhow!("--password requires --kernel"));
+        if self.kernel.is_none() || self.no_password {
+            anyhow::ensure!(
+                self.password_cmd.is_none() && self.password_format.is_none(),
+                "password options require --kernel without --no-password"
+            );
+            anyhow::ensure!(
+                !self.no_password || self.kernel.is_some(),
+                "--no-password requires --kernel"
+            );
+        } else {
+            anyhow::ensure!(
+                self.input.is_some() || self.password_cmd.is_some(),
+                "use --input, --no-password or --password-cmd with --kernel"
+            );
         }
         Ok(())
     }
@@ -227,27 +250,23 @@ impl Load {
             policy::KernelPolicy::check(&public, &tpm_key, signer)?
         };
 
-        let auth = match &self.password {
-            Some(password) => {
-                if matches!(password, SealedPassword::File(_))
-                    && !tpm_key.policy().is_empty()
-                    && (!uses_auth
-                        || public
-                            .object_attributes
-                            .contains(TpmaObject::USER_WITH_AUTH))
-                {
-                    return Err(anyhow!(
-                        "expected a policy requiring authvalue() without password-only access"
-                    ));
-                }
-                Some(password.resolve()?)
-            }
-            None if uses_auth && !tpm_key.empty_auth() => {
-                return Err(anyhow!("sealed object requires --password"));
-            }
-            None => None,
+        let password = if uses_auth && !tpm_key.empty_auth() {
+            anyhow::ensure!(!self.no_password, "trusted key requires a password");
+            Some(tpm2_cli::read_secret(
+                self.password_cmd.as_ref(),
+                "Trusted key password: ",
+                None,
+                tpm2_crypto::TpmHash::try_from(public.name_alg)?.size(),
+                self.password_format == Some(crate::command::common::PasswordFormat::Hex),
+            )?)
+        } else {
+            anyhow::ensure!(
+                self.password_cmd.is_none() && self.password_format.is_none(),
+                "trusted key does not require a password"
+            );
+            None
         };
-        let auth = auth.as_ref().map_or(&[][..], AsRef::as_ref);
+        let auth = password.as_ref().map_or(&[][..], |bytes| bytes.as_slice());
         let serial = add_trusted_key(name, tpm_key.with_parent(self.parent.handle()), auth)?;
         writeln!(writer, "{serial}")?;
         Ok(())

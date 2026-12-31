@@ -297,7 +297,7 @@ selects the endorsement hierarchy and a TCG low-range EK template:
 (NV index 01c0000a).
 The template uses AES-128-CFB and PolicySecret for the endorsement hierarchy.
 Do not specify
-.BR \-\-password ,
+password options,
 .BR \-\-policy ,
 .BR \-\-lock
 or a different hierarchy.
@@ -386,16 +386,15 @@ unrestricted scheme
 .IP
 With the default OpenSSL backend,
 .B import
-also accepts OpenPGP secret-key backups as a single private-key armor block
-or in binary form (omit
-.B \-\-armor
-when exporting with GnuPG).
-Give the full 40-digit hexadecimal fingerprint of a v4 subkey with
-.BR \-\-subkey .
-The backup must contain one certificate. Both the primary and selected
-subkey must be live and unrevoked. A dummy primary is accepted, but the
-subkey must contain private material, not a stub. Its binding must be
-valid for exactly one use: signing, encryption or authentication.
+also accepts an OpenPGP secret-key backup in binary form or as a single
+ASCII-armored private-key block.
+Use
+.B \-\-subkey
+with the full 40-digit hexadecimal fingerprint of a version 4 subkey.
+The backup must contain one certificate. Both the primary key and the
+selected subkey must be live and unrevoked. A dummy primary is accepted.
+The selected subkey must contain private key material and have a valid
+binding for exactly one use: signing, encryption or authentication.
 Signing also requires a valid back signature.
 .IP
 Supported subkeys are NIST P-256 and RSA-2048, RSA-3072 or RSA-4096 with
@@ -405,18 +404,18 @@ Encryption uses ECDH or RSAES. An explicit
 .I algorithm
 must match this template.
 .IP
-For encrypted subkeys only, import reads the backup passphrase from
-the controlling terminal, not standard input. For keys used by
-.BR tpm2cd (1),
-set the card PIN with
-.B tpm2sh pin
-and omit
-.BR \-\-prompt\-password .
-That option prompts without echo for 1 to 32 bytes of separate TPM key
-authorization, which the daemon rejects.
-The hexadecimal
-.B \-\-password
-option is not accepted for OpenPGP input.
+For an encrypted subkey, read the backup passphrase from the controlling
+terminal or use
+.BI "\-\-passphrase\-cmd " command .
+The backup passphrase is independent of the new object's password.
+.IP
+For card keys, use
+.B \-\-loadable
+and
+.B \-\-lock
+with the slot policy specified in
+.BR tpm2cd (1).
+This policy requires no separate object password.
 .TP
 .B seal \fR[\fB\-\-data\fI hex\fR] \fIparent hash
 Seal the input under
@@ -442,7 +441,7 @@ Use
 .B \-\-vtpm
 to retain the embedded policy for replay in a later invocation.
 .TP
-.B load \fIparent\fB \-\-kernel \fIname\fR [\fB\-\-password\fI value\fR]
+.B load \fIparent\fB \-\-kernel \fIname
 On Linux, add sealed data to the caller's user keyring as a trusted key named
 .IR name .
 Print the key serial number.
@@ -825,10 +824,6 @@ Store a description in the TPMKey file written by
 .BR import ,
 or
 .BR seal .
-.TP
-.B \-\-prompt\-password
-Prompt separately for a new TPM key authorization; see
-.BR import .
 .SS Object creation
 The following options apply to
 .BR create ,
@@ -836,22 +831,33 @@ The following options apply to
 .BR import ,
 and
 .BR seal .
+.P
+By default, an object without a policy requires a password.
+Authorize the parent separately with
+.BR \-A .
 .TP
-.BI "\-\-password " hex
-Set the new object's authorization value to the bytes encoded by
-.IR hex .
-For
-.BR import ,
-this option is only accepted for PEM input.
-Use the global
-.B \-A
-option to authorize the parent.
-For
-.B seal
-and
-.BR "load \-\-kernel" ,
-the argument also accepts
-.BI file: path\fR.
+.B \-\-no\-password
+Set an empty authorization value. Do not combine with a policy.
+.TP
+.BI "\-\-policy\-mode " mode
+The default,
+.BR only ,
+requires the policy.
+.B or\-password
+allows either the password or the policy to authorize the object.
+This mode conflicts with
+.BR authvalue() .
+.TP
+.BI "\-\-password\-cmd " command
+Read the object password from the command's standard output.
+This option does not enable password authorization.
+.TP
+.BI "\-\-password\-format " format
+The default is
+.BR text .
+Use
+.B hex
+to supply binary values, including embedded line breaks.
 .TP
 .BI "\-\-policy " expression
 Set the object's authorization policy.
@@ -915,19 +921,19 @@ Use lowercase command names with underscores removed, as in
 .TP
 .B secret(80000000)
 Require authorization of the object identified by handle 80000000.
-For a written NV index, the policy binds its verified Name, not just
-the numeric handle.
-The shell can create such a policy but does not replay NV authorization.
-Use the card daemon for keys provisioned for it.
+For a written NV index, the policy binds the verified Name of the index.
+.B tpm2sh
+can create this policy but cannot replay NV authorization.
+.BR tpm2cd (1)
+replays the PIN policy for card keys.
 .TP
 .B authvalue()
 Require proof of the object's authorization value.
-For
-.BR seal ,
-supply a nonempty password and place this assertion last, outside any
-alternatives.
-This emits PolicyAuthValue and disables password-only access.
-By default a hexadecimal password provides an alternative to the policy.
+Place this assertion last, outside any alternatives.
+It emits PolicyAuthValue and disables password-only access.
+Supply the password with
+.B \-A
+when using the cached key.
 .SS Signed branches
 The
 .BR seal ,
@@ -960,6 +966,28 @@ policyRef.
 uses an empty policyRef when signing.
 The TPM verifies the signature over the approved policy digest and policyRef.
 The first matching branch authorizes execution of the common suffix.
+.SH PASSWORD INPUT
+When an object requires a password,
+.B tpm2sh
+prompts without echo if standard input is a terminal and asks for
+confirmation when setting a new password.
+Otherwise it reads the password from standard input.
+The password must fit the object's Name digest (32 bytes for SHA-256).
+Use
+.B \-I
+for the payload when supplying a password on standard input.
+To pipe the payload instead, supply the password with
+.BR \-\-password\-cmd .
+.P
+Password and passphrase commands run without a shell.
+They receive no standard input.
+Use shell quoting to group arguments.
+Do not put secrets in command arguments.
+The command must exit successfully.
+Supply one nonempty line on standard input or command output.
+An authorization value consisting entirely of zero bytes is invalid.
+One final LF or CRLF is ignored.
+A failed command does not cause a prompt or a retry.
 .SH KERNEL TRUSTED KEYS
 .B load \-\-kernel
 checks the embedded policy and its digest before passing the sealed object
@@ -981,9 +1009,7 @@ Signed entries may contain PCR, counter/timer, and command code assertions
 before their final PolicyAuthorize.
 .SS Passwords
 .B load \-\-kernel
-accepts the sealed object's authorization value via
-.B \-\-password
-and passes it to the kernel as
+reads the password when required and passes it to the kernel as
 .BR blobauth .
 After stripping trailing zero bytes,
 .B tpm2sh
@@ -993,19 +1019,17 @@ spaces.
 The kernel reserves length 40 for hexadecimal input.
 Older kernels limit the authorization value to 20 bytes.
 Use PolicyAuthValue for embedded authorization.
-.SS Password files
-.B seal
-and
-.B load \-\-kernel
-accept
-.BI "\-\-password file:" path .
-The file holds 1 to 64 printable ASCII characters excluding spaces and
-length 40.
-One final LF or CRLF is ignored.
-Terminal input is rejected.
-The password must fit the object's Name digest (32 bytes for SHA-256).
-When combining a password file with a policy, end the policy with
-.BR authvalue() .
+.P
+Use
+.B \-I
+for the TPMKey file.
+When reading a TPMKey from standard input, specify
+.B \-\-password\-cmd
+or
+.BR \-\-no\-password .
+The latter fails if the key requires a password.
+.B \-\-password\-format
+also applies to kernel trusted keys.
 .SH EXIT STATUS
 .TP
 .B 0

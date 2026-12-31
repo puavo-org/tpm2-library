@@ -220,7 +220,11 @@ impl Selftest {
         ensure!(baseline.pcr_is_reset(), "PCR {PCR} not reset at startup");
         writeln!(out, "parent: {PARENT}")?;
 
-        let primary = model::transient_handle(&shell.command(&["create-primary", TEMPLATE])?)?;
+        let primary = model::transient_handle(&shell.command(&[
+            "create-primary",
+            "--no-password",
+            TEMPLATE,
+        ])?)?;
         let evicted = shell.command(&["evict", &primary, PARENT]);
         journal.adopt_persistent(shell.device, baseline)?;
         evicted?;

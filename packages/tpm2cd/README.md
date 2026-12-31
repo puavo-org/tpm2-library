@@ -37,10 +37,11 @@ target/debug/tpm2sh import --loadable --lock --subkey "$SIGN_FPR" \
 
 `tpm2sh pin` asks for the TPM owner authorization, then for a new card
 PIN and confirmation. Use that PIN when the card client prompts you.
-`tpm2sh import` prompts on the controlling terminal for the backup
-passphrase only if the selected subkey is encrypted. Omit
-`--prompt-password`: it sets separate TPM key authorization, which
-`tpm2cd` rejects.
+
+For an encrypted subkey, `tpm2sh import` asks for the backup passphrase
+unless you supply `--passphrase-cmd`. The card policy requires no separate
+TPM key password. Use the same PIN index and storage parent for all
+subkeys on the card.
 
 Unmount the backup and keep it offline. On Linux, follow the
 [isolated reader][reader] instructions to install `card.pgp` and `sign.tpm`
