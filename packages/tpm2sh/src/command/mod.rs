@@ -25,7 +25,6 @@ pub mod reset_lock;
 pub mod return_code;
 pub mod seal;
 pub mod sign;
-mod terminal;
 pub mod unseal;
 mod verify;
 mod wrap;

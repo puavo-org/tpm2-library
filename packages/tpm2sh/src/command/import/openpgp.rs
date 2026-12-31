@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Jarkko Sakkinen
 
 use super::Import;
-use crate::command::terminal::NoEcho;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use openssl::{
     bn::{BigNum, BigNumContext},
@@ -49,7 +48,7 @@ impl Import {
                 cert.policy()
                     .s2k(secret.s2k(), S2KContext::Key)
                     .context("OpenPGP backup KDF exceeds import limits")?;
-                let password = NoEcho::prompt("OpenPGP backup passphrase: ")?;
+                let password = tpm2_cli::prompt_secret("OpenPGP backup passphrase: ")?;
                 ensure!(
                     password.len() <= 1024,
                     "OpenPGP backup passphrase exceeds 1024 bytes"
@@ -151,12 +150,12 @@ impl Import {
 
     pub(super) fn prompt_new_password(name_alg: TpmAlgId) -> Result<Zeroizing<String>> {
         let max = TpmHash::try_from(name_alg)?.size();
-        let password = NoEcho::prompt("New TPM key password: ")?;
+        let password = tpm2_cli::prompt_secret("New TPM key password: ")?;
         ensure!(
             !password.is_empty() && password.len() <= max,
             "new TPM key password must be 1 to {max} bytes"
         );
-        let confirmed = NoEcho::prompt("Confirm new TPM key password: ")?;
+        let confirmed = tpm2_cli::prompt_secret("Confirm new TPM key password: ")?;
         ensure!(password == confirmed, "new TPM key passwords do not match");
         Ok(password)
     }

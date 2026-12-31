@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::{common::Password, terminal::NoEcho};
+use super::common::Password;
 use crate::{
     cli::Task,
     error::device_err,
@@ -131,7 +131,7 @@ impl Pin {
 }
 
 fn prompt_owner() -> Result<Tpm2bAuth> {
-    let value = NoEcho::prompt("Owner authorization (hex): ")?
+    let value = tpm2_cli::prompt_secret("Owner authorization (hex): ")?
         .parse::<Password>()
         .context("invalid owner authorization")?;
     ensure!(
@@ -142,12 +142,12 @@ fn prompt_owner() -> Result<Tpm2bAuth> {
 }
 
 fn prompt_pin() -> Result<Tpm2bAuth> {
-    let pin = NoEcho::prompt("New PIN: ")?;
+    let pin = tpm2_cli::prompt_secret("New PIN: ")?;
     ensure!(
         PinIndex::valid_pin(pin.as_bytes()),
         "PIN must contain 8 to 32 printable ASCII characters"
     );
-    let confirmed = NoEcho::prompt("Confirm new PIN: ")?;
+    let confirmed = tpm2_cli::prompt_secret("Confirm new PIN: ")?;
     ensure!(pin == confirmed, "PINs do not match");
     Ok(Tpm2bAuth::try_from(pin.as_bytes())?)
 }

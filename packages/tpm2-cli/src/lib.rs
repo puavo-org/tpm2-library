@@ -11,9 +11,13 @@ mod device;
 pub mod openpgp;
 mod pin;
 mod primary;
+mod secret;
 #[cfg(windows)]
 #[path = "host/windows/storage.rs"]
 mod storage;
+#[cfg_attr(unix, path = "host/posix/terminal.rs")]
+#[cfg_attr(windows, path = "host/windows/terminal.rs")]
+mod terminal;
 #[cfg(windows)]
 mod windows;
 use anyhow::{Context, Result};
@@ -21,6 +25,7 @@ use argh::{EarlyExit, FromArgs};
 pub use device::{Device, DeviceError};
 pub use pin::PinIndex;
 pub use primary::{default_symmetric, storage_primary_command, storage_primary_template};
+pub use secret::{SecretCommand, prompt_secret, read_secret};
 use std::{
     path::{Path, PathBuf},
     process,
@@ -142,7 +147,14 @@ fn redact_arguments(args: &[&str], message: &mut String) {
         };
         if !matches!(
             option,
-            "-A" | "--auth" | "--password" | "--data" | "--digest"
+            "-A" | "--auth"
+                | "--auth-cmd"
+                | "--parent-auth-cmd"
+                | "--password"
+                | "--password-cmd"
+                | "--passphrase-cmd"
+                | "--data"
+                | "--digest"
         ) {
             continue;
         }

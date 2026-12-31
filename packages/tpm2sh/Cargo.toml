@@ -48,7 +48,6 @@ log.workspace = true
 openssl.workspace = true
 openssl-sys = "0.9"
 pem.workspace = true
-rpassword = "8.0"
 sequoia-openpgp = { workspace = true, optional = true }
 socket2 = "0.6"
 strum.workspace = true
@@ -70,7 +69,7 @@ tpm2-service.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc = "0.2.177"
-rustix = { version = "1.1", features = ["fs", "process", "termios"] }
+rustix = { version = "1.1", features = ["fs", "process"] }
 tpm2-service = { workspace = true, features = ["qemu"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -89,7 +88,6 @@ windows-sys = { version = "0.101", features = [
     "Win32_Globalization",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
-    "Win32_System_Console",
     "Win32_System_IO",
     "Win32_System_Pipes",
     "Win32_System_SystemServices",
