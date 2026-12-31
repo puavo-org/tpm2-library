@@ -18,7 +18,7 @@ authors = ["Jarkko Sakkinen <jarkko.sakkinen@opinsys.fi>"]
 edition = "2024"
 repository = "https://github.com/puavo-org/tpm2-library"
 rust-version = "1.95"
-version = "1.10.1"
+version = "1.10.2"
 
 [workspace.dependencies]
 anyhow = "1.0"
@@ -31,12 +31,12 @@ sequoia-openpgp = { version = "=2.6.0", default-features = false, features = ["c
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3.10"
 thiserror = "2"
-tpm2-cli = { package = "tpm2_cli", version = "1.10.1", path = "packages/tpm2-cli", default-features = false }
-tpm2-crypto = { version = "1.10.1", path = "packages/tpm2-crypto", default-features = false }
-tpm2-device = { version = "1.10.1", path = "packages/tpm2-device", default-features = false }
-tpm2-policy-language = { version = "1.10.1", path = "packages/tpm2-policy-language", default-features = false }
-tpm2-protocol = { version = "1.10.1", path = "packages/tpm2-protocol" }
-tpm2-service = { version = "1.10.1", path = "packages/tpm2-service", default-features = false }
-tpm2-tpmkey = { version = "1.10.1", path = "packages/tpm2-tpmkey" }
-tpm2-vtpm = { version = "1.10.1", path = "packages/tpm2-vtpm", default-features = false }
+tpm2-cli = { package = "tpm2_cli", version = "1.10.2", path = "packages/tpm2-cli", default-features = false }
+tpm2-crypto = { version = "1.10.2", path = "packages/tpm2-crypto", default-features = false }
+tpm2-device = { version = "1.10.2", path = "packages/tpm2-device", default-features = false }
+tpm2-policy-language = { version = "1.10.2", path = "packages/tpm2-policy-language", default-features = false }
+tpm2-protocol = { version = "1.10.2", path = "packages/tpm2-protocol" }
+tpm2-service = { version = "1.10.2", path = "packages/tpm2-service", default-features = false }
+tpm2-tpmkey = { version = "1.10.2", path = "packages/tpm2-tpmkey" }
+tpm2-vtpm = { version = "1.10.2", path = "packages/tpm2-vtpm", default-features = false }
 zeroize = "1"
