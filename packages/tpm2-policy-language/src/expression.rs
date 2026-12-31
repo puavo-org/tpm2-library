@@ -27,6 +27,11 @@ pub struct TpmCompiledPolicy {
 
 impl TpmCompiledPolicy {
     /// Borrows the compiled commands and their authorization areas.
+    ///
+    /// For alternatives this contains every branch, not one execution path.
+    /// Each branch repeats any PCR prefix and ends in a copy of `PolicyOR`.
+    /// Replay one branch through its `PolicyOR`, then the commands after the
+    /// last `PolicyOR`. The compiler leaves authorization lists empty.
     #[must_use]
     pub fn commands(&self) -> &[(TpmCommand, TpmAuthCommands)] {
         &self.commands
@@ -69,7 +74,7 @@ pub enum TpmPolicyExpression {
     },
     /// Assertions that must all hold, run in order.
     And(Vec<TpmPolicyExpression>),
-    /// Two to eight alternatives combined with `TPM2_PolicyOR`.
+    /// Two to eight PCR-only alternatives combined with `TPM2_PolicyOR`.
     Or(Vec<TpmPolicyExpression>),
 }
 
@@ -158,6 +163,9 @@ impl TpmPolicyExpression {
 
     /// Reconstructs an expression from a sequence of TPM policy commands.
     /// Runtime policy session handles are not part of the expression.
+    /// For `PolicyOR`, supply all branches in the layout returned by
+    /// [`TpmCompiledPolicy::commands`]. This checks the repeated digest lists
+    /// for equality, not whether the branch commands produce those digests.
     ///
     /// # Errors
     ///
@@ -265,6 +273,10 @@ impl TpmPolicyExpression {
     /// Computes the digest in software using `session_hash_alg`. The context
     /// supplies object Names and PCR values. The caller supplies authorization
     /// for `PolicySecret` when executing the commands.
+    ///
+    /// At most one group of alternatives is supported. Only PCR assertions
+    /// may precede the group or occur in its branches. Other assertions can
+    /// follow the group. See [`TpmCompiledPolicy::commands`] for replay.
     ///
     /// # Errors
     ///

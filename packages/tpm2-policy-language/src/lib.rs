@@ -23,9 +23,9 @@
 //! ```
 //!
 //! Set `authPolicy` to the digest when creating the object. Before the
-//! authorized operation, run the commands in a policy session.
-//! [`TpmPolicyExpression::from_commands`] reconstructs an expression from a
-//! supported command sequence.
+//! authorized operation, replay one path in a policy session using the same
+//! hash algorithm. [`TpmPolicyExpression::from_commands`] reconstructs an
+//! expression from a supported command sequence, not from the digest alone.
 //!
 //! # Expressions
 //!
@@ -37,22 +37,26 @@
 //! | `secret(81000001)`        | Require the authorization of `81000001`.    |
 //! | `authvalue()`             | Prove knowledge of the authorization value. |
 //!
-//! Command names are lowercase without underscores, as in `cc(pcrread)`. For
-//! `secret`, supply the Name of a transient object, persistent object or NV
-//! index with [`TpmPolicyContextBuilder::with_name`]. Hierarchy handles need
-//! no entry in the context.
+//! Command names are lowercase without underscores, as in `cc(pcrread)`.
+//! `secret` takes eight hexadecimal digits without a `0x` prefix. Supply the
+//! Name of a transient object, persistent object or NV index with
+//! [`TpmPolicyContextBuilder::with_name`]. The owner, endorsement, platform and
+//! lockout handles need no entry. `secret(81000001,copy_ref:abcd)` sets the
+//! `policyRef` bytes to `ab cd`. Supply authorization for the handle at replay.
 //!
-//! `and` joins consecutive assertions. `or` joins two to eight alternatives
-//! with `TPM2_PolicyOR`. Put common requirements after the alternatives:
+//! `and` binds more tightly than `or`. The parser accepts up to 32 levels of
+//! parentheses. Compilation permits one `or` group of two to eight PCR-only
+//! branches. A prefix before the group must also contain only PCR assertions.
+//! Put other requirements after the group:
 //!
 //! ```text
 //! (pcr(sha256:7) or pcr(sha256:11)) and cc(unseal)
 //! ```
 //!
-//! Satisfy this policy by running one matching `TPM2_PolicyPCR`, the
-//! `TPM2_PolicyOR` and then `TPM2_PolicyCommandCode`. The order of the
-//! alternatives determines the `TPM2_PolicyOR` digest. Groups nest up to 32
-//! levels deep.
+//! The compiler emits both branches, each ending in `TPM2_PolicyOR`, followed
+//! by one `TPM2_PolicyCommandCode`. Run **one** matching `TPM2_PolicyPCR`,
+//! its `TPM2_PolicyOR` and the common command-code assertion. Do not send the
+//! entire list to the TPM. The order of alternatives affects the digest.
 //!
 //! # PCR values
 //!
@@ -113,10 +117,10 @@ pub fn policy_or_digest<'a>(
     hasher.finish()
 }
 
-/// Pre-resolved data needed for policy execution.
+/// Names and PCR values used to parse selections and compile policy digests.
 ///
-/// This structure must be populated by the caller and passed to
-/// [`TpmPolicyExpression::compile()`].
+/// The default context has no Names or PCRs. Use [`Self::offline`] for PCR
+/// selections with explicit digests or [`Self::builder`] for known values.
 #[derive(Debug, Clone, Default)]
 pub struct TpmPolicyContext {
     names: HashMap<TpmHandle, Tpm2bName>,
@@ -132,9 +136,9 @@ pub struct TpmPolicyContextBuilder {
 }
 
 impl TpmPolicyContext {
-    /// Parses selections for a target with `pcr_count` PCRs per bank.
-    /// No bank values are assumed: each PCR assertion must supply a digest
-    /// before compilation.
+    /// Sets the target's PCR count per bank without supplying register values.
+    /// Each PCR assertion needs an explicit digest to compile. Selections
+    /// wider than the protocol bitmap are rejected at parse time.
     #[must_use]
     pub fn offline(pcr_count: usize) -> Self {
         Self {
