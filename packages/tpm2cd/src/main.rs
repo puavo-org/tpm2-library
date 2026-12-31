@@ -35,16 +35,17 @@ enum ParentAuthFormat {
 #[derive(FromArgs)]
 #[argh(
     description = "Present TPM-backed OpenPGP subkeys as a virtual smartcard.",
-    usage = "[options] <certificate> (-s <key> | -e <key> | -a <key>)... | -V",
+    usage = "[options] --openpgp <certificate> (-s <key> | -e <key> | -a <key>)... | -V",
     note = "Specify one loadable TPMKey per selected slot.",
     help_triggers("-h", "--help", "help")
 )]
 struct Options {
     #[argh(
-        positional,
+        option,
+        arg_name = "certificate",
         description = "public OpenPGP certificate (binary or ASCII armor)"
     )]
-    certificate: Option<PathBuf>,
+    openpgp: Option<PathBuf>,
     #[argh(option, short = 's', arg_name = "key", description = "TPMKey")]
     sign: Option<PathBuf>,
     #[argh(option, short = 'e', arg_name = "key", description = "TPMKey")]
@@ -57,6 +58,9 @@ struct Options {
         description = "TPMKey"
     )]
     authenticate: Option<PathBuf>,
+    /// local vpcd port for the card reader (default: 35963)
+    #[argh(option, arg_name = "port")]
+    vpcd_port: Option<NonZeroU16>,
     /// run once at startup to read the storage parent password (default: empty)
     #[argh(option, arg_name = "command")]
     parent_auth_cmd: Option<tpm2_cli::SecretCommand>,
@@ -66,9 +70,6 @@ struct Options {
     /// verify that the TPM can load each key, then exit without connecting to the reader
     #[argh(switch)]
     check: bool,
-    /// local vpcd port (experimental; default: 35963)
-    #[argh(option, default = "NonZeroU16::new(35963).unwrap()")]
-    port: NonZeroU16,
     #[cfg(unix)]
     #[cfg_attr(
         target_os = "linux",
@@ -112,9 +113,9 @@ impl Options {
     }
     fn read_keys(&self) -> Result<[Option<Key>; 3]> {
         let certificate = self
-            .certificate
+            .openpgp
             .as_ref()
-            .ok_or(tpm2_cli::UsageError("specify the OpenPGP certificate"))?;
+            .ok_or(tpm2_cli::UsageError("specify --openpgp"))?;
         let slots = [
             (Slot::Sign, self.sign.as_ref()),
             (Slot::Decrypt, self.encrypt.as_ref()),
@@ -195,7 +196,8 @@ fn run() -> Result<()> {
     if opts.check {
         return Ok(());
     }
-    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, opts.port.get());
+    let port = opts.vpcd_port.map_or(35963, NonZeroU16::get);
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
     let stream =
         TcpStream::connect(address).with_context(|| format!("connecting to vpcd on {address}"))?;
     log::info!("connected to vpcd on {address}");

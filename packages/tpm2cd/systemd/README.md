@@ -1,9 +1,11 @@
 # Isolated virtual reader on Linux
 
 Use these system units to give one local signing account access to a
-[provisioned signing subkey]. The supplied `tpm2cd.service` uses `card.pgp`,
-`sign.tpm`, `/dev/tpmrm0` and empty storage parent authorization. Run the
-[provisioning check][tpm2cd(1)] before setting up the reader.
+[provisioned signing subkey]. The supplied `tpm2cd.service` runs only the
+OpenPGP card with `--openpgp /etc/tpm2cd/card.pgp` and
+`--sign /etc/tpm2cd/sign.tpm`. It uses `/dev/tpmrm0` and empty storage
+parent authorization. Run the [provisioning check][tpm2cd(1)] before
+setting up the reader.
 
 ## What the units isolate
 
@@ -67,8 +69,8 @@ SocketUser=alice
 For other slots or a protected parent, override `ExecStart=` in a
 `tpm2cd.service` drop-in. Clear the old value with an empty `ExecStart=`
 first. Use absolute paths and the same slot and parent options as your
-successful `--check`, but omit `--check` itself. Keep port 35963: the
-reader configuration and both readiness checks use it.
+successful `--check`, but omit `--check` itself. Keep `--vpcd-port` at its
+default of 35963: the reader configuration and both readiness checks use it.
 
 Keep credentials out of the unit. A parent helper runs as `tpm2cd` in the
 private namespace, with `GNUPGHOME` set to `/run/tpm2cd-gnupg`, not the

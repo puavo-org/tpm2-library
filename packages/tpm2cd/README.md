@@ -12,6 +12,10 @@ loopback alone is not isolation.
 
 ## Before you start
 
+For OpenPGP, pass the public certificate with `--openpgp`, not as a
+positional argument. Specify at least one slot with `-s`, `-e` or `-a`.
+Use `--vpcd-port <port>` if the reader listens on a port other than 35963.
+
 - Use `tpm2sh` and `tpm2cd` from the [release packages] or [build from source].
   Both the card and OpenPGP import require the default OpenSSL backend.
   Put both tools on `PATH` or use the paths in `target/debug/` after running
@@ -97,7 +101,7 @@ The parent helper must work as the account running `tpm2cd`.
 tpm2sh import --loadable --lock --subkey "$SIGN_FPR" \
     --policy 'secret(01500041) and cc(sign)' \
     -I /media/backup/subkeys.pgp -O sign.tpm 81000001
-tpm2cd --check card.pgp -s sign.tpm
+tpm2cd --check --openpgp card.pgp -s sign.tpm
 ```
 
 `--check` exits with status 0 if the certificate, slot, policy, parent and
@@ -107,8 +111,11 @@ try the PIN or test signing, so it can succeed even when the PIN is blocked.
 For additional slots, repeat **only the import**, with a different subkey
 fingerprint and output file. Keep the same parent and `secret(01500041)`.
 Use `cc(sign)` for authentication, `cc(rsadecrypt)` for RSA decryption or
-`cc(ecdhzgen)` for P-256 decryption. Check all selected slots together, for
-example `tpm2cd --check card.pgp -s sign.tpm -e decrypt.tpm -a auth.tpm`.
+`cc(ecdhzgen)` for P-256 decryption. Check all selected slots together:
+
+```sh
+tpm2cd --check --openpgp card.pgp -s sign.tpm -e decrypt.tpm -a auth.tpm
+```
 
 Unmount the backup and store it offline. Deploy only `card.pgp` and the
 loadable TPMKey files.

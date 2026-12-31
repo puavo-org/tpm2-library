@@ -4,6 +4,7 @@ tpm2cd \- present TPM-backed OpenPGP subkeys as a virtual smart card
 .SH SYNOPSIS
 .SY tpm2cd
 .RI [ options ]
+.B \-\-openpgp
 .I certificate
 .RB ( \-s
 .I key
@@ -121,6 +122,14 @@ for decryption.
 Changing the policy requires reimporting the original subkey.
 .SH OPTIONS
 .TP
+.BI "\-\-openpgp " certificate
+Serve the OpenPGP card using the specified public certificate.
+Specify at least one of
+.BR \-s ,
+.B \-e
+or
+.BR \-a .
+.TP
 .BI "\-s, \-\-sign " key
 Use a signing-only subkey for RSASSA or ECDSA with SHA-256.
 The command restriction is
@@ -178,7 +187,7 @@ Invalid output or helper failure stops startup.
 This option requires
 .BR \-\-parent\-auth\-cmd .
 .TP
-.BI "\-\-port " port
+.BI "\-\-vpcd\-port " port
 Select the TCP port for the experimental vpcd interface at 127.0.0.1.
 The range is 1 to 65535; the default is 35963.
 This does not set the reader's listening address or port.
@@ -310,7 +319,7 @@ Check a signing key without a reader:
 .P
 .in +4n
 .EX
-tpm2cd \-\-check card.pgp \-s sign.tpm
+tpm2cd \-\-check \-\-openpgp card.pgp \-s sign.tpm
 .EE
 .in
 .P
@@ -318,7 +327,7 @@ Serve all three slots with an isolated reader already running:
 .P
 .in +4n
 .EX
-tpm2cd card.pgp \-s sign.tpm \-e decrypt.tpm \-a auth.tpm
+tpm2cd \-\-openpgp card.pgp \-s sign.tpm \-e decrypt.tpm \-a auth.tpm
 .EE
 .in
 .SH SEE ALSO
