@@ -117,13 +117,16 @@ impl<'a> Shell<'a> {
         let cli =
             TopLevel::from_args(&["tpm2sh"], args).map_err(|exit| anyhow!("{}", exit.output))?;
         let command = cli.command.as_ref().context("missing command")?;
-        let task = command.validated_task()?;
+        let task = command.validated_task(&cli.auth)?;
         let mut output = Vec::new();
         run_task(
             task,
             Some(self.device),
             self.cache.as_deref(),
-            cli.auth.into_iter().collect(),
+            cli.auth
+                .iter()
+                .map(crate::command::common::HandleAuth::resolve)
+                .collect::<Result<_>>()?,
             &mut output,
             false,
         )?;

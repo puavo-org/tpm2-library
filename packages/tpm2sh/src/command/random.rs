@@ -45,7 +45,7 @@ impl Task for Random {
             let rh = TpmRh::from(hierarchy);
             let Some(Auth::Hmac(auth)) = state.auth_map.get(&rh.value().into()) else {
                 bail!(
-                    "--bind {hierarchy} requires -A {hierarchy}:hmac:<hex> or equivalent TPM2SH_AUTH"
+                    "--bind {hierarchy} requires -A {hierarchy}:hmac=command or equivalent TPM2SH_AUTH"
                 );
             };
             Some((rh, auth))

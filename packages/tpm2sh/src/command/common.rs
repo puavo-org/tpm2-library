@@ -9,7 +9,11 @@ use crate::{
     task::{Auth, TaskState},
 };
 use anyhow::{Context, Result, anyhow, ensure};
-use std::{collections::HashMap, fmt, str::FromStr};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    str::FromStr,
+};
 use tpm2_crypto::{TpmHash, TpmPublicTemplate};
 use tpm2_device::TpmDevice;
 use tpm2_policy_language::TpmPolicyContext;
@@ -195,13 +199,68 @@ fn parse_handle_target(s: &str) -> Result<TpmHandle, String> {
     Ok(hierarchy.value().into())
 }
 
-/// Parses `<handle>:<hex>` or `<handle>:hmac:<hex>`.
-///
-/// # Errors
-///
-/// Returns an error when the string is not formatted correctly, the handle is
-/// invalid, or the hex value is malformed.
-pub fn parse_auth(s: &str) -> Result<(TpmHandle, Auth), String> {
+#[derive(Debug)]
+pub struct HandleAuth {
+    handle: TpmHandle,
+    hmac: bool,
+    hex: bool,
+    command: tpm2_cli::SecretCommand,
+}
+
+impl FromStr for HandleAuth {
+    type Err = String;
+
+    fn from_str(input: &str) -> Result<Self, String> {
+        let (target, command) = input
+            .split_once('=')
+            .ok_or("expected handle[:hmac][:hex]=command")?;
+        let (target, hex) = target
+            .strip_suffix(":hex")
+            .map_or((target, false), |s| (s, true));
+        let (target, hmac) = target
+            .strip_suffix(":hmac")
+            .map_or((target, false), |s| (s, true));
+        Ok(Self {
+            handle: parse_handle_target(target)?,
+            hmac,
+            hex,
+            command: command.parse()?,
+        })
+    }
+}
+
+impl HandleAuth {
+    pub(crate) fn validate_targets(entries: &[Self]) -> Result<()> {
+        let mut handles = HashSet::new();
+        for entry in entries {
+            ensure!(
+                handles.insert(entry.handle),
+                "duplicate --auth-cmd for handle {:08x}",
+                entry.handle.value()
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn read_value(&self) -> Result<Tpm2bAuth> {
+        let bytes = self.command.read(MAX_DIGEST_SIZE, self.hex)?;
+        Ok(Tpm2bAuth::try_from(bytes.as_slice())?)
+    }
+
+    pub(crate) fn resolve(&self) -> Result<(TpmHandle, Auth)> {
+        let value = self
+            .read_value()
+            .with_context(|| format!("reading authorization for {:08x}", self.handle.value()))?;
+        let auth = if self.hmac {
+            Auth::Hmac(value)
+        } else {
+            Auth::Password(value)
+        };
+        Ok((self.handle, auth))
+    }
+}
+
+fn parse_auth(s: &str) -> Result<(TpmHandle, Auth), String> {
     let (handle_str, auth_str) = s
         .split_once(':')
         .ok_or("expected handle:hex or handle:hmac:hex")?;
@@ -224,10 +283,10 @@ pub fn parse_auth(s: &str) -> Result<(TpmHandle, Auth), String> {
 ///
 /// # Errors
 ///
-/// Returns an error if the `TPM2SH_AUTH` environment variable contains
-/// a malformed authorization entry.
+/// Returns an error if an authorization command fails or the environment
+/// contains a malformed authorization entry.
 pub fn build_auth_map(
-    auth_entries: impl IntoIterator<Item = (TpmHandle, Auth)>,
+    auth_entries: impl IntoIterator<Item = HandleAuth>,
 ) -> Result<HashMap<TpmHandle, Auth>> {
     let mut map = HashMap::new();
 
@@ -241,7 +300,10 @@ pub fn build_auth_map(
         Err(std::env::VarError::NotUnicode(_)) => anyhow::bail!("invalid UTF-8 in TPM2SH_AUTH"),
     }
 
-    map.extend(auth_entries);
+    for entry in auth_entries {
+        let (handle, auth) = entry.resolve()?;
+        map.insert(handle, auth);
+    }
 
     Ok(map)
 }

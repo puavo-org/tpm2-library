@@ -389,8 +389,14 @@ impl<'a> Case<'a> {
         for (handle, secret) in self.loaded.iter().flatten() {
             if secret.user_with_auth() {
                 let password = hex::encode(secret.password.as_deref().unwrap_or_default());
-                let auth = format!("{handle}:{password}");
-                let data = self.shell.command(&["-A", &auth, "unseal", handle])?;
+                let mut file = tempfile::NamedTempFile::new_in("/tmp")?;
+                let auth = format!("{handle}:hex=/bin/cat {}", file.path().display());
+                let data = if password.is_empty() {
+                    self.shell.command(&["unseal", handle])?
+                } else {
+                    file.write_all(password.as_bytes())?;
+                    self.shell.command(&["-A", &auth, "unseal", handle])?
+                };
                 ensure!(
                     data == expected_data(secret),
                     "unseal {handle} returned {data:?}"
@@ -398,8 +404,8 @@ impl<'a> Case<'a> {
 
                 // A nonzero byte gives a different value even after the TPM
                 // strips trailing zeros.
-                let wrong = format!("{auth}01");
-                match self.shell.command(&["-A", &wrong, "unseal", handle]) {
+                file.write_all(b"01")?;
+                match self.shell.command(&["-A", &auth, "unseal", handle]) {
                     Ok(_) => return Err(anyhow!("unseal {handle} accepted a wrong password")),
                     Err(error) => ensure!(
                         format!("{error:#}").contains("TPM_RC_BAD_AUTH"),

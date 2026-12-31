@@ -32,7 +32,7 @@ Global options precede the command.
 .BR selftest " and " serve
 reject the global options
 .BR \-\-vtpm ,
-.BR \-\-auth
+.BR \-\-auth\-cmd
 and the platform's device selector
 .RB ( \-\-device
 on Linux and macOS or
@@ -63,21 +63,33 @@ if another instance is using the cache. Do not remove or replace the
 .B .lock
 file while the cache may be in use.
 .TP
-.BI "\-A, \-\-auth " auth
-Authorize an existing handle with
-.IB handle : hex
-for a password or
-.IB handle :hmac: hex
-for an unsalted SHA-256 HMAC session.
-Specify the authorization value in hexadecimal. HMAC requires a nonzero value.
+.BI "\-A, \-\-auth\-cmd " source
+Authorize an existing handle.
+Use
+.IR handle [ :hmac ][ :hex ]= command .
+The command supplies a password unless
+.B :hmac
+selects a SHA-256 HMAC session, which requires a nonzero value.
+The session is unsalted.
+Add
+.B :hex
+to decode hexadecimal output.
+For example:
+.BR "\-A 'owner:hmac=pass show tpm/owner'" .
 .IP
-Repeat the option for each handle, for example
-.BR "\-A owner:abcd \-A 80000000:hmac:1234" .
+Specify at most one
+.B \-\-auth\-cmd
+per handle.
+A hierarchy name and its numeric handle refer to the same target.
+If a target appears more than once, no authorization command runs.
 Explicit authorization selects password or HMAC access when the object
 allows it.
 If the cached policy requires
 .BR authvalue() ,
-the entry supplies the authorization value for the policy session.
+the command supplies the authorization value for the policy session.
+See
+.B PASSWORD INPUT
+for command syntax.
 .TP
 .BR \-h , " \-\-help", " help"
 Print usage information and exit.
@@ -934,7 +946,7 @@ Require proof of the object's authorization value.
 Place this assertion last, outside any alternatives.
 It emits PolicyAuthValue and disables password-only access.
 Supply the password with
-.B \-A
+.B \-\-auth\-cmd
 when using the cached key.
 .SS Signed branches
 The
@@ -981,7 +993,7 @@ for the payload when supplying a password on standard input.
 To pipe the payload instead, supply the password with
 .BR \-\-password\-cmd .
 .P
-Password and passphrase commands run without a shell.
+Password, passphrase and handle authorization commands run without a shell.
 They receive no standard input.
 Use shell quoting to group arguments.
 Do not put secrets in command arguments.
@@ -1057,9 +1069,14 @@ and
 .BR TPM2SH_VTPM .
 .TP
 .B TPM2SH_AUTH
-One authorization entry in the format accepted by
-.BR \-A .
-Command-line entries override entries for the same handle.
+One hexadecimal authorization entry:
+.IB handle : hex
+or
+.IB handle :hmac: hex .
+This value is not a command.
+The
+.B \-\-auth\-cmd
+option takes precedence for the same handle.
 .TP
 .B TPM2SH_CA
 CA directory for

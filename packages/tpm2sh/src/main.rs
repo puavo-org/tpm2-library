@@ -89,7 +89,7 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     if let cli::Command::Serve(serve) = command {
         ensure!(
             !cli.device.specified() && cli.vtpm.is_none() && cli.auth.is_empty(),
-            UsageError("serve accepts no TPM device, --vtpm or --auth")
+            UsageError("serve accepts no TPM device, --vtpm or --auth-cmd")
         );
         return serve.run();
     }
@@ -103,17 +103,21 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     if let cli::Command::Selftest(selftest) = command {
         ensure!(
             !cli.device.specified() && cli.vtpm.is_none() && cli.auth.is_empty(),
-            UsageError("selftest accepts no TPM device, --vtpm or --auth")
+            UsageError("selftest accepts no TPM device, --vtpm or --auth-cmd")
         );
         return selftest.run();
     }
 
-    let task = command.validated_task()?;
+    let task = command.validated_task(&cli.auth)?;
     let mut stdout = std::io::stdout();
     let is_tty = stdout.is_terminal();
     ensure!(
         !is_tty || !task.requires_redirected_stdout(),
         "refusing to write binary data to a terminal; use -O or redirect stdout"
+    );
+    ensure!(
+        cli.auth.is_empty() || !task.is_local(),
+        UsageError("this command does not accept --auth-cmd")
     );
     if task.is_local() {
         return run_task(task, None, None, HashMap::new(), &mut stdout, is_tty);
@@ -125,12 +129,16 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     } else {
         task
     };
+    ensure!(
+        cli.auth.is_empty() || !matches!(command, cli::Command::Pin(_)),
+        UsageError("pin does not accept --auth-cmd")
+    );
     let auth = build_auth_map(cli.auth)?;
     let vtpm_dir = cli.vtpm.or_else(|| env_path("TPM2SH_VTPM"));
     if matches!(command, cli::Command::Pin(_)) {
         ensure!(
             auth.is_empty(),
-            UsageError("pin accepts neither --auth nor TPM2SH_AUTH")
+            UsageError("pin does not accept TPM2SH_AUTH")
         );
         ensure!(
             vtpm_dir.is_none(),

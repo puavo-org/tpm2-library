@@ -5,14 +5,14 @@
 #![allow(clippy::doc_markdown)]
 
 use crate::{
-    command::{self, common::parse_auth},
-    task::{Auth, TaskContext},
+    command::{self, common::HandleAuth},
+    task::TaskContext,
 };
 use anyhow::{Context, Result};
 use argh::FromArgs;
 use std::{io::Write, path::PathBuf};
 use strum::{Display, EnumString};
-use tpm2_protocol::{basic::TpmHandle, data::TpmRh};
+use tpm2_protocol::data::TpmRh;
 
 pub(crate) use tpm2_cli::UsageError;
 
@@ -91,9 +91,14 @@ pub struct TopLevel {
     #[argh(option, arg_name = "directory", from_str_fn(parse_path))]
     pub vtpm: Option<PathBuf>,
 
-    /// handle:hex or handle:hmac:hex (repeatable)
-    #[argh(option, short = 'A', from_str_fn(parse_auth))]
-    pub auth: Vec<(TpmHandle, Auth)>,
+    #[argh(
+        option,
+        short = 'A',
+        long = "auth-cmd",
+        arg_name = "source",
+        description = "authorize an existing handle: handle[:hmac][:hex]=command (once per handle)"
+    )]
+    pub auth: Vec<HandleAuth>,
 
     /// print version
     #[argh(switch, short = 'V')]
@@ -119,11 +124,12 @@ macro_rules! commands {
         }
 
         impl Command {
-            pub(crate) fn validated_task(&self) -> Result<&dyn Task> {
+            pub(crate) fn validated_task(&self, auth: &[HandleAuth]) -> Result<&dyn Task> {
                 let task: &dyn Task = match self {
                     $($(#[$attr])* Self::$variant(cmd) => commands!(@task cmd $(, $top_level)?),)*
                 };
                 task.validate().context(UsageError("invalid arguments"))?;
+                HandleAuth::validate_targets(auth).context(UsageError("invalid arguments"))?;
                 Ok(task)
             }
         }
