@@ -20,6 +20,7 @@ use tpm2_protocol::{
 use zeroize::{Zeroize, Zeroizing};
 
 /// Inputs to [`crate::TpmDevice::transmit_authorized_with`] for one HMAC command.
+/// Also used after `PolicyAuthValue` in an unsalted policy session.
 /// Neither the authorization value nor the Names are retained by the session.
 pub struct TpmHmacAuth<'a> {
     /// Authorization value of the entity. Unsalted sessions reject empty and
@@ -251,6 +252,39 @@ impl TpmAuthorization<TpmHmacAuth<'_>> for TpmHmacSession {
     ) -> Result<(), TpmDeviceError> {
         let value = self.session_value(input.auth_value)?;
         self.state.finish_hmac(response, &value, self.attributes())
+    }
+}
+
+impl TpmAuthorization<TpmHmacAuth<'_>> for TpmPolicySession {
+    fn prepare(
+        &mut self,
+        command: &impl TpmFrame,
+        input: &TpmHmacAuth<'_>,
+    ) -> Result<TpmsAuthCommand, TpmDeviceError> {
+        if !matches!(self.key, PolicyKey::Unsalted) {
+            return Err(TpmDeviceError::InvalidAuthorization(command.cc()));
+        }
+        TpmHmacSession::check_auth_value(input.auth_value)?;
+        let nonce = TpmSessionState::generate_nonce(self.hash_alg())?;
+        self.state.prepare_hmac(
+            command,
+            input.auth_value.as_ref(),
+            input.names,
+            nonce,
+            self.attributes(),
+        )
+    }
+
+    fn finish(
+        &mut self,
+        response: &TpmAuthorizationResponse<'_>,
+        input: &TpmHmacAuth<'_>,
+    ) -> Result<(), TpmDeviceError> {
+        if !matches!(self.key, PolicyKey::Unsalted) {
+            return Err(TpmDeviceError::InvalidAuthorization(response.cc));
+        }
+        self.state
+            .finish_hmac(response, input.auth_value.as_ref(), self.attributes())
     }
 }
 
