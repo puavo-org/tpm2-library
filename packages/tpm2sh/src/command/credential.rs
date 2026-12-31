@@ -545,12 +545,20 @@ impl Task for Activate {
                         };
                         device.transmit_with_policy(&command, hmac, &input, &mut session)
                     }
-                    Auth::Policy(handle) => {
+                    Auth::Policy(handle, value) => {
                         let ak_session = state
                             .sessions
                             .get_mut(handle)
                             .context("missing AK session")?;
-                        device.transmit_with_policy(&command, ak_session, &(), &mut session)
+                        if let Some(value) = value {
+                            let input = TpmHmacAuth {
+                                auth_value: value,
+                                names: &[key.name, ek_name],
+                            };
+                            device.transmit_with_policy(&command, ak_session, &input, &mut session)
+                        } else {
+                            device.transmit_with_policy(&command, ak_session, &(), &mut session)
+                        }
                     }
                 }
                 .map_err(device_err)?;

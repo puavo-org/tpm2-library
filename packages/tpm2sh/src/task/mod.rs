@@ -49,7 +49,7 @@ pub trait TaskStateProgress {
 pub enum Auth {
     Password(Tpm2bAuth),
     Hmac(Tpm2bAuth),
-    Policy(TpmHandle),
+    Policy(TpmHandle, Option<Tpm2bAuth>),
 }
 
 impl fmt::Debug for Auth {
@@ -57,7 +57,7 @@ impl fmt::Debug for Auth {
         match self {
             Self::Password(_) => f.write_str("Password(<redacted>)"),
             Self::Hmac(_) => f.write_str("Hmac(<redacted>)"),
-            Self::Policy(handle) => f.debug_tuple("Policy").field(handle).finish(),
+            Self::Policy(handle, _) => f.debug_tuple("Policy").field(handle).finish(),
         }
     }
 }
@@ -324,7 +324,7 @@ impl TaskState {
         command: TpmCc,
         prepare: impl FnOnce(&TpmtPublic) -> Result<T>,
     ) -> Result<(TpmHandle, T, Auth)> {
-        let auth = self.auth_map.get(&handle).cloned();
+        let mut auth = self.auth_map.get(&handle).cloned();
         let hmac = matches!(auth, Some(Auth::Hmac(_)));
         let (Some(cache), Some(TpmHt::Transient)) =
             (&self.cache, TpmHt::from_handle(handle.value()))
@@ -343,7 +343,30 @@ impl TaskState {
         let public = key.public();
         let prepared = prepare(public)?;
         let name_alg = public.name_alg;
-        let name = hmac.then(|| tpm_make_name(public)).transpose()?;
+        // PolicyAuthValue uses the supplied secret in the policy session's
+        // HMAC. It must not select a separate password or HMAC session.
+        let requires_auth = key
+            .policy()
+            .iter()
+            .any(|step| step.cc() == TpmCc::PolicyAuthValue)
+            && !public
+                .object_attributes
+                .contains(tpm2_protocol::data::TpmaObject::USER_WITH_AUTH);
+        let policy_auth = if requires_auth {
+            match auth.take() {
+                Some(Auth::Password(value) | Auth::Hmac(value)) => Some(value),
+                _ => {
+                    return Err(anyhow!(
+                        "authvalue() requires authorization for {handle:08x}"
+                    ));
+                }
+            }
+        } else {
+            None
+        };
+        let name = (hmac || requires_auth)
+            .then(|| tpm_make_name(public))
+            .transpose()?;
         let policy = if auth.is_none() {
             key.policy().to_vec()
         } else {
@@ -376,7 +399,7 @@ impl TaskState {
                 }
                 return Err(e);
             }
-            return Ok((phys_handle, prepared, Auth::Policy(vhandle)));
+            return Ok((phys_handle, prepared, Auth::Policy(vhandle, policy_auth)));
         }
 
         Ok((phys_handle, prepared, Auth::default()))
@@ -571,7 +594,7 @@ impl TaskState {
         }
 
         let result = match auth {
-            Some(Auth::Policy(vhandle)) => self
+            Some(Auth::Policy(vhandle, None)) => self
                 .sessions
                 .get_mut(vhandle)
                 .ok_or_else(|| anyhow!("handle not found: {vhandle:08x}"))
@@ -580,7 +603,10 @@ impl TaskState {
                         .transmit_authorized(command, session)
                         .map_err(device_err)
                 }),
-            Some(Auth::Hmac(value)) => self.execute_hmac(device, command, value),
+            Some(Auth::Policy(handle, Some(value))) => {
+                self.execute_hmac(device, command, value, Some(*handle))
+            }
+            Some(Auth::Hmac(value)) => self.execute_hmac(device, command, value, None),
             Some(Auth::Password(password)) => device
                 .transmit_authorized(command, &mut TpmPassword(password.as_ref()))
                 .map_err(device_err),
@@ -599,6 +625,7 @@ impl TaskState {
         device: &'device mut TpmDevice,
         command: &(impl TpmFrame + AsRef<[TpmHandle]>),
         auth_value: &Tpm2bAuth,
+        policy: Option<TpmHandle>,
     ) -> Result<&'device TpmResponse> {
         let mut names = TpmList::<Tpm2bName, MAX_HANDLES>::new();
         for &handle in command.as_ref() {
@@ -616,14 +643,21 @@ impl TaskState {
             };
             names.try_push(name)?;
         }
-        let session = self.hmac_session(device)?;
         let input = TpmHmacAuth {
             auth_value,
             names: &names,
         };
-        device
-            .transmit_authorized_with(command, session, &input)
-            .map_err(device_err)
+        if let Some(handle) = policy {
+            let session = self
+                .sessions
+                .get_mut(&handle)
+                .ok_or_else(|| anyhow!("handle not found: {handle:08x}"))?;
+            device.transmit_authorized_with(command, session, &input)
+        } else {
+            let session = self.hmac_session(device)?;
+            device.transmit_authorized_with(command, session, &input)
+        }
+        .map_err(device_err)
     }
 
     pub(crate) fn hmac_session(&mut self, device: &mut TpmDevice) -> Result<&mut TpmHmacSession> {

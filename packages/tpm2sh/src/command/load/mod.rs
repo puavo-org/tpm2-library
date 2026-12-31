@@ -146,7 +146,7 @@ impl Task for Load {
                 &in_sym_seed,
                 &auth,
             )?;
-            if let Auth::Policy(session) = auth {
+            if let Auth::Policy(session, _) = auth {
                 task_state.remove_session(device, session)?;
                 auth = task_state
                     .resolve_auth(device, self.parent.handle(), TpmCc::Load)?
