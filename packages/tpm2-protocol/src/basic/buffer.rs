@@ -126,15 +126,7 @@ impl<const CAPACITY: usize> Tpm2b<CAPACITY> {
     /// if any bytes remain.
     pub fn validate(buf: &[u8]) -> TpmResult<()> {
         let wire_len = Self::validate_prefix(buf)?;
-
-        if buf.len() > wire_len {
-            return Err(TpmError::TrailingData {
-                offset: wire_len,
-                actual: buf.len() - wire_len,
-            });
-        }
-
-        Ok(())
+        crate::ensure_no_trailing_data(buf, wire_len)
     }
 
     /// Checks the first TPM2B and returns its length in bytes, including

@@ -179,15 +179,7 @@ impl<const CAPACITY: usize> Tpml<CAPACITY> {
     /// Returns `Err(TpmError)` when the TPML header or typed item area is malformed.
     pub fn validate_items<T: TpmCast + ?Sized>(buf: &[u8]) -> TpmResult<()> {
         let wire_len = Self::validate_prefix_items::<T>(buf)?;
-
-        if buf.len() > wire_len {
-            return Err(TpmError::TrailingData {
-                offset: wire_len,
-                actual: buf.len() - wire_len,
-            });
-        }
-
-        Ok(())
+        crate::ensure_no_trailing_data(buf, wire_len)
     }
 
     /// Validates the first typed TPML wire value and returns its wire length.

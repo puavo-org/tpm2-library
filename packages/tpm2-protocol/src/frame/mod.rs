@@ -3,7 +3,7 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
 use crate::{
-    TpmError, TpmMarshal, TpmResult, TpmSized, TpmUnmarshal, TpmWriter,
+    TpmMarshal, TpmResult, TpmSized, TpmUnmarshal, TpmWriter,
     basic::{TpmHandle, TpmList},
 };
 use core::fmt::Debug;
@@ -88,12 +88,5 @@ pub(crate) fn unmarshal_handle_area<const N: usize>(start: &[u8]) -> TpmResult<[
 /// Rejects leftover bytes after an exact unmarshal of `start`, where `rest` is
 /// the unconsumed tail of `start`.
 pub(crate) fn ensure_consumed(start: &[u8], rest: &[u8]) -> TpmResult<()> {
-    if rest.is_empty() {
-        Ok(())
-    } else {
-        Err(TpmError::TrailingData {
-            offset: start.len() - rest.len(),
-            actual: rest.len(),
-        })
-    }
+    crate::ensure_no_trailing_data(start, start.len() - rest.len())
 }

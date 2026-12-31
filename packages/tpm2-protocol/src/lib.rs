@@ -73,6 +73,18 @@ mod registry;
 
 pub use self::error::{TpmError, TpmResult, tpm_offset, tpm_value};
 
+/// Rejects bytes after a validated prefix of length `offset`.
+fn ensure_no_trailing_data(buf: &[u8], offset: usize) -> TpmResult<()> {
+    if buf.len() > offset {
+        return Err(TpmError::TrailingData {
+            offset,
+            actual: buf.len() - offset,
+        });
+    }
+
+    Ok(())
+}
+
 /// A wire view that accepts any byte slice.
 #[repr(transparent)]
 pub struct TpmWire([u8]);
@@ -161,15 +173,7 @@ impl<const N: usize> TpmWireBytes<N> {
     /// [`TpmError::TrailingData`] at offset `N` for extra bytes.
     pub fn validate(buf: &[u8]) -> TpmResult<()> {
         Self::validate_prefix(buf)?;
-
-        if buf.len() > N {
-            return Err(TpmError::TrailingData {
-                offset: N,
-                actual: buf.len() - N,
-            });
-        }
-
-        Ok(())
+        ensure_no_trailing_data(buf, N)
     }
 
     /// Checks that `buf` contains at least `N` bytes.

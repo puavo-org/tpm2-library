@@ -341,12 +341,7 @@ impl TpmResponse {
             if tag != status_tag(rc.value()) {
                 return Err(invalid_tag());
             }
-            if buf.len() != HEADER_SIZE {
-                return Err(TpmError::TrailingData {
-                    offset: HEADER_SIZE,
-                    actual: buf.len() - HEADER_SIZE,
-                });
-            }
+            crate::ensure_no_trailing_data(buf, HEADER_SIZE)?;
         }
 
         Ok((tag, rc))
@@ -383,15 +378,7 @@ fn status_tag(rc: u32) -> TpmSt {
 
 fn validate_frame_size(buf: &[u8]) -> TpmResult<()> {
     let size = frame_prefix_size(buf)?;
-
-    if buf.len() > size {
-        return Err(TpmError::TrailingData {
-            offset: size,
-            actual: buf.len() - size,
-        });
-    }
-
-    Ok(())
+    crate::ensure_no_trailing_data(buf, size)
 }
 
 fn handle_area_size(handles: usize, offset: usize) -> TpmResult<usize> {
