@@ -35,17 +35,26 @@
 //! fields to retain before sending another command. Trace logs contain only
 //! command names and lengths.
 //!
-//! Use [`TpmDevice::transmit_authorized`] for [`TpmPassword`] or an unsalted
-//! [`TpmPolicySession`]. Use [`TpmDevice::transmit_authorized_with`] for
-//! [`TpmHmacSession`] with [`TpmHmacAuth`] or a salted policy with a Name slice.
-//! [`TpmDevice::transmit_with_policy`] authorizes a second handle with a policy
-//! session. Follow the handle order and omissions in [`TpmHmacAuth::names`]
-//! for both HMAC and policy sessions. A verified response advances the nonce.
-//! Release a session with [`TpmSession::flush`].
+//! Choose the authorization method for the final command:
+//!
+//! - [`TpmDevice::transmit_authorized`] accepts [`TpmPassword`] or an unsalted
+//!   [`TpmPolicySession`] that needs no authorization value.
+//! - [`TpmDevice::transmit_authorized_with`] takes [`TpmHmacAuth`] for a
+//!   [`TpmHmacSession`] or an unsalted policy after `TPM2_PolicyAuthValue`.
+//!   For a policy opened by [`TpmPolicySession::open_salted`], pass a Name
+//!   slice instead. Follow the handle order and omissions in
+//!   [`TpmHmacAuth::names`] in both cases.
+//! - [`TpmDevice::transmit_with_policy`] uses an unsalted policy session
+//!   without an authorization value for the second handle.
+//!
+//! A verified session response advances the nonce. Release a session with
+//! [`TpmSession::flush`]; dropping the Rust value does not flush the TPM.
 //!
 //! # Read random bytes
 //!
-//! Use [`TpmDevice::get_random`] with or without a bound session.
+//! [`TpmDevice::get_random`] repeats short reads to fill the output and clears
+//! it on error. With a hierarchy binding it authenticates each response and
+//! decrypts the random bytes. Without a binding the bytes travel in cleartext.
 //!
 //! # Serve a client
 //!
@@ -274,6 +283,9 @@ impl TpmDevice {
 
     /// Sends a command and borrows its response from the device buffer.
     ///
+    /// This checks the response tag and session count, not the response HMACs.
+    /// Use [`Self::transmit_authorized_with`] for session verification.
+    ///
     /// # Errors
     ///
     /// Returns [`TpmDeviceError::Marshal`] if the command cannot be encoded,
@@ -330,7 +342,8 @@ impl TpmDevice {
         })
     }
 
-    /// Authorizes two handles, with a policy session for the second handle.
+    /// Authorizes two handles. The second requires an unsalted policy session
+    /// that does not need a password or authorization value.
     ///
     /// # Errors
     /// Returns an error if either authorization, the exchange or response verification fails.

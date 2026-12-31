@@ -131,7 +131,8 @@ impl TpmTransport for TpmPosixDevice {
     }
 }
 
-/// A builder for constructing a [`TpmPosixDevice`].
+/// Opens a [`TpmPosixDevice`]. Defaults to `/dev/tpmrm0`, a two-minute
+/// receive timeout and no cancellation.
 pub struct TpmPosixDeviceBuilder {
     path: PathBuf,
     timeout: Duration,
@@ -156,7 +157,8 @@ impl TpmPosixDeviceBuilder {
         self
     }
 
-    /// Sets the operation timeout.
+    /// Sets the time limit for receiving one complete frame. This does not
+    /// limit the time spent opening the device or sending a command.
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
