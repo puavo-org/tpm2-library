@@ -58,7 +58,7 @@ pub(super) fn transient_handle(output: &str) -> Result<String> {
     Ok(handle.to_owned())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Parent {
     Persistent,
     Owner,
@@ -88,7 +88,7 @@ impl Secret {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 enum Rule {
     ExtendPcr,
     ReplaceFile,
@@ -179,7 +179,7 @@ impl<'a> Case<'a> {
 
     fn step(&mut self) -> Result<()> {
         let rules = [Rule::ReplaceFile, Rule::LoadOrDelete, Rule::ExtendPcr];
-        let rule = *rules.choose(&mut self.rng).context("no rules")?;
+        let rule = rules.choose(&mut self.rng).context("no rules")?;
         self.shell.trace.push(format!("# {rule:?}"));
         match rule {
             Rule::ExtendPcr => self.extend_pcr()?,

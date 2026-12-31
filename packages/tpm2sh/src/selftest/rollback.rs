@@ -19,7 +19,6 @@ use tpm2_protocol::{
 };
 
 /// The state that the rollback restores.
-#[derive(Debug, PartialEq, Eq)]
 pub(super) struct Snapshot {
     /// Persistent handles and their names.
     persistent: BTreeMap<TpmHandle, Tpm2bName>,
