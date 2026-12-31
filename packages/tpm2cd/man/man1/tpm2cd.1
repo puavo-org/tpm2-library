@@ -5,123 +5,198 @@ tpm2cd \- present TPM-backed OpenPGP subkeys as a virtual smart card
 .SY tpm2cd
 .RI [ options ]
 .I certificate
-.BI "(\-s " key " | \-e " key " | \-a " key ")..."
+.RB ( \-s
+.I key
+.RB "| " \-e
+.I key
+.RB "| " \-a
+.IR key )...
 .YS
 .SY tpm2cd
 .RB ( \-h " | " \-\-help " | " help " | " \-V " | " \-\-version )
 .YS
 .SH DESCRIPTION
 .B tpm2cd
-presents a read-only OpenPGP card to clients such as GnuPG.
-It runs in the foreground, connects to a running virtual PC/SC reader
-(vpcd) and exits when the connection closes.
+presents a read-only OpenPGP card with signing, decryption and authentication
+slots. Specify at least one slot and at most one key per slot.
+Clients can read public keys and card data, verify a PIN and use the keys,
+but cannot generate keys, change the PIN or write card data.
 .P
-The
+At startup,
+.B tpm2cd
+checks the certificate, keys and policies before opening the TPM.
+It then checks the storage parent and PIN index, loads each key,
+compares its TPM Name with the expected Name and flushes the key.
+.P
+Unless
+.B \-\-check
+is specified, the daemon connects to a running virtual PC/SC reader (vpcd)
+over IPv4 loopback and serves card requests in the foreground.
+It loads the requested key for each private-key operation and flushes it
+afterward.
+It exits when the connection closes and does not reconnect.
+.SS Certificate
 .I certificate
-file must contain one public OpenPGP certificate in binary or ASCII armor.
-The daemon validates the certificate without invoking
-.B gpg
-or reading a GnuPG keyring.
+must contain one public OpenPGP certificate in binary form or one
+ASCII-armored public key block (at most 1 MiB as supplied).
+The parser accepts at most 256 packets and sets a 16 KiB packet size limit.
+Secret key packets are not accepted.
 .P
+The daemon uses Sequoia's standard policy and the system time at startup.
+The primary key and each selected subkey must be live and neither revoked
+nor possibly revoked according to the supplied certificate.
+Each key must match exactly one version 4 subkey by public parameters.
+The binding must specify a single use matching the slot, not certification
+or a combination of uses.
+Signing also requires a valid back signature.
+.P
+The daemon does not invoke
+.BR gpg (1),
+consult a keyring or fetch revocations to validate the certificate.
+It does not recheck expiration while serving requests.
+Restart with an updated certificate to apply changes.
+.SS Key files
 Each
 .I key
-is a loadable TPMKey file in PEM or DER format.
-Specify at least one of
-.BR \-\-sign ,
-.BR \-\-encrypt
-or
-.BR \-\-auth .
-.SS Key requirements
-Each key must match a single-purpose version 4 subkey.
-Before opening the TPM, the daemon rejects duplicate slots and subkeys
-whose usage does not match the slot.
+must be a loadable TPMKey file (at most 64 KiB), in PEM format with the
+label
+.B TSS2 PRIVATE KEY
+or in binary BER or DER format.
+An importable TPMKey is not sufficient.
+Use
+.B tpm2sh import \-\-loadable \-\-lock
+with the slot policy and no object password.
 .P
-All keys must use the same persistent P-256 storage parent with SHA-256
-as its Name algorithm and AES-128-CFB for wrapping.
-The
-.B ecc\-nist\-p256:sha256
-storage template supplies the required parameters and attributes.
-For provisioning, see the
-.B pin
+The TPM must support the requested algorithms.
+Supported subkeys are NIST P-256 and general-purpose RSA with a 2048-,
+3072- or 4096-bit modulus and exponent 65537.
+The key scheme may be null or fixed to the slot's scheme.
+A fixed signing scheme must specify SHA-256.
+.SS Storage parent and PIN index
+All keys must use the same persistent P-256 storage parent, PIN index
+handle and NV Name.
+The parent must use SHA-256 for its Name, AES-128-CFB for wrapping and
+null values for both the ECC scheme and the key derivation function.
+It must have the
+.BR fixedTPM ,
+.BR fixedParent ,
+.BR sensitiveDataOrigin ,
+.BR restricted ,
+.B decrypt
 and
-.B import
-commands in
-.BR tpm2sh (1).
+.B userWithAuth
+attributes.
+Create a compatible parent with
+.B tpm2sh create\-primary ecc\-nist\-p256:sha256
+and make it persistent with
+.BR "tpm2sh evict" .
 .P
-Each SHA-256 policy must require the same initialized PIN_FAIL NV index
-through PolicySecret, then restrict the command with PolicyCommandCode.
-The command restriction is
-.B cc(sign)
-for signing and authentication,
-.B cc(rsadecrypt)
-for RSA decryption or
-.B cc(ecdhzgen)
-for ECDH.
-The daemon rejects subkeys with password authorization, alternate policy
-branches, unexpected attributes or a mismatched PIN index or policy digest.
+The TPM must support salted sessions and have owner authorization set.
+Use
+.B tpm2sh pin
+to provision a PIN_FAIL NV index with a retry limit of three.
+The daemon checks the initialized NV public area, Name and counter.
+.SS Key policies
+Each key must use SHA-256 for its Name and a policy consisting of
+PolicySecret for the PIN index with an empty policy reference, followed
+by PolicyCommandCode for the slot's TPM command.
+For example, the signing policy for index 01500041 is:
+.P
+.in +4n
+.EX
+secret(01500041) and cc(sign)
+.EE
+.in
+.P
+The daemon recomputes the policy digest and compares it with the key's
+public area.
+It rejects alternate policy branches and password authorization.
+The only permitted object attributes are
+.B adminWithPolicy
+and the slot's usage attribute:
+.B signEncrypt
+for signing or authentication, or
+.B decrypt
+for decryption.
 Changing the policy requires reimporting the original subkey.
-.P
-The TPM must support the selected key type: RSA (2048, 3072 or 4096 bits
-with exponent 65537) or NIST P-256.
-Signing and authentication use SHA-256 with RSASSA or ECDSA;
-decryption uses RSAES or ECDH.
 .SH OPTIONS
 .TP
 .BI "\-s, \-\-sign " key
-Select the signing subkey.
+Use a signing-only subkey for RSASSA or ECDSA with SHA-256.
+The command restriction is
+.BR cc(sign) .
 .TP
 .BI "\-e, \-\-encrypt " key
-Assign the encryption subkey to the decryption slot.
+Use an encryption-only subkey for decryption.
+Either transport or storage encryption usage suffices.
+Use
+.B cc(rsadecrypt)
+for RSAES or
+.B cc(ecdhzgen)
+for P-256 ECDH.
 .TP
 .BI "\-a, \-\-auth " key
-Select the authentication subkey.
+Use an authentication-only subkey for internal authentication.
+Like signing, this uses RSASSA or ECDSA with SHA-256 and requires
+.BR cc(sign) .
+.TP
+.B \-\-check
+Exit after the startup checks, without connecting to a reader.
+This requires a TPM but does not verify the PIN, consume a retry or
+perform a private-key operation. A blocked PIN alone does not cause failure.
 .TP
 .BI "\-\-parent\-auth\-cmd " command
 Run
 .I command
-once at startup to obtain the storage parent password.
+once at startup, including with
+.BR \-\-check ,
+to obtain the storage parent password.
+The default is empty parent authorization.
 The daemon keeps the password in memory and uses a salted HMAC session
-each time it loads a subkey. The card client still supplies the PIN.
-Without this option, the daemon uses empty parent authorization.
+for each load.
+It does not prompt or read the password from standard input.
+The reader client must still supply the PIN.
 .IP
-Quote arguments as in a POSIX shell. The daemon does not invoke a shell.
-The command must exit successfully and write one line to standard output.
-Empty, all-zero or invalid output stops startup. The daemon never prompts
-for the password or reads it from standard input.
+Use POSIX shell word quoting within
+.IR command .
+The daemon does not invoke a shell or expand variables.
+On Windows, batch files are not allowed.
+The helper runs without
+.B TPM2SH_AUTH
+and with standard input and standard error redirected to the null device.
+It must exit successfully and write one line to standard output,
+optionally terminated by LF or CRLF.
+Do not put the password in the arguments.
 .TP
 .BI "\-\-parent\-auth\-format " format
-Interpret the output of
-.B \-\-parent\-auth\-cmd
-as
-.B text
-(default) or hexadecimal byte pairs
+Interpret the helper output as literal bytes
+.RB ( text ,
+the default) or hexadecimal byte pairs
 .RB ( hex ).
-The password may contain up to 32 bytes after decoding.
+The decoded value must contain 1 to 32 bytes and at least one nonzero byte.
+Invalid output or helper failure stops startup.
 This option requires
 .BR \-\-parent\-auth\-cmd .
 .TP
-.B \-\-check
-Run the startup checks and exit without connecting to the reader.
-Validate the certificate and key policies, check the storage parent and
-PIN index, and load and flush each key on the TPM.
-This does not verify the card PIN or perform a private-key operation.
-.TP
 .BI "\-\-port " port
-Connect to the experimental vpcd interface at 127.0.0.1 on this TCP port
-(default: 35963).
+Select the TCP port for the experimental vpcd interface at 127.0.0.1.
+The range is 1 to 65535; the default is 35963.
+This does not set the reader's listening address or port.
 .TP
-.BI "\-d, \-\-device " device
-On Unix, open this TPM character device instead of the path in
+.BI "\-d, \-\-device " path
+On Unix, open this TPM character device for reading and writing.
+This overrides
 .BR TPM2CD_DEVICE .
 Linux defaults to
 .IR /dev/tpmrm0 .
-On other Unix systems, set the option or the environment variable.
+Other Unix systems require this option or the environment variable.
 .TP
 .BI "\-\-pipe " name
-On Windows, connect to a local software TPM named pipe instead of opening a
-TPM Base Services (TBS) context. Give the pipe name without a path prefix.
+On Windows, connect to a local software TPM named pipe instead of using
+TPM Base Services (TBS).
+Supply a single pipe name without a path prefix.
 .TP
-.BR \-h , " \-\-help", " help"
+.BR \-h , " \-\-help" , " help"
 Print usage information and exit.
 .TP
 .BR \-V , " \-\-version"
@@ -129,57 +204,125 @@ Print the version and exit.
 .SH EXIT STATUS
 .TP
 .B 0
-Success.
+Successful check, help or version request, orderly shutdown or end of
+stream between reader frames.
 .TP
 .B 1
-An operation failed.
+Startup or communication failure, including invalid input files,
+failed TPM checks or a reader connection error.
 .TP
 .B 2
-Invalid command-line arguments.
+Invalid command line, including a missing certificate argument or slot.
+.P
+A failed card request returns a status word to the reader rather than
+setting the process exit status.
 .SH ENVIRONMENT
 .TP
 .B TPM2CD_DEVICE
-Default Unix TPM device path. Empty values are ignored.
+Default TPM device path on Unix.
+An empty value is ignored.
 .TP
 .B RUST_LOG
-Log filter. The default level is
+Log filter, default
 .BR info .
+At debug level the daemon logs card instruction codes, parameters P1 and P2,
+and response status words.
 .SH NOTES
-.SS GnuPG reader selection
-For the first default virtual slot on Linux, the
+.SS PIN verification
+The PIN consists of 8 to 32 printable ASCII characters.
+On VERIFY the TPM checks the PIN.
+The daemon retains a TPM policy session, not the PIN.
+Signing has its own verification; decryption and authentication share one.
+The first corresponding operation consumes the verification even if the
+operation fails.
+Unused verification expires after 30 seconds.
+A new PIN submission or explicit clear discards the corresponding session;
+card reset or application selection clears both.
+.P
+Three consecutive failed PIN authorizations block all slots.
+The TPM stores the counter, so restarting the daemon does not unblock it.
+Successful verification before lockout resets the failure count.
+Use
+.B tpm2sh pin \-\-status
+.I parent index
+to read the remaining attempts and
+.B tpm2sh pin \-\-unblock
+.I parent index
+with owner authorization to restore three attempts without changing the PIN.
+.SS Card status
+The card serial number is derived from the three slot fingerprints,
+using zeros for empty slots.
+Changing the set of subkeys can change the serial number.
+Compare full fingerprints to identify keys.
+The signature counter starts at zero on each daemon start and counts
+successful signing requests up to 16,777,215.
+It is not a persistent audit log.
+.P
+A VERIFY status of
+.BI 63C n
+reports the number of remaining attempts
+.IR n ;
+a status query can return this word without consuming a retry.
+.B 6983
+indicates a blocked PIN.
+For a private-key request,
+.B 6982
+can mean either missing verification or a failed key operation, not
+necessarily an incorrect PIN.
+.SS GnuPG
+For the first default virtual slot on Linux, an example
 .I scdaemon.conf
-settings are:
+is:
+.P
+.in +4n
 .EX
 disable-ccid
 pcsc-shared
 reader-port Virtual PCD 00 00
 .EE
-Changes take effect when scdaemon restarts.
-GnuPG 2.4.7 caches verification for decryption and SSH authentication
-beyond the lifetime of the card's policy session.
-.SS Reader security
-The vpcd protocol carries PINs and decrypted data in cleartext.
-The daemon connects over loopback. Stock vpcd listens on all IPv4
-interfaces. Isolate the reader and its clients on shared hosts.
-.SS PIN verification
-The TPM checks the PIN on VERIFY.
-The first private-key operation consumes the TPM policy session even if
-the operation fails. An unused session expires after 30 seconds or on
-card reset, whichever comes first. The daemon does not cache the PIN.
+.in
 .P
-Three consecutive PIN failures block the index for all slots.
-The lockout persists across restarts.
-Successful PIN verification clears the failure count before lockout.
-The TPM owner can reset or replace the index.
-Protect the owner authorization separately and restrict access to the TPM:
-other clients can exhaust the retries.
-The PIN does not establish physical presence or confirm what is signed.
-.SS SSH authentication
-Verify the card's authentication fingerprint before exporting the public key.
-Keep the agent socket private. A separate GnuPG home does not isolate
-processes running as the same user.
-Revoke SSH access on the server.
+Use the reader name reported by PC/SC and restart
+.BR scdaemon (1)
+after changes.
+Avoid concurrent clients in shared mode.
+GnuPG 2.4.7 can remember verification for decryption and SSH authentication
+after the card has consumed it.
+.SH SECURITY
+The vpcd protocol carries PINs and decrypted data in cleartext.
+The loopback connection does not authenticate the reader.
+Even when the daemon connects to loopback, vpcd may listen on all IPv4
+interfaces.
+Isolate the reader and limit access to its PC/SC socket.
+A correct PIN does not establish physical presence or confirm what is signed.
+.P
+Protect the TPM owner authorization separately.
+The owner can reset or replace the index, and other TPM clients can exhaust
+the retries.
+The policy protects the imported copy, not the original backup.
+.P
+Protect the agent socket.
+A dedicated GnuPG home does not isolate processes running as the same user.
+Check the authentication fingerprint before exporting an SSH public key.
+Revoke access on the SSH server, not by deleting the local TPMKey.
+.SH EXAMPLES
+Check a signing key without a reader:
+.P
+.in +4n
+.EX
+tpm2cd \-\-check card.pgp \-s sign.tpm
+.EE
+.in
+.P
+Serve all three slots with an isolated reader already running:
+.P
+.in +4n
+.EX
+tpm2cd card.pgp \-s sign.tpm \-e decrypt.tpm \-a auth.tpm
+.EE
+.in
 .SH SEE ALSO
 .BR gpg (1),
+.BR gpg\-agent (1),
 .BR scdaemon (1),
 .BR tpm2sh (1)
