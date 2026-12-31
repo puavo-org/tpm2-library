@@ -10,18 +10,23 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use argh::FromArgs;
-use tpm2_cli::PinIndex;
+use tpm2_cli::{PinIndex, PinIndexState};
 use tpm2_device::{TpmDevice, TpmHmacAuth, TpmHmacSession, TpmSession};
 use tpm2_protocol::{
     TpmMarshal, TpmSized, TpmWriter,
     basic::TpmUint16,
-    data::{Tpm2bAuth, Tpm2bMaxNvBuffer, TpmRh, TpmsNvPinCounterParameters},
+    data::{Tpm2bAuth, Tpm2bMaxNvBuffer, Tpm2bName, TpmRh, TpmsNvPinCounterParameters},
     frame::{TpmNvDefineSpaceCommand, TpmNvWriteCommand, TpmNvWriteResponse},
 };
 
-/// Provision or unblock a TPM PIN index.
+/// Provision, inspect or unblock a TPM PIN index.
 #[derive(FromArgs, Debug)]
-#[argh(subcommand, name = "pin", help_triggers("-h", "--help", "help"))]
+#[argh(
+    subcommand,
+    name = "pin",
+    usage = "[--status | --unblock] [--] <parent> <index>",
+    help_triggers("-h", "--help", "help")
+)]
 pub struct Pin {
     /// persistent ECC storage parent handle (8 hex digits)
     #[argh(positional)]
@@ -31,34 +36,78 @@ pub struct Pin {
     #[argh(positional)]
     index: NvIndex,
 
-    /// reset the failure counter to 0 of 3 without changing the PIN
+    /// show remaining attempts and whether the PIN is blocked
+    #[argh(switch)]
+    status: bool,
+
+    /// restore three attempts or finish interrupted provisioning without changing the PIN
     #[argh(switch)]
     unblock: bool,
 }
 
+enum CounterWrite {
+    Provision(Tpm2bAuth),
+    Unblock(Tpm2bName),
+}
+
 impl Task for Pin {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            !(self.status && self.unblock),
+            "--status and --unblock are mutually exclusive"
+        );
+        Ok(())
+    }
+
     fn run(
         &self,
         context: &mut TaskContext,
-        _writer: &mut dyn std::io::Write,
+        writer: &mut dyn std::io::Write,
         _is_tty: bool,
     ) -> Result<()> {
         let (device, _) = context.parts()?;
-        PinIndex::check_owner(device)?;
         let parent = self.parent.into();
+        let index = self.index.into();
         let public = PinIndex::storage_parent(device, parent)?;
-        let existing = if self.unblock {
-            let pin = PinIndex::read(device, self.index.into())?;
-            pin.remaining(device, parent, &public)?;
-            Some(pin)
-        } else {
-            None
+        let existing = match PinIndex::inspect(device, index)? {
+            PinIndexState::Undefined => {
+                ensure!(
+                    !self.status && !self.unblock,
+                    "NV index {index:08x} is not defined"
+                );
+                None
+            }
+            PinIndexState::Unwritten(name) => {
+                ensure!(
+                    self.unblock,
+                    "incomplete PIN provisioning for NV index {index:08x}; use pin --unblock"
+                );
+                Some(name)
+            }
+            PinIndexState::Written(pin) => {
+                ensure!(
+                    self.status || self.unblock,
+                    "NV index {index:08x} already defined"
+                );
+                let remaining = pin.remaining(device, parent, &public)?;
+                if self.status {
+                    let blocked = if remaining == 0 { "yes" } else { "no" };
+                    writeln!(writer, "remaining: {remaining}")?;
+                    writeln!(writer, "blocked: {blocked}")?;
+                    return Ok(());
+                }
+                Some(pin.name())
+            }
         };
 
         let owner_auth = prompt_owner()?;
+        let write = match existing {
+            Some(name) => CounterWrite::Unblock(name),
+            None => CounterWrite::Provision(prompt_pin()?),
+        };
         let mut session =
             TpmHmacSession::open_salted(device, parent, &public).map_err(device_err)?;
-        let result = self.write_counter(device, &mut session, &owner_auth, existing);
+        let result = self.write_counter(device, &mut session, &owner_auth, write);
         let flushed = session.flush(device).map_err(device_err);
         if result.is_err()
             && let Err(err) = &flushed
@@ -66,7 +115,7 @@ impl Task for Pin {
             log::error!("failed to flush PIN session: {err:#}");
         }
         result.and(flushed.context("flushing PIN session"))?;
-        let written = PinIndex::read(device, self.index.into())?;
+        let written = PinIndex::read(device, index)?;
         ensure!(
             written.remaining(device, parent, &public)? == PinIndex::LIMIT,
             "PIN counter read-back mismatch"
@@ -81,29 +130,30 @@ impl Pin {
         device: &mut TpmDevice,
         session: &mut TpmHmacSession,
         owner_auth: &Tpm2bAuth,
-        existing: Option<PinIndex>,
+        write: CounterWrite,
     ) -> Result<()> {
         let owner = TpmRh::Owner.value().into();
         let index = self.index.into();
-        let name = if let Some(pin) = existing {
-            pin.name()
-        } else {
-            let define = TpmNvDefineSpaceCommand {
-                handles: [owner],
-                auth: prompt_pin()?,
-                public_info: PinIndex::template(index)?,
-            };
-            session
-                .define_pin(device, &define, owner_auth)
-                .map_err(device_err)?;
+        let name = match write {
+            CounterWrite::Unblock(name) => name,
+            CounterWrite::Provision(auth) => {
+                let define = TpmNvDefineSpaceCommand {
+                    handles: [owner],
+                    auth,
+                    public_info: PinIndex::template(index)?,
+                };
+                session
+                    .define_pin(device, &define, owner_auth)
+                    .map_err(device_err)?;
 
-            // The first write sets WRITTEN and changes the NV Name.
-            let (public, name) = device.read_nv_public(index).map_err(device_err)?;
-            ensure!(
-                public == define.public_info.inner,
-                "unexpected public area for new PIN index {index:08x}"
-            );
-            name
+                // The first write sets WRITTEN and changes the NV Name.
+                let (public, name) = device.read_nv_public(index).map_err(device_err)?;
+                ensure!(
+                    public == define.public_info.inner,
+                    "unexpected public area for new PIN index {index:08x}"
+                );
+                name
+            }
         };
 
         let counter = TpmsNvPinCounterParameters {

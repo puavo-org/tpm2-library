@@ -25,6 +25,16 @@ pub struct PinIndex {
     name: Tpm2bName,
 }
 
+/// Provisioning state of a PIN index under a protected owner hierarchy.
+pub enum PinIndexState {
+    /// The NV handle is available.
+    Undefined,
+    /// The PIN is set but the retry counter still needs its first write.
+    Unwritten(Tpm2bName),
+    /// The index has the expected public area after the first write.
+    Written(PinIndex),
+}
+
 impl PinIndex {
     /// Validates PIN input before provisioning or verification.
     #[must_use]
@@ -105,21 +115,43 @@ impl PinIndex {
         })
     }
 
+    /// Checks the live NV public area against both provisioning states.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an unprotected owner hierarchy or an incompatible index.
+    pub fn inspect(device: &mut TpmDevice, handle: TpmHandle) -> Result<PinIndexState> {
+        Self::check_owner(device)?;
+        let mut expected = Self::template(handle)?.inner;
+        let (public, name) = match device.read_nv_public(handle) {
+            Ok(index) => index,
+            Err(err) if err.is_missing_handle() => return Ok(PinIndexState::Undefined),
+            Err(err) => return Err(err.into()),
+        };
+        if public == expected {
+            return Ok(PinIndexState::Unwritten(name));
+        }
+        expected.attributes |= TpmaNv::WRITTEN;
+        ensure!(
+            public == expected,
+            "incompatible TPM PIN index {handle:08x}"
+        );
+        Ok(PinIndexState::Written(Self { handle, name }))
+    }
+
     /// Validates the live index, including its Name after the first write.
     ///
     /// # Errors
     ///
     /// Rejects unprotected, uninitialized or incompatible indices.
     pub fn read(device: &mut TpmDevice, handle: TpmHandle) -> Result<Self> {
-        Self::check_owner(device)?;
-        let mut expected = Self::template(handle)?.inner;
-        expected.attributes |= TpmaNv::WRITTEN;
-        let (public, name) = device.read_nv_public(handle)?;
-        ensure!(
-            public == expected,
-            "incompatible TPM PIN index {handle:08x}"
-        );
-        Ok(Self { handle, name })
+        match Self::inspect(device, handle)? {
+            PinIndexState::Written(pin) => Ok(pin),
+            PinIndexState::Unwritten(_) => {
+                anyhow::bail!("incomplete PIN provisioning for NV index {handle:08x}")
+            }
+            PinIndexState::Undefined => anyhow::bail!("NV index {handle:08x} is not defined"),
+        }
     }
 
     /// Returns the Name used by `PolicySecret`.

@@ -23,7 +23,7 @@ mod windows;
 use anyhow::{Context, Result};
 use argh::{EarlyExit, FromArgs};
 pub use device::{Device, DeviceError};
-pub use pin::PinIndex;
+pub use pin::{PinIndex, PinIndexState};
 pub use primary::{default_symmetric, storage_primary_command, storage_primary_template};
 pub use secret::{SecretCommand, prompt_secret, read_secret};
 use std::{

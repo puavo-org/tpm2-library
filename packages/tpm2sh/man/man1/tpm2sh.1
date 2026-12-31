@@ -312,8 +312,8 @@ Use
 .B challenge
 on the verifier with independently trusted roots.
 .TP
-.B pin \fR[\fB\-\-unblock\fR] \fIparent index
-Define a PIN_FAIL NV index with three attempts for
+.B pin \fR[\fB\-\-status\fR | \fB\-\-unblock\fR] \fIparent index
+By default, define a PIN_FAIL NV index with three attempts for
 .BR tpm2cd (1).
 Use a persistent P-256 storage parent and a previously unused NV index.
 Set a strong TPM owner authorization first and keep it separate from the
@@ -323,23 +323,25 @@ authorization and a new PIN of 8 to 32 printable ASCII characters.
 The TPM must support PIN_FAIL and salted sessions.
 .IP
 With
-.BR \-\-unblock ,
-reset the failure count on an existing compatible index using owner
-authorization, without changing its PIN.
-The owner can also replace the index; protect that authorization as
-carefully as the signing key.
+.BR \-\-status ,
+show how many attempts remain and whether the PIN is blocked.
+This query does not prompt or change the counter.
+A successful query exits with status 0 even if the PIN is blocked.
 .IP
-To provision an index and import an existing OpenPGP signing subkey
-from offline storage, set SIGN_FPR to its full fingerprint:
-.EX
-tpm2sh pin 81000001 01500041
-tpm2sh import \-\-loadable \-\-lock \-\-subkey "$SIGN_FPR" \e
-    \-\-policy 'secret(01500041) and cc(sign)' \e
-    \-I /media/backup/subkeys.pgp \-O sign.tpm 81000001
-.EE
-Use the same index for all slots. For authentication use cc(sign);
-for encryption use cc(rsadecrypt) with RSA or cc(ecdhzgen) with P-256.
-Do not set a separate key password for these keys.
+With
+.BR \-\-unblock ,
+use owner authorization to restore three attempts without changing the PIN.
+If provisioning stopped after defining the index but before initializing
+the retry counter,
+.B \-\-unblock
+initializes the counter only if the NV public area matches the expected
+unwritten PIN index template.
+The original PIN is still required to use the card.
+The owner can also replace the index.
+.IP
+All card slots share one index. See
+.BR tpm2cd (1)
+for the policy required by each slot.
 .TP
 .B create \fR[\fB\-\-ak\fR | \fB\-\-enrollment \fIfile\fR] \fIparent algorithm
 Create a child object under
