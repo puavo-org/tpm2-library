@@ -192,12 +192,17 @@ fn prompt_owner() -> Result<Tpm2bAuth> {
 }
 
 fn prompt_pin() -> Result<Tpm2bAuth> {
-    let pin = tpm2_cli::prompt_secret("New PIN: ")?;
-    ensure!(
-        PinIndex::valid_pin(pin.as_bytes()),
-        "PIN must contain 8 to 32 printable ASCII characters"
-    );
-    let confirmed = tpm2_cli::prompt_secret("Confirm new PIN: ")?;
-    ensure!(pin == confirmed, "PINs do not match");
-    Ok(Tpm2bAuth::try_from(pin.as_bytes())?)
+    loop {
+        let pin = tpm2_cli::prompt_secret("New PIN: ")?;
+        if !PinIndex::valid_pin(pin.as_bytes()) {
+            eprintln!("PIN must contain 8 to 32 printable ASCII characters");
+            continue;
+        }
+        let confirmed = tpm2_cli::prompt_secret("Confirm new PIN: ")?;
+        if pin != confirmed {
+            eprintln!("PINs do not match");
+            continue;
+        }
+        return Ok(Tpm2bAuth::try_from(pin.as_bytes())?);
+    }
 }
