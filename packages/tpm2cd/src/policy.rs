@@ -92,7 +92,7 @@ impl Policy {
 
 pub struct CardPin {
     binding: CardBinding,
-    parent: TpmtPublic,
+    pub parent: TpmtPublic,
 }
 
 impl CardPin {

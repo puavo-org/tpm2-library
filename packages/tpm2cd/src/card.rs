@@ -8,7 +8,7 @@ use crate::{
 use anyhow::Context;
 use std::time::{Duration, Instant};
 use tpm2_device::{TpmDevice, TpmDeviceError, TpmPolicySession, TpmSession};
-use tpm2_protocol::data::TpmRcBase;
+use tpm2_protocol::data::{Tpm2bAuth, TpmRcBase};
 use zeroize::Zeroizing;
 
 const OPENPGP: &[u8] = &[0xd2, 0x76, 0, 1, 0x24, 1];
@@ -111,6 +111,7 @@ impl Verified {
 pub struct Card {
     device: TpmDevice,
     keys: [Option<Key>; 3],
+    parent_auth: Zeroizing<Tpm2bAuth>,
     aid: Vec<u8>,
     application: Vec<u8>,
     discretionary: Vec<u8>,
@@ -135,7 +136,11 @@ impl Drop for Card {
 }
 
 impl Card {
-    pub fn new(keys: [Option<Key>; 3], mut device: TpmDevice) -> anyhow::Result<Self> {
+    pub fn new(
+        keys: [Option<Key>; 3],
+        mut device: TpmDevice,
+        parent_auth: Zeroizing<Tpm2bAuth>,
+    ) -> anyhow::Result<Self> {
         let binding = keys
             .iter()
             .flatten()
@@ -149,7 +154,7 @@ impl Card {
         let mut discretionary = tlv(0xc0, &[0; 10]);
         for (tag, key) in (0xc1..=0xc3).zip(&keys) {
             if let Some(key) = key {
-                key.with_loaded(&mut device, |_, _| Ok(()))?;
+                key.with_loaded(&mut device, &pin.parent, &parent_auth, |_, _| Ok(()))?;
                 fingerprints.extend(key.fingerprint);
                 times.extend(key.created);
                 discretionary.extend(tlv(tag, &key.attributes));
@@ -170,6 +175,7 @@ impl Card {
         Ok(Self {
             device,
             keys,
+            parent_auth,
             aid,
             application,
             discretionary,
@@ -316,11 +322,17 @@ impl Card {
             return Err(BLOCKED);
         }
         let key = self.keys[slot as usize].as_ref().ok_or(NOT_FOUND)?;
-        key.execute(&mut self.device, session, data)
-            .map_err(|error| {
-                log::error!("TPM operation failed: {error:#}");
-                DENIED
-            })
+        key.execute(
+            &mut self.device,
+            &self.pin.parent,
+            &self.parent_auth,
+            session,
+            data,
+        )
+        .map_err(|error| {
+            log::error!("TPM operation failed: {error:#}");
+            DENIED
+        })
     }
 
     fn remaining_pin_tries(&mut self) -> Result<u8, u16> {

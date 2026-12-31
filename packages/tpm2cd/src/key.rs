@@ -7,18 +7,18 @@ use std::{fs::File, io::Read, path::Path, time::UNIX_EPOCH};
 pub use tpm2_cli::openpgp::Slot;
 use tpm2_cli::openpgp::{Certificate, Selector};
 use tpm2_crypto::tpm_make_name;
-use tpm2_device::{TpmDevice, TpmPassword, TpmPolicySession};
+use tpm2_device::{TpmDevice, TpmHmacAuth, TpmHmacSession, TpmPolicySession, TpmSession};
 use tpm2_protocol::{
     TpmUnmarshal,
     basic::TpmHandle,
     data::{
-        Tpm2bData, Tpm2bDigest, Tpm2bEccPoint, Tpm2bName, Tpm2bPrivate, Tpm2bPublic, TpmAlgId,
-        TpmCc, TpmEccCurve, TpmHt, TpmRh, TpmSt, TpmaObject, TpmsEccPoint, TpmsSchemeHash,
-        TpmtRsaDecrypt, TpmtSigScheme, TpmtTkHashcheck, TpmuAsymScheme, TpmuPublicId,
-        TpmuPublicParms, TpmuSigScheme, TpmuSignature,
+        Tpm2bAuth, Tpm2bData, Tpm2bDigest, Tpm2bEccPoint, Tpm2bName, Tpm2bPrivate, Tpm2bPublic,
+        TpmAlgId, TpmCc, TpmEccCurve, TpmHt, TpmRh, TpmSt, TpmaObject, TpmsEccPoint,
+        TpmsSchemeHash, TpmtPublic, TpmtRsaDecrypt, TpmtSigScheme, TpmtTkHashcheck, TpmuAsymScheme,
+        TpmuPublicId, TpmuPublicParms, TpmuSigScheme, TpmuSignature,
     },
     frame::{
-        TpmEcdhZGenCommand, TpmEcdhZGenResponse, TpmLoadCommand, TpmLoadResponse,
+        TpmEcdhZGenCommand, TpmEcdhZGenResponse, TpmLoadCommand, TpmLoadResponse, TpmResponse,
         TpmRsaDecryptCommand, TpmRsaDecryptResponse, TpmSignCommand, TpmSignResponse,
     },
 };
@@ -191,17 +191,28 @@ impl Key {
     pub fn with_loaded<T>(
         &self,
         device: &mut TpmDevice,
+        parent: &TpmtPublic,
+        parent_auth: &Tpm2bAuth,
         operation: impl FnOnce(&mut TpmDevice, TpmHandle) -> Result<T>,
     ) -> Result<T> {
-        let loaded = device
-            .transmit_authorized(&self.load, &mut TpmPassword(&[]))?
-            .unmarshal::<TpmLoadResponse>()?;
-        let [handle] = loaded.handles;
-        let result = if loaded.name == self.name {
-            operation(device, handle)
-        } else {
-            Err(anyhow::anyhow!("loaded key Name mismatch"))
+        let [handle] = self.load.handles;
+        let auth = TpmHmacAuth {
+            auth_value: parent_auth,
+            names: &[tpm_make_name(parent)?],
         };
+        let mut session = TpmHmacSession::open_salted(device, handle, parent)?;
+        let response = device
+            .transmit_authorized_with(&self.load, &mut session, &auth)
+            .map(TpmResponse::unmarshal::<TpmLoadResponse>);
+        let flushed = session
+            .flush(device)
+            .context("flushing storage parent session");
+        let loaded = response.context("loading card key under storage parent")??;
+        let [handle] = loaded.handles;
+        let result = flushed.and_then(|()| {
+            ensure!(loaded.name == self.name, "loaded key Name mismatch");
+            operation(device, handle)
+        });
         let flush = device.flush_context(handle);
         let value = result?;
         flush?;
@@ -211,12 +222,14 @@ impl Key {
     pub fn execute(
         &self,
         device: &mut TpmDevice,
+        parent: &TpmtPublic,
+        parent_auth: &Tpm2bAuth,
         auth: &mut TpmPolicySession,
         data: &[u8],
     ) -> Result<ApduResponse> {
         let rsa = self.load.in_public.object_type == TpmAlgId::Rsa;
         let names = std::slice::from_ref(&self.name);
-        self.with_loaded(device, |device, handle| {
+        self.with_loaded(device, parent, parent_auth, |device, handle| {
             self.policy.restrict(device, auth)?;
             if self.slot == Slot::Decrypt {
                 return if rsa {

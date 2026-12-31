@@ -22,7 +22,15 @@ use std::{
     time::Duration,
 };
 use tpm2_cli::TEARDOWN;
+use tpm2_crypto::TpmHash;
+use tpm2_protocol::data::Tpm2bAuth;
 use zeroize::{Zeroize, Zeroizing};
+
+#[derive(argh::FromArgValue)]
+enum ParentAuthFormat {
+    Text,
+    Hex,
+}
 
 #[derive(FromArgs)]
 #[argh(
@@ -49,6 +57,12 @@ struct Options {
         description = "TPMKey"
     )]
     authenticate: Option<PathBuf>,
+    /// run once at startup to read the storage parent password (default: empty)
+    #[argh(option, arg_name = "command")]
+    parent_auth_cmd: Option<tpm2_cli::SecretCommand>,
+    /// output format of --parent-auth-cmd: text (default) or hex
+    #[argh(option, arg_name = "format")]
+    parent_auth_format: Option<ParentAuthFormat>,
     /// local vpcd port (experimental; default: 35963)
     #[argh(option, default = "NonZeroU16::new(35963).unwrap()")]
     port: NonZeroU16,
@@ -83,6 +97,16 @@ struct Options {
 }
 
 impl Options {
+    fn parent_auth(&self) -> Result<Zeroizing<Tpm2bAuth>> {
+        let Some(command) = &self.parent_auth_cmd else {
+            return Ok(Zeroizing::default());
+        };
+        let hex = matches!(self.parent_auth_format, Some(ParentAuthFormat::Hex));
+        let value = command
+            .read(TpmHash::Sha256.size(), hex)
+            .context("reading storage parent password")?;
+        Ok(Zeroizing::new(Tpm2bAuth::try_from(value.as_slice())?))
+    }
     fn read_keys(&self) -> Result<[Option<Key>; 3]> {
         let certificate = self
             .certificate
@@ -142,10 +166,15 @@ fn run() -> Result<()> {
         println!("tpm2cd {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    ensure!(
+        opts.parent_auth_format.is_none() || opts.parent_auth_cmd.is_some(),
+        tpm2_cli::UsageError("--parent-auth-format requires --parent-auth-cmd")
+    );
     tpm2_cli::check_backend()?;
     tpm2_cli::log_builder().try_init()?;
     TEARDOWN.install()?;
     let keys = opts.read_keys()?;
+    let parent_auth = opts.parent_auth()?;
     #[cfg(unix)]
     let device = match opts.device.open("TPM2CD_DEVICE") {
         Ok(device) => device,
@@ -159,7 +188,7 @@ fn run() -> Result<()> {
     };
     #[cfg(windows)]
     let device = opts.device.open()?;
-    let mut card = Card::new(keys, device)?;
+    let mut card = Card::new(keys, device, parent_auth)?;
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, opts.port.get());
     let stream =
         TcpStream::connect(address).with_context(|| format!("connecting to vpcd on {address}"))?;

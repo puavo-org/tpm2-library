@@ -42,9 +42,17 @@ Each key must match a single-purpose version 4 subkey.
 Before opening the TPM, the daemon rejects duplicate slots and subkeys
 whose usage does not match the slot.
 .P
-Import the existing subkeys with
-.B tpm2sh import \-\-loadable \-\-lock \-\-subkey
-under the same persistent P-256 storage parent with empty authorization.
+All keys must use the same persistent P-256 storage parent with SHA-256
+as its Name algorithm and AES-128-CFB for wrapping.
+The
+.B ecc\-nist\-p256:sha256
+storage template supplies the required parameters and attributes.
+For provisioning, see the
+.B pin
+and
+.B import
+commands in
+.BR tpm2sh (1).
 .P
 Each SHA-256 policy must require the same initialized PIN_FAIL NV index
 through PolicySecret, then restrict the command with PolicyCommandCode.
@@ -69,6 +77,30 @@ Assign the encryption subkey to the decryption slot.
 .TP
 .BI "\-a, \-\-auth " key
 Select the authentication subkey.
+.TP
+.BI "\-\-parent\-auth\-cmd " command
+Run
+.I command
+once at startup to obtain the storage parent password.
+The daemon keeps the password in memory and uses a salted HMAC session
+each time it loads a subkey. The card client still supplies the PIN.
+Without this option, the daemon uses empty parent authorization.
+.IP
+Quote arguments as in a POSIX shell. The daemon does not invoke a shell.
+The command must exit successfully and write one line to standard output.
+Empty, all-zero or invalid output stops startup. The daemon never prompts
+for the password or reads it from standard input.
+.TP
+.BI "\-\-parent\-auth\-format " format
+Interpret the output of
+.B \-\-parent\-auth\-cmd
+as
+.B text
+(default) or hexadecimal byte pairs
+.RB ( hex ).
+The password may contain up to 32 bytes after decoding.
+This option requires
+.BR \-\-parent\-auth\-cmd .
 .TP
 .BI "\-\-port " port
 Connect to the experimental vpcd interface at 127.0.0.1 on this TCP port

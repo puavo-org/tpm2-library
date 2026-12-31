@@ -48,6 +48,11 @@ unless you supply `--passphrase-cmd`. The card policy requires no separate
 TPM key password. Use the same PIN index and storage parent for all
 subkeys on the card.
 
+For a password-protected parent, use the same helper for import and
+card startup. Add `--auth-cmd '81000001:hmac=pass show tpm/parent'` before
+`import` and `--parent-auth-cmd 'pass show tpm/parent'` to `tpm2cd`.
+The helper must print only the password.
+
 Unmount the backup and keep it offline. On Linux, follow the
 [isolated reader][reader] instructions to install `card.pgp` and `sign.tpm`
 and start `tpm2cd.service`. In the signing user's dedicated GnuPG home,
