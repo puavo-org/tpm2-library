@@ -63,6 +63,9 @@ struct Options {
     /// output format of --parent-auth-cmd: text (default) or hex
     #[argh(option, arg_name = "format")]
     parent_auth_format: Option<ParentAuthFormat>,
+    /// verify that the TPM can load each key, then exit without connecting to the reader
+    #[argh(switch)]
+    check: bool,
     /// local vpcd port (experimental; default: 35963)
     #[argh(option, default = "NonZeroU16::new(35963).unwrap()")]
     port: NonZeroU16,
@@ -189,6 +192,9 @@ fn run() -> Result<()> {
     #[cfg(windows)]
     let device = opts.device.open()?;
     let mut card = Card::new(keys, device, parent_auth)?;
+    if opts.check {
+        return Ok(());
+    }
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, opts.port.get());
     let stream =
         TcpStream::connect(address).with_context(|| format!("connecting to vpcd on {address}"))?;

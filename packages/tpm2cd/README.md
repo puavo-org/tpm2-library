@@ -30,13 +30,14 @@ Use a single-purpose v4 RSA or NIST P-256 subkey. Ed25519 and cv25519
 are not supported.
 
 ```sh
-cargo build -p tpm2sh
+cargo build -p tpm2sh -p tpm2cd
 gpg --show-keys --with-subkey-fingerprint card.pgp
-# Set SIGN_FPR to the full fingerprint of the [S] subkey, not the primary.
+# Set SIGN_FPR to the full fingerprint of the [S] subkey.
 target/debug/tpm2sh pin 81000001 01500041
 target/debug/tpm2sh import --loadable --lock --subkey "$SIGN_FPR" \
     --policy 'secret(01500041) and cc(sign)' \
     -I /media/backup/subkeys.pgp -O sign.tpm 81000001
+target/debug/tpm2cd --check card.pgp -s sign.tpm
 ```
 
 `tpm2sh pin` asks for the TPM owner authorization in hexadecimal. To use
@@ -48,8 +49,11 @@ unless you supply `--passphrase-cmd`. The card policy requires no separate
 TPM key password. Use the same PIN index and storage parent for all
 subkeys on the card.
 
-For a password-protected parent, use the same helper for import and
-card startup. Add `--auth-cmd '81000001:hmac=pass show tpm/parent'` before
+`tpm2cd --check` verifies that the key matches the certificate and that the
+TPM can load it. It requires neither a reader nor the card PIN.
+
+For a password-protected parent, use the same helper for import, `--check`
+and card startup. Add `--auth-cmd '81000001:hmac=pass show tpm/parent'` before
 `import` and `--parent-auth-cmd 'pass show tpm/parent'` to `tpm2cd`.
 The helper must print only the password.
 

@@ -102,6 +102,12 @@ The password may contain up to 32 bytes after decoding.
 This option requires
 .BR \-\-parent\-auth\-cmd .
 .TP
+.B \-\-check
+Run the startup checks and exit without connecting to the reader.
+Validate the certificate and key policies, check the storage parent and
+PIN index, and load and flush each key on the TPM.
+This does not verify the card PIN or perform a private-key operation.
+.TP
 .BI "\-\-port " port
 Connect to the experimental vpcd interface at 127.0.0.1 on this TCP port
 (default: 35963).
