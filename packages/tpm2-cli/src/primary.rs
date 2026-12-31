@@ -25,8 +25,9 @@ pub fn default_symmetric() -> TpmtSymDefObject {
 
 /// Returns the TCG H-2 ECC NIST P-256 storage primary template.
 ///
-/// `TPMKey` hierarchy parents are recreated from this template, which is also
-/// used by the kernel trusted-key backend.
+/// [`storage_primary_command`] uses this SHA-256 template with AES-128-CFB
+/// to recreate an ECC storage parent under a hierarchy. It does not describe
+/// the RSA primary selected by the `TPMKey` `rsaParent` flag.
 #[must_use]
 pub fn storage_primary_template() -> TpmtPublic {
     TpmtPublic {

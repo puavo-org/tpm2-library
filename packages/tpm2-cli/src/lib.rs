@@ -2,7 +2,37 @@
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 // Copyright (c) 2025 Opinsys Oy
 
-//! Application startup and TPM access shared by tpm2sh and tpm2cd.
+//! Application startup and TPM access shared by `tpm2sh` and `tpm2cd`.
+//!
+//! Use [`parse_cli`] at the process entry point. For an optional TPM target,
+//! use [`Device`] as the `argh` option type and `Device::default()` if omitted.
+//! [`Device::specified`] distinguishes an explicit choice from that default.
+//!
+//! ```no_run
+//! use tpm2_cli::{Device, check_backend};
+//!
+//! fn list_algorithms(target: Device) -> anyhow::Result<()> {
+//!     check_backend()?;
+//!     #[cfg(unix)]
+//!     let mut device = target.open("MY_APP_DEVICE")?;
+//!     #[cfg(windows)]
+//!     let mut device = target.open()?;
+//!
+//!     for property in device.fetch_algorithm_properties()? {
+//!         println!("{property:?}");
+//!     }
+//!     Ok(())
+//! }
+//! ```
+//!
+//! On Unix the argument to [`Device::open`] names an environment variable,
+//! not a device path. Only Linux supplies a default path. On Windows the
+//! argument-free method opens a local named pipe or TPM Base Services.
+//!
+//! Use [`read_secret`] for bounded input from a helper, stdin or a terminal.
+//! [`PinIndex::inspect`] distinguishes an absent PIN index from one that
+//! still needs its first write or has been written. The `openssl` feature
+//! enables the `openpgp` module for certificate and subkey selection.
 
 #![deny(clippy::all, clippy::pedantic)]
 
@@ -62,10 +92,10 @@ impl Teardown {
         &self.0
     }
 
-    /// Sets this flag on SIGINT, SIGTERM or SIGHUP.
+    /// Installs a process-wide handler that requests shutdown.
     ///
-    /// The handler runs on its own thread, so `serve` installs it only after
-    /// forking, before the child reports readiness.
+    /// On Unix it handles `SIGINT`, `SIGTERM` and `SIGHUP`. The handler runs
+    /// on its own thread, so a daemon should install it after forking.
     ///
     /// # Errors
     /// Returns an error if the process cannot install the handler.
@@ -108,7 +138,11 @@ pub fn report_error(err: &anyhow::Error) -> process::ExitCode {
     }
 }
 
-/// Parse process arguments, reporting usage errors without exposing secrets.
+/// Parse process arguments, exiting on help (status 0) or usage errors (2).
+///
+/// An empty argument vector exits with status 1. Parse diagnostics redact
+/// values for specific options used by `tpm2sh` and `tpm2cd`. Do not pass
+/// secrets on the command line; use [`read_secret`] instead.
 #[must_use]
 pub fn parse_cli<T: FromArgs>() -> T {
     let mut args = std::env::args_os();
