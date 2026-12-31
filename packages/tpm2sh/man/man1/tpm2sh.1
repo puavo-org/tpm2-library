@@ -333,6 +333,23 @@ Set a strong TPM owner authorization first and keep it separate from the
 card and PIN.
 The TPM must support PIN_FAIL and salted sessions.
 .IP
+The parent must use SHA-256 as its Name algorithm, AES-128-CFB for
+wrapping and TPM_ALG_NULL for both the ECC scheme and the KDF.
+The required attributes are
+.BR fixedTPM ,
+.BR fixedParent ,
+.BR sensitiveDataOrigin ,
+.BR restricted ,
+.B decrypt
+and
+.BR userWithAuth .
+To create a compatible parent, use
+.B create\-primary
+with the
+.B ecc\-nist\-p256:sha256
+storage template, then make the key persistent with
+.BR evict .
+.IP
 For provisioning and unblocking, enter the owner authorization in
 hexadecimal at the terminal or specify
 .BI "\-\-auth\-cmd owner:hmac=" command

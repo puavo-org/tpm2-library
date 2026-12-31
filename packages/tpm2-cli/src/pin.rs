@@ -10,7 +10,7 @@ use tpm2_protocol::{
     basic::TpmHandle,
     data::{
         Tpm2bName, Tpm2bNvPublic, TpmAlgId, TpmCc, TpmHt, TpmPt, TpmaNv, TpmaObject,
-        TpmsNvPinCounterParameters, TpmsNvPublic, TpmtPublic,
+        TpmsNvPinCounterParameters, TpmsNvPublic, TpmtPublic, TpmuPublicParms,
     },
     frame::{
         TpmNvReadCommand, TpmNvReadResponse, TpmPolicyCommandCodeCommand,
@@ -53,18 +53,48 @@ impl PinIndex {
             "expected a persistent parent"
         );
         let (parent, name) = device.read_public(handle)?;
-        let required = TpmaObject::FIXED_TPM
-            | TpmaObject::FIXED_PARENT
-            | TpmaObject::SENSITIVE_DATA_ORIGIN
-            | TpmaObject::RESTRICTED
-            | TpmaObject::DECRYPT
-            | TpmaObject::USER_WITH_AUTH;
         ensure!(
-            tpm_make_name(&parent)? == name
-                && parent.object_attributes.contains(required)
-                && parent.name_alg == TpmAlgId::Sha256
-                && parent.parameters == crate::storage_primary_template().parameters,
-            "expected a persistent P-256 storage parent"
+            tpm_make_name(&parent)? == name,
+            "storage parent {handle:08x} Name does not match its public area"
+        );
+        for (attribute, label) in [
+            (TpmaObject::FIXED_TPM, "fixedTPM"),
+            (TpmaObject::FIXED_PARENT, "fixedParent"),
+            (TpmaObject::SENSITIVE_DATA_ORIGIN, "sensitiveDataOrigin"),
+            (TpmaObject::RESTRICTED, "restricted"),
+            (TpmaObject::DECRYPT, "decrypt"),
+            (TpmaObject::USER_WITH_AUTH, "userWithAuth"),
+        ] {
+            ensure!(
+                parent.object_attributes.contains(attribute),
+                "storage parent {handle:08x} is missing the {label} attribute"
+            );
+        }
+        ensure!(
+            parent.name_alg == TpmAlgId::Sha256,
+            "storage parent {handle:08x} must use SHA-256 as its Name algorithm"
+        );
+        let (TpmuPublicParms::Ecc(ecc), TpmuPublicParms::Ecc(expected)) = (
+            parent.parameters,
+            crate::storage_primary_template().parameters,
+        ) else {
+            anyhow::bail!("storage parent {handle:08x} must be a P-256 ECC key");
+        };
+        ensure!(
+            ecc.curve_id == expected.curve_id,
+            "storage parent {handle:08x} must use the P-256 curve"
+        );
+        ensure!(
+            ecc.symmetric == expected.symmetric,
+            "storage parent {handle:08x} must use AES-128-CFB"
+        );
+        ensure!(
+            ecc.scheme == expected.scheme,
+            "storage parent {handle:08x} must have a null ECC scheme"
+        );
+        ensure!(
+            ecc.kdf == expected.kdf,
+            "storage parent {handle:08x} must have a null KDF"
         );
         Ok(parent)
     }

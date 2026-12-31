@@ -20,10 +20,14 @@ Use a GnuPG `--export-secret-subkeys` backup and the matching public
 certificate (`gpg --export`). On the target machine, boot a trusted offline
 environment. The importer sees the private subkeys in memory.
 
-This example uses GnuPG as the card client. It assumes a protected TPM
-owner hierarchy, a persistent P-256 storage parent at `81000001` and an
-unused PIN index. Use a single-purpose v4 RSA or NIST P-256 subkey.
-Ed25519 and cv25519 are not supported.
+This GnuPG example assumes a protected TPM owner hierarchy, an unused PIN
+index and a persistent P-256 storage parent at `81000001` with empty
+authorization. The `ecc-nist-p256:sha256` template for `tpm2sh create-primary`
+supplies the required attributes, SHA-256 Name algorithm and AES-128-CFB
+wrapping.
+
+Use a single-purpose v4 RSA or NIST P-256 subkey. Ed25519 and cv25519
+are not supported.
 
 ```sh
 cargo build -p tpm2sh
