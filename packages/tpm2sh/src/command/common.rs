@@ -241,6 +241,9 @@ impl HandleAuth {
         }
         Ok(())
     }
+    pub(super) fn is_owner_hmac(&self) -> bool {
+        self.handle.value() == TpmRh::Owner.value() && self.hmac
+    }
 
     pub(super) fn read_value(&self) -> Result<Tpm2bAuth> {
         let bytes = self.command.read(MAX_DIGEST_SIZE, self.hex)?;

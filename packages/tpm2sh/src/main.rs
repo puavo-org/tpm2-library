@@ -122,18 +122,20 @@ fn execute_cli(cli: TopLevel) -> Result<()> {
     if task.is_local() {
         return run_task(task, None, None, HashMap::new(), &mut stdout, is_tty);
     }
-    let prepared;
-    let task: &dyn Task = if let cli::Command::Import(import) = command {
-        prepared = import.prepare()?;
-        &prepared
-    } else {
-        task
+    let prepared_import;
+    let prepared_pin;
+    let (task, entries): (&dyn Task, _) = match command {
+        cli::Command::Import(import) => {
+            prepared_import = import.prepare()?;
+            (&prepared_import, cli.auth)
+        }
+        cli::Command::Pin(pin) => {
+            prepared_pin = pin.prepare(&cli.auth)?;
+            (&prepared_pin, Vec::new())
+        }
+        _ => (task, cli.auth),
     };
-    ensure!(
-        cli.auth.is_empty() || !matches!(command, cli::Command::Pin(_)),
-        UsageError("pin does not accept --auth-cmd")
-    );
-    let auth = build_auth_map(cli.auth)?;
+    let auth = build_auth_map(entries)?;
     let vtpm_dir = cli.vtpm.or_else(|| env_path("TPM2SH_VTPM"));
     if matches!(command, cli::Command::Pin(_)) {
         ensure!(

@@ -35,8 +35,9 @@ target/debug/tpm2sh import --loadable --lock --subkey "$SIGN_FPR" \
     -I /media/backup/subkeys.pgp -O sign.tpm 81000001
 ```
 
-`tpm2sh pin` asks for the TPM owner authorization, then for a new card
-PIN and confirmation. Use that PIN when the card client prompts you.
+`tpm2sh pin` asks for the TPM owner authorization in hexadecimal. To use
+a password manager instead, add `--auth-cmd 'owner:hmac=pass show tpm/owner'`
+before `pin`. Enter and confirm the card PIN at the terminal.
 
 For an encrypted subkey, `tpm2sh import` asks for the backup passphrase
 unless you supply `--passphrase-cmd`. The card policy requires no separate

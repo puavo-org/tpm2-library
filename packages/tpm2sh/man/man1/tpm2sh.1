@@ -70,7 +70,8 @@ Use
 The command supplies a password unless
 .B :hmac
 selects a SHA-256 HMAC session, which requires a nonzero value.
-The session is unsalted.
+The session is unsalted except for
+.BR pin .
 Add
 .B :hex
 to decode hexadecimal output.
@@ -330,14 +331,32 @@ By default, define a PIN_FAIL NV index with three attempts for
 Use a persistent P-256 storage parent and a previously unused NV index.
 Set a strong TPM owner authorization first and keep it separate from the
 card and PIN.
-The command prompts on the controlling terminal for the hexadecimal owner
-authorization and a new PIN of 8 to 32 printable ASCII characters.
 The TPM must support PIN_FAIL and salted sessions.
+.IP
+For provisioning and unblocking, enter the owner authorization in
+hexadecimal at the terminal or specify
+.BI "\-\-auth\-cmd owner:hmac=" command
+before
+.BR pin .
+Use
+.B owner:hmac:hex
+for hexadecimal output.
+The command runs once after the parent and index checks.
+If it fails, the operation stops without prompting.
+Both methods use a salted HMAC session.
+.B pin
+rejects other authorization sources, including
+.BR TPM2SH_AUTH .
+.IP
+When provisioning, enter and confirm a new PIN of 8 to 32 printable
+ASCII characters on the controlling terminal.
 .IP
 With
 .BR \-\-status ,
 show how many attempts remain and whether the PIN is blocked.
-This query does not prompt or change the counter.
+This query rejects
+.BR \-\-auth\-cmd ,
+does not prompt and does not change the counter.
 A successful query exits with status 0 even if the PIN is blocked.
 .IP
 With

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-use super::common::Password;
+use super::common::{HandleAuth, Password};
 use crate::{
-    cli::Task,
+    cli::{Task, UsageError},
     error::device_err,
     handle::{NvIndex, PersistentHandle},
     task::TaskContext,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use argh::FromArgs;
 use tpm2_cli::{PinIndex, PinIndexState};
 use tpm2_device::{TpmDevice, TpmHmacAuth, TpmHmacSession, TpmSession};
@@ -25,6 +25,9 @@ use tpm2_protocol::{
     subcommand,
     name = "pin",
     usage = "[--status | --unblock] [--] <parent> <index>",
+    note = "For provisioning or --unblock, enter the owner authorization in hex or\n\
+            specify --auth-cmd 'owner:hmac=command' before pin. Use owner:hmac:hex\n\
+            for hexadecimal output.",
     help_triggers("-h", "--help", "help")
 )]
 pub struct Pin {
@@ -45,6 +48,11 @@ pub struct Pin {
     unblock: bool,
 }
 
+pub(crate) struct PreparedPin<'a> {
+    options: &'a Pin,
+    owner: Option<&'a HandleAuth>,
+}
+
 enum CounterWrite {
     Provision(Tpm2bAuth),
     Unblock(Tpm2bName),
@@ -63,34 +71,46 @@ impl Task for Pin {
         &self,
         context: &mut TaskContext,
         writer: &mut dyn std::io::Write,
+        is_tty: bool,
+    ) -> Result<()> {
+        self.prepare(&[])?.run(context, writer, is_tty)
+    }
+}
+
+impl Task for PreparedPin<'_> {
+    fn run(
+        &self,
+        context: &mut TaskContext,
+        writer: &mut dyn std::io::Write,
         _is_tty: bool,
     ) -> Result<()> {
         let (device, _) = context.parts()?;
-        let parent = self.parent.into();
-        let index = self.index.into();
+        let options = self.options;
+        let parent = options.parent.into();
+        let index = options.index.into();
         let public = PinIndex::storage_parent(device, parent)?;
         let existing = match PinIndex::inspect(device, index)? {
             PinIndexState::Undefined => {
                 ensure!(
-                    !self.status && !self.unblock,
+                    !options.status && !options.unblock,
                     "NV index {index:08x} is not defined"
                 );
                 None
             }
             PinIndexState::Unwritten(name) => {
                 ensure!(
-                    self.unblock,
+                    options.unblock,
                     "incomplete PIN provisioning for NV index {index:08x}; use pin --unblock"
                 );
                 Some(name)
             }
             PinIndexState::Written(pin) => {
                 ensure!(
-                    self.status || self.unblock,
+                    options.status || options.unblock,
                     "NV index {index:08x} already defined"
                 );
                 let remaining = pin.remaining(device, parent, &public)?;
-                if self.status {
+                if options.status {
                     let blocked = if remaining == 0 { "yes" } else { "no" };
                     writeln!(writer, "remaining: {remaining}")?;
                     writeln!(writer, "blocked: {blocked}")?;
@@ -100,14 +120,17 @@ impl Task for Pin {
             }
         };
 
-        let owner_auth = prompt_owner()?;
+        let owner_auth = match self.owner {
+            Some(source) => source.read_value().context("reading owner authorization")?,
+            None => prompt_owner()?,
+        };
         let write = match existing {
             Some(name) => CounterWrite::Unblock(name),
             None => CounterWrite::Provision(prompt_pin()?),
         };
         let mut session =
             TpmHmacSession::open_salted(device, parent, &public).map_err(device_err)?;
-        let result = self.write_counter(device, &mut session, &owner_auth, write);
+        let result = options.write_counter(device, &mut session, &owner_auth, write);
         let flushed = session.flush(device).map_err(device_err);
         if result.is_err()
             && let Err(err) = &flushed
@@ -125,6 +148,24 @@ impl Task for Pin {
 }
 
 impl Pin {
+    pub(crate) fn prepare<'a>(&'a self, auth: &'a [HandleAuth]) -> Result<PreparedPin<'a>> {
+        ensure!(
+            !self.status || auth.is_empty(),
+            UsageError("pin --status does not accept --auth-cmd")
+        );
+        let owner = match auth {
+            [] => None,
+            [entry] if entry.is_owner_hmac() => Some(entry),
+            _ => bail!(UsageError(
+                "pin accepts one --auth-cmd with owner:hmac or owner:hmac:hex"
+            )),
+        };
+        Ok(PreparedPin {
+            options: self,
+            owner,
+        })
+    }
+
     fn write_counter(
         &self,
         device: &mut TpmDevice,
