@@ -144,7 +144,7 @@ impl TpmHasher {
 }
 
 impl TpmHash {
-    /// Returns the size of the digest.
+    /// Returns the digest length in bytes, including for SHAKE selectors.
     #[must_use]
     pub fn size(&self) -> usize {
         self.xof_size()
@@ -187,7 +187,8 @@ impl TpmHash {
     ///
     /// # Errors
     ///
-    /// Returns [`TpmCryptoError::Openssl`] if libcrypto cannot start the digest.
+    /// Returns [`TpmCryptoError::InvalidMessageDigestNid`] if the digest is
+    /// unavailable or [`TpmCryptoError::Openssl`] if initialization fails.
     pub fn hasher(self) -> Result<TpmHasher, TpmCryptoError> {
         let mut context = MdCtx::new()?;
         context.digest_init(self.md()?)?;
@@ -237,6 +238,8 @@ impl TpmHash {
     ///
     /// Returns [`BufferTooSmall`](crate::TpmCryptoError::BufferTooSmall) when
     /// `output` is too small for the digest.
+    /// Returns [`TpmCryptoError::InvalidMessageDigestNid`] if the digest is
+    /// unavailable.
     /// Returns [`Openssl`](crate::TpmCryptoError::Openssl) when libcrypto fails.
     pub fn digest_into(
         &self,
@@ -294,7 +297,8 @@ impl TpmHash {
         Ok(signer.sign(&mut output[..len])?)
     }
 
-    /// Verifies an HMAC signature over a series of data chunks.
+    /// Checks the full HMAC tag over the concatenated chunks. A truncated
+    /// tag fails even if its bytes match the start of the expected tag.
     ///
     /// # Errors
     ///
@@ -356,7 +360,8 @@ impl TpmHash {
         Ok(key_stream)
     }
 
-    /// Implements `KDFa` into `output`.
+    /// Derives `key_bits` of material with `KDFa`, rounded up to whole bytes.
+    /// A zero byte terminates `label` unless it already ends in zero.
     ///
     /// Returns the number of bytes written to `output`.
     /// On error, any prefix written by this call is zeroized; the rest of
@@ -443,7 +448,9 @@ impl TpmHash {
         Ok(key_stream)
     }
 
-    /// Implements `KDFe` into `output`.
+    /// Derives `key_bits` of material with `KDFe`, clearing unused high bits
+    /// in the first byte. A zero byte terminates `label` unless it already
+    /// ends in zero.
     ///
     /// Returns the number of bytes written to `output`.
     /// On error, any prefix written by this call is zeroized; the rest of

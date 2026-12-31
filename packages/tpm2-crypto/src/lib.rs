@@ -2,7 +2,11 @@
 // Copyright (c) 2025 Opinsys Oy
 // Copyright (c) 2024-2025 Jarkko Sakkinen
 
-//! Compute TPM 2.0 Names, digests, HMACs and derived keys with OpenSSL or AWS-LC.
+//! Compute TPM 2.0 Names, digests, HMACs and keys with OpenSSL or AWS-LC.
+//!
+//! Select exactly one Cargo feature: `openssl` (default), `aws-lc` or
+//! `aws-lc-fips`. Disable defaults on other TPM dependencies when switching
+//! backends. Only `openssl` exposes `TpmHash::Sm3_256`.
 //!
 //! # Digests
 //!
@@ -32,7 +36,8 @@
 //! [`TpmPublicArea::name`] prepends the two-byte `nameAlg` to the hash of
 //! the marshaled `TPMT_PUBLIC` or `TPMS_NV_PUBLIC`, excluding the size prefix.
 //! A SHA-256 Name is 34 bytes. Compare the Name of a loaded object with a
-//! trusted value before authorizing it, because a reload may reassign its handle.
+//! trusted value before authorizing it: reloading can change its handle.
+//!
 //! [`TpmPublicTemplate`] describes a public area for creation or import. A
 //! creation template lacks the generated public key, so compute the Name from
 //! the public area that the TPM returns.
@@ -40,7 +45,9 @@
 //! # HMACs and key derivation
 //!
 //! [`TpmHash::hmac_into`] writes a tag to a caller buffer and
-//! [`TpmHash::hmac_verify`] compares one in constant time.
+//! [`TpmHash::hmac_verify`] requires a full-length tag and compares tags of
+//! equal length in constant time.
+//!
 //! [`TpmHash::kdfa_into`] and [`TpmHash::kdfe_into`] take the key size in bits
 //! and return the number of bytes written. A 16-byte AES key and a 16-byte
 //! initialization vector take 256 bits. `KDFa` requires a nonempty HMAC key.
@@ -72,7 +79,7 @@ use tpm2_protocol::{
     data::{Tpm2bName, TpmAlgId, TpmsNvPublic, TpmtPublic},
 };
 
-/// `KDFa` label for the outer wrapping seed of a duplication.
+/// `KDFe` label for deriving the duplication seed with an ECC parent.
 pub const KDF_LABEL_DUPLICATE: &[u8] = b"DUPLICATE";
 
 /// `KDFa` label for the HMAC integrity key protecting a duplication blob.
@@ -95,7 +102,8 @@ where
     ///
     /// # Errors
     ///
-    /// Returns [`Openssl`](crate::TpmCryptoError::Openssl) when libcrypto fails.
+    /// Returns an error if libcrypto cannot decode the requested key type or
+    /// the key components cannot be represented by this implementation.
     fn from_der(bytes: &[u8]) -> Result<(Self, Self::Sensitive), TpmCryptoError>;
 
     /// Builds the public area using the template's object attributes,
@@ -106,9 +114,9 @@ where
     ///
     /// # Errors
     ///
-    /// Returns [`TpmCryptoError::Marshal`] or [`TpmCryptoError::Unmarshal`]
-    /// if a TPM value cannot be encoded or decoded, or
-    /// [`TpmCryptoError::Openssl`] if a cryptographic operation fails.
+    /// Returns an error if the algorithm is unsupported, the TPM values cannot
+    /// be encoded or the cryptographic operation fails. RSA-OAEP requires a
+    /// fixed-output digest.
     fn to_seed(
         &self,
         name_alg: TpmHash,
