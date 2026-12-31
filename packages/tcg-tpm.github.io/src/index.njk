@@ -1,6 +1,6 @@
 ---
 layout: page.njk
-title: TPM 2.0 Library
+title: TCG-TPM Rust crates
 description: Defining Trusted Computing Group's (TCG) specifications in software.
 ---
 <header class="intro">
@@ -12,12 +12,19 @@ description: Defining Trusted Computing Group's (TCG) specifications in software
     <h2>Tools</h2>
     <h3><a href="tpm2sh.1.html">tpm2sh(1)</a></h3>
     <p>TPM 2.0 command-line interface</p>
+    <p><a href="{{ repo }}/tree/main/packages/tpm2sh">Get started</a></p>
     <h3><a href="tpm2cd.1.html">tpm2cd(1)</a></h3>
     <p>TPM-backed virtual OpenPGP card</p>
+    <p><a href="{{ repo }}/tree/main/packages/tpm2cd">Set up a card</a></p>
   </section>
   <section id="libraries">
-    <h2>Libraries</h2>
+    <h2>Libraries and guides</h2>
     <p><a href="{{ repo }}#libraries">Crate index</a></p>
+    <p><a href="{{ repo }}#machine-bound-keys">Machine-bound keys</a></p>
+    <p><a href="{{ repo }}#delegating-policy-approval">Policy approval</a></p>
+    <p><a href="{{ repo }}/tree/main/packages/tpm2sh/examples/signed-policy"
+      >Approve a new boot state</a></p>
   </section>
 </div>
-<p><a href="{{ repo }}#build">Build from source</a></p>
+<p><a href="{{ repo }}/releases">Downloads</a> ·
+  <a href="{{ repo }}#build">Build from source</a></p>

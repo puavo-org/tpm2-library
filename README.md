@@ -1,44 +1,100 @@
-# TPM 2.0 library crates
+# TCG-TPM Rust crates
 
-Rust libraries and tools for the Trusted Platform Module (TPM) 2.0.
+Use a Trusted Platform Module (TPM) 2.0 to keep a signing key on one
+workstation or to release a secret only after an approved boot. The
+[Rust crates](#libraries) implement the wire protocol, command execution,
+authorization policies and key formats used by two tools:
 
-- [tpm2sh](packages/tpm2sh) manages TPM keys, seals data and runs a software
-  TPM ([manual][sh]).
-- [tpm2cd](packages/tpm2cd) presents TPM-backed OpenPGP subkeys as a read-only
-  smart card through a virtual PC/SC reader ([manual][cd]).
+- [tpm2sh](packages/tpm2sh) manages keys, seals data, verifies attestation
+  evidence and runs a software TPM. See [tpm2sh(1)][sh].
+- [tpm2cd](packages/tpm2cd) presents TPM-backed OpenPGP subkeys to clients
+  such as GnuPG through a virtual PC/SC reader. See [tpm2cd(1)][cd].
 
-Download binaries from [Releases] or [build from source](#build).
-Run `tpm2sh --help` to list commands or `tpm2cd --help` for card options.
+## Get started
 
-With access to a TPM, run `tpm2sh read` to list objects, sessions and
-non-volatile indices. To provision a signing subkey, follow the
-[card setup guide][card].
+[Download a release][Releases] or [build from source](#build). To check
+the installation without a TPM, decode a TPM return code:
+
+```sh
+tpm2sh return-code 0x101
+```
+
+The command prints `TPM_RC_FAILURE` and exits successfully. With a TPM,
+run `tpm2sh read` to list objects, sessions and nonvolatile indices.
+See [tpm2sh(1)][sh] for device selection and platform defaults.
+
+- [Provision a signing subkey][card] and verify it before starting a reader.
+- [Approve a new boot state][signed] without unsealing the secret.
+- [Check a remote TPM][attestation] with the client and verifier scripts.
+- [Run a software TPM][finineon] with a test manufacturer certificate.
 
 ## Machine-bound keys
 
-With `tpm2cd`, you can sign on a workstation without attaching a token.
-The imported copy of your OpenPGP subkey requires a storage parent fixed
-to that workstation's TPM. The original backup remains usable. The
-[card policy][cd] requires a PIN and restricts each key to one TPM command.
+Use `tpm2cd` with a different signing subkey on each workstation. The
+imported subkey requires a storage parent fixed to that TPM. Copying the
+TPMKey file to another machine does not transfer the key. Keep the OpenPGP
+backup offline: anyone who can use it can import a separate copy without
+the workstation's policy.
 
-For sealed data, an organization can delegate approval of new boot states
-to a policy signer. After a kernel update, the signer can use
-`tpm2sh seal --approve` to append a signed branch for the new boot
-measurements without resealing the data. See “Signed branches” and
-“Kernel trusted keys” in [tpm2sh(1)][sh].
+The card requires fresh PIN verification for each private-key operation.
+Each subkey's policy also limits it to one TPM command. Knowing a PIN
+does not prove that someone is at the keyboard or that they intended to
+sign a particular message. A token's touch sensor can establish physical
+presence without identifying who touched it. The card does not provide
+that touch check. Device-bound FIDO2 support is planned.
+
+## Delegating policy approval
+
+An update can change a platform configuration register (PCR) that
+protects a disk key. If the key was sealed with `TPM2_PolicyAuthorize`,
+the designated signer can approve another policy branch for the new
+boot state. The TPM checks the branch against its current state and
+the signer's approval. The sealed object stays the same.
+
+`tpm2sh seal --approve` adds a signed branch to the TPMKey file offline.
+The old branch remains valid. At boot, the client can replay the embedded
+policy without contacting the signer. On Linux, `tpm2sh load --kernel`
+requires a kernel that can replay the policy. See “Kernel trusted keys”
+in [tpm2sh(1)][sh].
+
+### What a signing service could enforce
+
+These are possible uses of a signing service. `tpm2cd` currently accepts
+only the PIN and command policy described above.
+
+- **Enrollment.** An organization could provision a distinct key per
+  enrolled workstation and require approval for its use. A signer could
+  check evidence of that workstation's identity and network presence
+  before approving a machine-specific policy. A saved approval alone
+  says nothing about whether the workstation is still on that network.
+- **Presence.** A separate device could require a touch before
+  approving a specific request. On platforms that expose a physical
+  presence signal to the TPM, a daemon could handle platform-specific
+  steps for `TPM2_PolicyPhysicalPresence`. The TPM requires the signal
+  at authorization time; a daemon cannot substitute a PIN for it.
+- **Lifetime.** A signer could renew approval for a long-lived key
+  without replacing it, or approve a disposable key for one job.
+  `TPM2_PolicyCounterTimer` can check a window on the TPM clock when a
+  branch runs. That check does not erase the key or set a wall-clock
+  expiry. A separate form, introduced in version 1.83 of the TPM
+  specification, can limit the policy session's lifetime by comparing
+  the `Time` field rather than `Clock` (Part 3, section 23.10).
+
+See the [TCG specification][tcg], Part 1 (authorization policies) and
+Part 3 (policy commands), for the underlying TPM checks.
 
 ## Libraries
 
-| Crate                  | Interface                                           |
-| ---------------------- | --------------------------------------------------- |
-| [tpm2-protocol]        | Borrowed wire views and fixed-capacity TPM types    |
-| [tpm2-device]          | Transports, command execution, and sessions         |
-| [tpm2-service]         | TPM command dispatch, locality, and host reset      |
-| [tpm2-crypto]          | Names, hashes, HMACs, key derivation, and templates |
-| [tpm2-policy-language] | Policy expressions, command lists, and digests      |
-| [tpm2-tpmkey]          | PEM and DER encodings of ASN.1 TPMKey files         |
-| [tpm2-vtpm]            | Virtual handles for saved object contexts           |
-| [tpm2_cli]             | Argument parsing, logging, signals and TPM access   |
+| Crate                  | Purpose                                            |
+| ---------------------- | -------------------------------------------------- |
+| [tpm2-protocol]        | Encode TPM types and parse commands and responses. |
+| [tpm2-device]          | Send commands and manage authorization sessions.   |
+| [tpm2-service]         | Dispatch commands to a software TPM.               |
+| [tpm2-crypto]          | Compute Names, hashes, HMACs and derived keys.     |
+| [tpm2-policy-language] | Compile expressions into commands and digests.     |
+| [tpm2-tpmkey]          | Read and write TPMKey files in PEM or DER.         |
+| [tpm2-vtpm]            | Map virtual handles to saved object contexts.      |
+| [tpm2_cli]             | Share CLI parsing and TPM access between tools.    |
 
 Selected workspace dependencies (dependent → dependency):
 
@@ -66,44 +122,55 @@ flowchart TB
 
 ## Build
 
-Install Rust 1.95 or later, `pkg-config`, `libclang` and the OpenSSL development
-files. On Linux, `tpm2sh` also requires development files for shared libcurl
-built with OpenSSL.
+Install Rust 1.95 or later, a C toolchain, Make, `pkg-config`, `libclang`
+and the OpenSSL development files. On Linux, install the development
+files for the shared, OpenSSL-backed libcurl as well.
 
-Run `make` to build the workspace and `make install` to install both tools
-and their manuals. See `make help` for the target list.
+```sh
+make
+target/debug/tpm2sh --help
+target/debug/tpm2cd --help
+cargo doc --workspace --no-deps
+```
 
-Build the API documentation with `cargo doc --workspace --no-deps`.
+Run `make install` to build release binaries and install both tools and
+their manuals under `/usr/local`. To install for one user instead, run
+`make install PREFIX="$HOME/.local"`. Run `make help` to list targets.
 
-`tpm2cd` and OpenPGP import in `tpm2sh` require the default OpenSSL backend.
-On Linux, build `tpm2sh` with `--no-default-features --features aws-lc`
-to use AWS-LC for TPM operations. Select `aws-lc-fips` for FIPS mode.
-Neither AWS-LC build supports SM2, SM3, P-192 or Brainpool.
+### Crypto backends
 
-On Linux, `tpm2sh` HTTPS in FIPS mode requires libcurl 8.14 or later with
-OpenSSL 3 and a configured FIPS provider. FIPS mode does not certify
-`tpm2sh`.
+Keep the default OpenSSL backend for `tpm2cd` and OpenPGP import in
+`tpm2sh`. To build just `tpm2sh` on Linux with AWS-LC for TPM operations:
+
+```sh
+cargo build -p tpm2sh --no-default-features --features aws-lc
+```
+
+Use `aws-lc-fips` instead of `aws-lc` for FIPS mode. Both omit SM2, SM3,
+P-192 and Brainpool. The Linux HTTPS client still uses libcurl. In FIPS
+mode it requires libcurl 8.14 or later with OpenSSL 3 and a configured
+FIPS provider. Selecting this mode does not certify `tpm2sh`.
 
 ## Release packages
 
-From a clean checkout, `make package` builds Linux and Windows packages for
-x64 and ARM64, and the macOS ARM64 archive on Apple Silicon. Linux packages
-require Docker BuildKit or Apple `container` to build and glibc 2.36 or
-later to run. The macOS build uses OpenSSL 3 from `OPENSSL_DIR` or Homebrew.
+Linux releases provide separate AppImages for each tool on x64 and
+ARM64. The Windows ZIP archives (x64 and ARM64) and macOS archive
+(Apple Silicon) contain both tools. See the [installation instructions]
+for checksums and runtime requirements.
 
-From a clean checkout of `main`, `make release VERSION=X.Y.Z` bumps the
-workspace version if needed, runs validation and signs a local tag.
-
-By default, `make publish` requires packages for all release platforms.
-When publishing from Linux, copy the macOS archive and its `.sha256` and
-`.commit` files from the same commit to `target/artifacts/`. Follow the
-[site publishing reference] for deployment and recovery.
+Maintainers: see [packaging and publishing][site publishing reference]
+for the build hosts, signed tag, release assets and website deployment.
 
 ## Contributing
 
-Run `make ci` before submitting a [pull request][prs]. Sign off commits.
-Test through the client. Only doctests and the `tpm2-protocol` wire model
-suite may call library functions directly.
+Run `make check` for a build and Clippy. Run `make ci` before submitting
+a [pull request][prs]. It checks the website and manuals, runs software
+TPM selftests and builds and tests the API documentation across all
+three crypto backends. On macOS, the Linux checks use Apple `container`
+by default.
+
+Sign off commits. Test through the client. Only doctests and the
+`tpm2-protocol` wire model suite may call library functions directly.
 
 Send questions to [tpm-protocol@lists.linux.dev][list]
 ([subscribe], [unsubscribe]).
@@ -121,6 +188,11 @@ Send questions to [tpm-protocol@lists.linux.dev][list]
 [tpm2-tpmkey]: packages/tpm2-tpmkey
 [tpm2-vtpm]: packages/tpm2-vtpm
 [tpm2_cli]: packages/tpm2-cli
+[installation instructions]: packages/tpm2sh/README.md#installation
+[signed]: packages/tpm2sh/examples/signed-policy
+[attestation]: packages/tpm2sh/examples/attestation
+[finineon]: packages/tpm2sh/examples/finineon
+[tcg]: https://trustedcomputinggroup.org/resource/tpm-library-specification/
 [cd]: packages/tpm2cd/man/man1/tpm2cd.1
 [card]: packages/tpm2cd/README.md#provision-a-signing-subkey
 [sh]: packages/tpm2sh/man/man1/tpm2sh.1
