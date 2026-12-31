@@ -1,9 +1,10 @@
 .TH TPM2CD 1 "2026-12-31" "tpm2cd 1.10.2" "User Commands"
 .SH NAME
-tpm2cd \- present TPM-backed OpenPGP subkeys as a virtual smart card
+tpm2cd \- serve a TPM-backed OpenPGP card or experimental FIDO2 discovery
 .SH SYNOPSIS
 .SY tpm2cd
 .RI [ options ]
+.RB [ \-\-fido2 ]
 .B \-\-openpgp
 .I certificate
 .RB ( \-s
@@ -14,9 +15,29 @@ tpm2cd \- present TPM-backed OpenPGP subkeys as a virtual smart card
 .IR key )...
 .YS
 .SY tpm2cd
+.RB [ \-\-check ]
+.B \-\-fido2
+.YS
+.SY tpm2cd
 .RB ( \-h " | " \-\-help " | " help " | " \-V " | " \-\-version )
 .YS
 .SH DESCRIPTION
+Select at least one application with
+.B \-\-openpgp
+or
+.BR \-\-fido2 .
+If both are selected, they run concurrently in the same process.
+A failure in either application or a reader disconnect stops both.
+.SS FIDO2 discovery (Linux only)
+Unless
+.B \-\-check
+is specified, the daemon registers a virtual HID device through
+.IR /dev/uhid .
+This experimental interface supports only INIT, PING and authenticatorGetInfo.
+It cannot create or use credentials, handle PINs, serve U2F requests,
+verify user presence or sign.
+FIDO2 alone requires neither a TPM nor a reader.
+.SS OpenPGP card
 .B tpm2cd
 presents a read-only OpenPGP card with signing, decryption and authentication
 slots. Specify at least one slot and at most one key per slot.
@@ -121,6 +142,7 @@ for signing or authentication, or
 for decryption.
 Changing the policy requires reimporting the original subkey.
 .SH OPTIONS
+.SS Application selection and checks
 .TP
 .BI "\-\-openpgp " certificate
 Serve the OpenPGP card using the specified public certificate.
@@ -129,6 +151,21 @@ Specify at least one of
 .B \-e
 or
 .BR \-a .
+.TP
+.B \-\-fido2
+Enable experimental FIDO2 discovery over UHID (Linux only).
+.TP
+.B \-\-check
+Check the selected applications and exit.
+For FIDO2, open
+.I /dev/uhid
+for reading and writing without registering a device.
+For OpenPGP, run the startup checks against the TPM without connecting
+to a reader. The daemon does not verify the PIN, consume a retry or
+perform a private-key operation. A blocked PIN alone does not cause failure.
+.SS OpenPGP options
+The following options require
+.BR \-\-openpgp .
 .TP
 .BI "\-s, \-\-sign " key
 Use a signing-only subkey for RSASSA or ECDSA with SHA-256.
@@ -148,11 +185,6 @@ for P-256 ECDH.
 Use an authentication-only subkey for internal authentication.
 Like signing, this uses RSASSA or ECDSA with SHA-256 and requires
 .BR cc(sign) .
-.TP
-.B \-\-check
-Exit after the startup checks, without connecting to a reader.
-This requires a TPM but does not verify the PIN, consume a retry or
-perform a private-key operation. A blocked PIN alone does not cause failure.
 .TP
 .BI "\-\-parent\-auth\-cmd " command
 Run
@@ -204,6 +236,7 @@ Other Unix systems require this option or the environment variable.
 On Windows, connect to a local software TPM named pipe instead of using
 TPM Base Services (TBS).
 Supply a single pipe name without a path prefix.
+.SS Help and version
 .TP
 .BR \-h , " \-\-help" , " help"
 Print usage information and exit.
@@ -218,10 +251,11 @@ stream between reader frames.
 .TP
 .B 1
 Startup or communication failure, including invalid input files,
-failed TPM checks or a reader connection error.
+failed TPM checks, a UHID error or a reader connection error.
 .TP
 .B 2
-Invalid command line, including a missing certificate argument or slot.
+Invalid command line, including no selected application or an OpenPGP
+card without a certificate or slot.
 .P
 A failed card request returns a status word to the reader rather than
 setting the process exit status.
@@ -328,6 +362,22 @@ Serve all three slots with an isolated reader already running:
 .in +4n
 .EX
 tpm2cd \-\-openpgp card.pgp \-s sign.tpm \-e decrypt.tpm \-a auth.tpm
+.EE
+.in
+.P
+On Linux, run FIDO2 discovery alone:
+.P
+.in +4n
+.EX
+tpm2cd \-\-fido2
+.EE
+.in
+.P
+Run discovery alongside the signing card with an isolated reader:
+.P
+.in +4n
+.EX
+tpm2cd \-\-fido2 \-\-openpgp card.pgp \-s sign.tpm
 .EE
 .in
 .SH SEE ALSO

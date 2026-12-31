@@ -1,6 +1,6 @@
 [package]
 authors.workspace = true
-description = "TPM-backed virtual OpenPGP card"
+description = "Virtual TPM-backed OpenPGP card and experimental FIDO2 discovery"
 edition.workspace = true
 license = "GPL-2.0-or-later"
 name = "tpm2cd"
@@ -29,3 +29,11 @@ tpm2-protocol.workspace = true
 tpm2-tpmkey.workspace = true
 tpm2-vtpm.workspace = true
 zeroize.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1", features = ["event"] }
+uhid-virt = "0.0.8"
+
+# Match the clang-sys runtime loading used by the other bindgen versions.
+[target.'cfg(target_os = "linux")'.build-dependencies]
+bindgen = { version = "0.71.1", default-features = false, features = ["runtime"] }

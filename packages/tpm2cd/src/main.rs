@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026 Jarkko Sakkinen
 
-//! Present `TPMKey` files to a local virtual PC/SC reader.
+//! Serve a virtual `OpenPGP` card and experimental FIDO2 discovery.
 
 #![deny(clippy::all, clippy::pedantic)]
 
 mod card;
+#[cfg(target_os = "linux")]
+mod ctaphid;
 mod key;
 mod policy;
+#[cfg(target_os = "linux")]
+#[path = "host/linux/uhid.rs"]
+mod uhid;
 
 use anyhow::{Context, Result, ensure};
 use argh::FromArgs;
@@ -17,7 +22,7 @@ use std::{
     io::{ErrorKind, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpStream},
     num::NonZeroU16,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
     time::Duration,
 };
@@ -34,9 +39,9 @@ enum ParentAuthFormat {
 
 #[derive(FromArgs)]
 #[argh(
-    description = "Present TPM-backed OpenPGP subkeys as a virtual smartcard.",
-    usage = "[options] --openpgp <certificate> (-s <key> | -e <key> | -a <key>)... | -V",
-    note = "Specify one loadable TPMKey per selected slot.",
+    description = "Serve a virtual OpenPGP card or a discoverable FIDO2 device, or both.",
+    usage = "[options] [--openpgp <certificate> (-s <key> | -e <key> | -a <key>)...] [--fido2] | -V",
+    note = "Select at least one application. Specify one loadable TPMKey per OpenPGP slot.",
     help_triggers("-h", "--help", "help")
 )]
 struct Options {
@@ -61,13 +66,16 @@ struct Options {
     /// local vpcd port for the card reader (default: 35963)
     #[argh(option, arg_name = "port")]
     vpcd_port: Option<NonZeroU16>,
+    /// enable experimental FIDO2 discovery only (Linux UHID; no credentials)
+    #[argh(switch)]
+    fido2: bool,
     /// run once at startup to read the storage parent password (default: empty)
     #[argh(option, arg_name = "command")]
     parent_auth_cmd: Option<tpm2_cli::SecretCommand>,
     /// output format of --parent-auth-cmd: text (default) or hex
     #[argh(option, arg_name = "format")]
     parent_auth_format: Option<ParentAuthFormat>,
-    /// verify that the TPM can load each key, then exit without connecting to the reader
+    /// check key loading or UHID access for the selected applications, then exit
     #[argh(switch)]
     check: bool,
     #[cfg(unix)]
@@ -101,6 +109,40 @@ struct Options {
 }
 
 impl Options {
+    fn validate(&self) -> Result<()> {
+        use tpm2_cli::UsageError;
+
+        let slots = self.sign.is_some() || self.encrypt.is_some() || self.authenticate.is_some();
+        if self.openpgp.is_some() {
+            ensure!(
+                slots,
+                UsageError("specify at least one of --sign, --encrypt or --auth")
+            );
+        } else {
+            ensure!(
+                !slots,
+                UsageError("--sign, --encrypt and --auth require --openpgp")
+            );
+            ensure!(
+                self.vpcd_port.is_none(),
+                UsageError("--vpcd-port requires --openpgp")
+            );
+            ensure!(self.fido2, UsageError("specify --openpgp or --fido2"));
+            ensure!(
+                !self.device.specified() && self.parent_auth_cmd.is_none(),
+                UsageError("TPM and storage parent options require --openpgp")
+            );
+        }
+        ensure!(
+            self.parent_auth_format.is_none() || self.parent_auth_cmd.is_some(),
+            UsageError("--parent-auth-format requires --parent-auth-cmd")
+        );
+        ensure!(
+            !self.fido2 || cfg!(target_os = "linux"),
+            UsageError("--fido2 requires Linux UHID")
+        );
+        Ok(())
+    }
     fn parent_auth(&self) -> Result<Zeroizing<Tpm2bAuth>> {
         let Some(command) = &self.parent_auth_cmd else {
             return Ok(Zeroizing::default());
@@ -111,20 +153,12 @@ impl Options {
             .context("reading storage parent password")?;
         Ok(Zeroizing::new(Tpm2bAuth::try_from(value.as_slice())?))
     }
-    fn read_keys(&self) -> Result<[Option<Key>; 3]> {
-        let certificate = self
-            .openpgp
-            .as_ref()
-            .ok_or(tpm2_cli::UsageError("specify --openpgp"))?;
+    fn read_keys(&self, certificate: &Path) -> Result<[Option<Key>; 3]> {
         let slots = [
             (Slot::Sign, self.sign.as_ref()),
             (Slot::Decrypt, self.encrypt.as_ref()),
             (Slot::Authenticate, self.authenticate.as_ref()),
         ];
-        ensure!(
-            slots.iter().any(|(_, path)| path.is_some()),
-            tpm2_cli::UsageError("specify at least one of --sign, --encrypt or --auth")
-        );
         let certificate = tpm2_cli::openpgp::Certificate::read_public(
             std::fs::File::open(certificate).with_context(|| certificate.display().to_string())?,
         )?;
@@ -170,14 +204,45 @@ fn run() -> Result<()> {
         println!("tpm2cd {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    ensure!(
-        opts.parent_auth_format.is_none() || opts.parent_auth_cmd.is_some(),
-        tpm2_cli::UsageError("--parent-auth-format requires --parent-auth-cmd")
-    );
+    opts.validate()?;
     tpm2_cli::check_backend()?;
     tpm2_cli::log_builder().try_init()?;
     TEARDOWN.install()?;
-    let keys = opts.read_keys()?;
+    #[cfg(target_os = "linux")]
+    let hid = opts.fido2.then(uhid::open).transpose()?;
+    let check = opts.check;
+    let port = opts.vpcd_port.map_or(35963, NonZeroU16::get);
+    let card = open_card(opts)?;
+    if check {
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(hid) = hid {
+        let Some(card) = card else {
+            return uhid::serve(&hid);
+        };
+        let worker = std::thread::Builder::new()
+            .name("uhid".into())
+            .spawn(move || {
+                let result = uhid::serve(&hid);
+                TEARDOWN.request();
+                result
+            })?;
+        let result = serve_card(card, port);
+        TEARDOWN.request();
+        worker
+            .join()
+            .map_err(|_| anyhow::anyhow!("UHID thread panicked"))??;
+        return result;
+    }
+    serve_card(card.context("missing OpenPGP card")?, port)
+}
+
+fn open_card(opts: Options) -> Result<Option<Card>> {
+    let Some(certificate) = &opts.openpgp else {
+        return Ok(None);
+    };
+    let keys = opts.read_keys(certificate)?;
     let parent_auth = opts.parent_auth()?;
     #[cfg(unix)]
     let device = match opts.device.open("TPM2CD_DEVICE") {
@@ -192,11 +257,10 @@ fn run() -> Result<()> {
     };
     #[cfg(windows)]
     let device = opts.device.open()?;
-    let mut card = Card::new(keys, device, parent_auth)?;
-    if opts.check {
-        return Ok(());
-    }
-    let port = opts.vpcd_port.map_or(35963, NonZeroU16::get);
+    Ok(Some(Card::new(keys, device, parent_auth)?))
+}
+
+fn serve_card(mut card: Card, port: u16) -> Result<()> {
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
     let stream =
         TcpStream::connect(address).with_context(|| format!("connecting to vpcd on {address}"))?;

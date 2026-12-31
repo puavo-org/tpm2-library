@@ -41,7 +41,8 @@ Each subkey's policy also limits it to one TPM command. Knowing a PIN
 does not prove that someone is at the keyboard or that they intended to
 sign a particular message. A token's touch sensor can establish physical
 presence without identifying who touched it. The card does not provide
-that touch check. Device-bound FIDO2 support is planned.
+that touch check. On Linux, `tpm2cd --fido2` supports experimental FIDO2
+discovery only. It cannot create or use credentials.
 
 ## Delegating policy approval
 

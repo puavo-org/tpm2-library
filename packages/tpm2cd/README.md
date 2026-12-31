@@ -3,18 +3,42 @@
 [tpm2cd(1)] presents up to three TPM-backed OpenPGP subkeys to GnuPG as a
 read-only smart card: one each for signing, decryption and authentication.
 Use `tpm2sh` to provision the keys. The card cannot generate keys, write
-card data or change the PIN. FIDO2 support is planned, not implemented.
+card data or change the PIN. On Linux, `tpm2cd` also supports experimental
+FIDO2 discovery.
 
 The TPM checks the PIN for each private-key operation. This proves neither
 physical presence nor intent to sign. The reader protocol carries PINs and
 decrypted data in cleartext. Isolate the reader **before** sending a PIN;
 loopback alone is not isolation.
 
-## Before you start
+## Select applications
+
+Select `--openpgp <certificate>`, `--fido2` (Linux only) or both. At least
+one application is required even with `--check`. When both run concurrently,
+a failure in either application or a reader disconnect stops both.
 
 For OpenPGP, pass the public certificate with `--openpgp`, not as a
 positional argument. Specify at least one slot with `-s`, `-e` or `-a`.
 Use `--vpcd-port <port>` if the reader listens on a port other than 35963.
+The slot and port options, `--parent-auth-cmd`, `--parent-auth-format`,
+`--device` and `--pipe` all require `--openpgp`.
+
+On Linux, `--fido2` registers a virtual HID device through UHID. It supports
+only `INIT`, `PING` and `authenticatorGetInfo`. It cannot create or use
+credentials, handle PINs, serve U2F requests, verify user presence or sign.
+FIDO2 alone needs neither a TPM nor a reader.
+
+```sh
+tpm2cd --check --fido2
+tpm2cd --fido2
+```
+
+The first command opens `/dev/uhid` for reading and writing without
+registering a device. The second runs discovery until stopped. Add `--fido2`
+to a `tpm2cd --check --openpgp` command below to check both applications
+without registering a device or connecting to a reader.
+
+## Before you start with OpenPGP
 
 - Use `tpm2sh` and `tpm2cd` from the [release packages] or [build from source].
   Both the card and OpenPGP import require the default OpenSSL backend.
