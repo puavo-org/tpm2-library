@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (c) 2026 Jarkko Sakkinen
 # Run inside the build container from the read-only source archive.
 
