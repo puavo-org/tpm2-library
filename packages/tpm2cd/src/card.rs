@@ -13,6 +13,8 @@ use zeroize::Zeroizing;
 
 const OPENPGP: &[u8] = &[0xd2, 0x76, 0, 1, 0x24, 1];
 const HISTORICAL: &[u8] = &[0, 0x73, 0, 0, 0x40, 5, 0x90, 0];
+const GET_CHALLENGE_SUPPORTED: u8 = 0x40;
+const EXTENDED_CAPABILITIES: &[u8] = &[GET_CHALLENGE_SUPPORTED, 0, 0, u8::MAX, 0, 0, 0, 0, 0, 0];
 const NOT_FOUND: u16 = 0x6a88;
 const DENIED: u16 = 0x6982;
 const BLOCKED: u16 = 0x6983;
@@ -148,7 +150,7 @@ impl Card {
         let pin = CardPin::open(&mut device, binding)?;
         let mut fingerprints = Vec::new();
         let mut times = Vec::new();
-        let mut discretionary = tlv(0xc0, &[0; 10]);
+        let mut discretionary = tlv(0xc0, EXTENDED_CAPABILITIES);
         for (tag, key) in (0xc1..=0xc3).zip(&keys) {
             if let Some(key) = key {
                 key.with_loaded(&mut device, &pin.parent, &parent_auth, |_, _| Ok(()))?;
@@ -239,6 +241,8 @@ impl Card {
         }
         match (*ins, param) {
             (0xca, _) if data.is_empty() => self.get_data(param),
+            (0x84, 0) => self.get_challenge(rest),
+            (0x84, _) => Err(0x6a86),
             (0x47, 0x8100) => {
                 let slot = match data {
                     [0xb6, 0] => Slot::Sign,
@@ -342,6 +346,23 @@ impl Card {
     fn pin_status(&mut self) -> Result<Vec<u8>, u16> {
         let remaining = self.remaining_pin_tries()?;
         Ok(vec![0, 32, 0, 0, remaining, 0, 0])
+    }
+
+    fn get_challenge(&mut self, le: &[u8]) -> Reply {
+        let length = match le {
+            [n] | [0, 0, n] if *n != 0 => usize::from(*n),
+            _ => return Err(0x6700),
+        };
+        let mut challenge =
+            Zeroizing::new(Vec::with_capacity(length + SUCCESS.to_be_bytes().len()));
+        challenge.resize(length, 0);
+        self.device
+            .get_random(&mut challenge, None)
+            .map_err(|error| {
+                log::error!("getting TPM challenge: {error}");
+                UNKNOWN
+            })?;
+        Ok(ApduResponse::with_status(challenge))
     }
 
     fn get_data(&mut self, tag: u16) -> Reply {

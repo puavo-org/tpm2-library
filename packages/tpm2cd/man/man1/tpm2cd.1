@@ -44,9 +44,12 @@ slots. Specify at least one slot and at most one key per slot.
 Clients can read public keys and card data, verify a PIN and use the keys,
 but cannot generate keys, change the PIN or write card data.
 .P
-At startup,
-.B tpm2cd
-checks the certificate, keys and policies before opening the TPM.
+GET CHALLENGE returns 1 to 255 random bytes from the TPM or no data on failure.
+Specify the byte count in a short or extended Le.
+The command requires no PIN and leaves PIN verification unchanged.
+.P
+At startup, the daemon checks the certificate, keys and policies before
+opening the TPM.
 It then checks the storage parent and PIN index, loads each key,
 compares its TPM Name with the expected Name and flushes the key.
 .P
@@ -355,6 +358,10 @@ Even when the daemon connects to loopback, vpcd may listen on all IPv4
 interfaces.
 Isolate the reader and limit access to its PC/SC socket.
 A correct PIN does not establish physical presence or confirm what is signed.
+.P
+Do not assume GET CHALLENGE responses are confidential.
+The TPM request uses no binding or response encryption, and vpcd carries
+the bytes in cleartext.
 .P
 Protect the TPM owner authorization separately.
 The owner can reset or replace the index, and other TPM clients can exhaust

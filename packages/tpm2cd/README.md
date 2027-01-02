@@ -224,6 +224,13 @@ the agent socket and revoke access on the SSH server when retiring the key.
 
 ## OpenPGP request path
 
+With OpenPGP selected, `GET CHALLENGE` returns 1 to 255 random bytes from
+the TPM. Specify the byte count in a short or extended `Le`. The command
+requires no PIN and leaves PIN verification unchanged. On failure, the card
+returns no partial challenge. Do not treat the bytes as confidential: the TPM
+request uses no binding or response encryption, and the reader protocol
+carries the bytes in cleartext.
+
 ```mermaid
 flowchart TB
     accTitle: OpenPGP requests through tpm2cd
