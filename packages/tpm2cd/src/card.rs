@@ -365,6 +365,17 @@ impl Card {
         Ok(ApduResponse::with_status(challenge))
     }
 
+    fn key_information(&self) -> [u8; 6] {
+        const EMPTY: u8 = 0;
+        const IMPORTED: u8 = 2;
+
+        let [sign, decrypt, authenticate] = self
+            .keys
+            .each_ref()
+            .map(|key| if key.is_some() { IMPORTED } else { EMPTY });
+        [1, sign, 2, decrypt, 3, authenticate]
+    }
+
     fn get_data(&mut self, tag: u16) -> Reply {
         let bytes = match tag {
             0x4f => return Ok(ApduResponse::success(&self.aid)),
@@ -372,14 +383,16 @@ impl Card {
             0x65 => [tlv(0x5b, &[]), tlv(0x5f2d, b"en"), tlv(0x5f35, b"9")].concat(),
             0x6e => {
                 let status = tlv(0xc4, &self.pin_status()?);
+                let info = tlv(0xde, &self.key_information());
                 [
                     &self.application[..],
-                    &tlv(0x73, &[&self.discretionary[..], &status].concat()),
+                    &tlv(0x73, &[&self.discretionary[..], &info, &status].concat()),
                 ]
                 .concat()
             }
             0x7a => tlv(0x93, &self.signatures.to_be_bytes()[1..]),
             0xc4 => self.pin_status()?,
+            0xde => return Ok(ApduResponse::success(&self.key_information())),
             0x5e | 0x5f50 => Vec::new(),
             _ => return Err(NOT_FOUND),
         };

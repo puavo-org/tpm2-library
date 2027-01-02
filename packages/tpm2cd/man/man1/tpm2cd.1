@@ -312,6 +312,9 @@ The card serial number is derived from the three slot fingerprints,
 using zeros for empty slots.
 Changing the set of subkeys can change the serial number.
 Compare full fingerprints to identify keys.
+The OpenPGP Key Information object (DE) reports each slot as empty or
+imported, never as generated on the card.
+This status is not proof of key origin.
 The signature counter starts at zero on each daemon start and counts
 successful signing requests up to 16,777,215.
 It is not a persistent audit log.
