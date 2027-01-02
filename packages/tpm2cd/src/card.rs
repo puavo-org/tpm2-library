@@ -31,7 +31,8 @@ impl ApduResponse {
         Self::Status(status.to_be_bytes())
     }
 
-    fn with_status(mut data: Zeroizing<Vec<u8>>) -> Self {
+    fn with_status(data: impl Into<Zeroizing<Vec<u8>>>) -> Self {
+        let mut data = data.into();
         if data.is_empty() {
             return Self::status(SUCCESS);
         }
@@ -47,10 +48,6 @@ impl ApduResponse {
             Zeroizing::new(Vec::with_capacity(data.len() + SUCCESS.to_be_bytes().len()));
         response.extend_from_slice(data);
         Self::with_status(response)
-    }
-
-    fn public_success(data: Vec<u8>) -> Self {
-        Self::with_status(Zeroizing::new(data))
     }
 
     pub fn as_bytes(&self) -> &[u8] {
@@ -365,6 +362,6 @@ impl Card {
             0x5e | 0x5f50 => Vec::new(),
             _ => return Err(NOT_FOUND),
         };
-        Ok(ApduResponse::public_success(bytes))
+        Ok(ApduResponse::with_status(bytes))
     }
 }
