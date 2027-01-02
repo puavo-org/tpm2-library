@@ -2146,7 +2146,7 @@ version = "1.10.4"
 dependencies = [
  "anyhow",
  "argh",
- "bindgen 0.71.1",
+ "bindgen 0.73.2",
  "log",
  "openssl",
  "rustix",

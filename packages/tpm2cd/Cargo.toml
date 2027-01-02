@@ -36,4 +36,4 @@ uhid-virt = "0.0.8"
 
 # Match the clang-sys runtime loading used by the other bindgen versions.
 [target.'cfg(target_os = "linux")'.build-dependencies]
-bindgen = { version = "0.71.1", default-features = false, features = ["runtime"] }
+bindgen = { version = "0.73.2", default-features = false, features = ["runtime"] }
