@@ -228,16 +228,9 @@ impl Key {
         data: &[u8],
     ) -> Result<ApduResponse> {
         let rsa = self.load.in_public.object_type == TpmAlgId::Rsa;
-        let names = std::slice::from_ref(&self.name);
-        self.with_loaded(device, parent, parent_auth, |device, handle| {
-            self.policy.restrict(device, auth)?;
-            if self.slot == Slot::Decrypt {
-                return if rsa {
-                    rsa_decrypt(device, handle, auth, names, data)
-                } else {
-                    ecdh(device, handle, auth, names, data)
-                };
-            }
+        let digest = if self.slot == Slot::Decrypt {
+            None
+        } else {
             let digest = if rsa {
                 data.strip_prefix(SHA256_INFO)
                     .context("expected SHA-256 DigestInfo")?
@@ -245,9 +238,21 @@ impl Key {
                 data
             };
             ensure!(digest.len() == 32, "expected a SHA-256 digest");
+            Some(Tpm2bDigest::try_from(digest)?)
+        };
+        let names = std::slice::from_ref(&self.name);
+        self.with_loaded(device, parent, parent_auth, |device, handle| {
+            self.policy.restrict(device, auth)?;
+            let Some(digest) = digest else {
+                return if rsa {
+                    rsa_decrypt(device, handle, auth, names, data)
+                } else {
+                    ecdh(device, handle, auth, names, data)
+                };
+            };
             let command = TpmSignCommand {
                 handles: [handle],
-                digest: Tpm2bDigest::try_from(digest)?,
+                digest,
                 in_scheme: TpmtSigScheme {
                     scheme: if rsa {
                         TpmAlgId::Rsassa
