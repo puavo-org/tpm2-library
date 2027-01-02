@@ -13,7 +13,7 @@ use tpm2_protocol::{
     frame::{
         TpmAuthCommands, TpmCommandValue as TpmCommand, TpmFrame, TpmPolicyAuthValueCommand,
         TpmPolicyCommandCodeCommand, TpmPolicyOrCommand, TpmPolicyPcrCommand,
-        TpmPolicySecretCommand,
+        TpmPolicyPhysicalPresenceCommand, TpmPolicySecretCommand,
     },
 };
 
@@ -65,6 +65,8 @@ pub enum TpmPolicyExpression {
         /// compute it from the [`TpmPolicyContext`].
         digest: Option<Tpm2bDigest>,
     },
+    /// `physicalpresence()`: `TPM2_PolicyPhysicalPresence`.
+    PhysicalPresence,
     /// `secret(handle[, copy_ref:hex])`: `TPM2_PolicySecret`.
     Secret {
         /// The entity whose authorization the policy requires.
@@ -114,6 +116,7 @@ impl fmt::Display for TpmPolicyExpression {
                 }
                 f.write_str(")")
             }
+            TpmPolicyExpression::PhysicalPresence => f.write_str("physicalpresence()"),
             TpmPolicyExpression::Secret {
                 auth_handle,
                 copy_ref,
@@ -188,6 +191,9 @@ impl TpmPolicyExpression {
                     selections: cmd.pcrs.clone(),
                     digest: (!cmd.pcr_digest.is_empty()).then_some(cmd.pcr_digest),
                 }),
+                TpmCommand::PolicyPhysicalPresence(_) => {
+                    current_branch.push(Self::PhysicalPresence);
+                }
                 TpmCommand::PolicySecret(cmd) => {
                     if !cmd.nonce_tpm.is_empty()
                         || !cmd.cp_hash_a.is_empty()
@@ -234,7 +240,10 @@ impl TpmPolicyExpression {
         match self {
             Self::Pcr { .. } => true,
             Self::And(terms) | Self::Or(terms) => terms.iter().any(Self::has_pcr),
-            Self::AuthValue | Self::CommandCode(_) | Self::Secret { .. } => false,
+            Self::AuthValue
+            | Self::CommandCode(_)
+            | Self::PhysicalPresence
+            | Self::Secret { .. } => false,
         }
     }
 
@@ -263,7 +272,7 @@ impl TpmPolicyExpression {
                     entry.insert(name);
                 }
             }
-            Self::AuthValue | Self::CommandCode(_) | Self::Pcr { .. } => (),
+            Self::AuthValue | Self::CommandCode(_) | Self::Pcr { .. } | Self::PhysicalPresence => {}
         }
         Ok(())
     }
@@ -345,6 +354,7 @@ impl CommandLayout {
             TpmPolicyExpression::Pcr { .. } => self.len += 1,
             TpmPolicyExpression::AuthValue
             | TpmPolicyExpression::CommandCode(_)
+            | TpmPolicyExpression::PhysicalPresence
             | TpmPolicyExpression::Secret { .. } => {
                 self.len += 1;
                 self.has_non_pcr = true;
@@ -392,6 +402,12 @@ impl PolicyCompiler<'_> {
             }
             TpmPolicyExpression::Pcr { selections, digest } => {
                 TpmCommand::PolicyPcr(self.pcr(selections, *digest)?)
+            }
+            TpmPolicyExpression::PhysicalPresence => {
+                self.session.policy_physical_presence()?;
+                TpmCommand::PolicyPhysicalPresence(TpmPolicyPhysicalPresenceCommand {
+                    handles: [0.into()],
+                })
             }
             TpmPolicyExpression::Secret {
                 auth_handle,

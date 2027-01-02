@@ -1245,6 +1245,11 @@ can create this policy but cannot replay NV authorization.
 .BR tpm2cd (1)
 replays the PIN policy for card keys.
 .TP
+.B physicalpresence()
+Require the platform to assert physical presence when the TPM authorizes
+the operation.
+This assertion neither prompts the user nor sets the signal.
+.TP
 .B authvalue()
 Require proof of the object's authorization value.
 Place this assertion last, outside any alternatives.

@@ -36,6 +36,7 @@
 //! | `pcr(sha256:7+sha384:11)` | Match one PCR in each of two banks.         |
 //! | `secret(81000001)`        | Require the authorization of `81000001`.    |
 //! | `authvalue()`             | Prove knowledge of the authorization value. |
+//! | `physicalpresence()`      | Require the platform's presence signal.     |
 //!
 //! Command names are lowercase without underscores, as in `cc(pcrread)`.
 //! `secret` takes eight hexadecimal digits without a `0x` prefix. Supply the
@@ -43,6 +44,9 @@
 //! [`TpmPolicyContextBuilder::with_name`]. The owner, endorsement, platform and
 //! lockout handles need no entry. `secret(81000001,copy_ref:abcd)` sets the
 //! `policyRef` bytes to `ab cd`. Supply authorization for the handle at replay.
+//!
+//! The TPM checks the platform's physical presence signal when authorizing
+//! the operation. `TPM2_PolicyPhysicalPresence` does not assert the signal.
 //!
 //! `and` binds more tightly than `or`. The parser accepts up to 32 levels of
 //! parentheses. Compilation permits one `or` group of two to eight PCR-only
@@ -431,13 +435,17 @@ impl<'a> Parser<'a> {
                 Ok(expr)
             }
             Token::Ident(name) => match name {
-                "authvalue" => {
+                "authvalue" | "physicalpresence" => {
                     if self.tokens.next() != Some(Token::LParen)
                         || self.tokens.next() != Some(Token::RParen)
                     {
                         return Err(TpmPolicyError::InvalidExpression);
                     }
-                    Ok(TpmPolicyExpression::AuthValue)
+                    Ok(if name == "authvalue" {
+                        TpmPolicyExpression::AuthValue
+                    } else {
+                        TpmPolicyExpression::PhysicalPresence
+                    })
                 }
                 "cc" => {
                     if self.tokens.next() != Some(Token::LParen) {
@@ -588,6 +596,10 @@ impl TpmPolicySession {
 
     fn policy_auth_value(&mut self) -> Result<(), TpmPolicyError> {
         self.update_digest(TpmCc::PolicyAuthValue, &[])
+    }
+
+    fn policy_physical_presence(&mut self) -> Result<(), TpmPolicyError> {
+        self.update_digest(TpmCc::PolicyPhysicalPresence, &[])
     }
 
     fn policy_command_code(&mut self, code: TpmCc) -> Result<(), TpmPolicyError> {
