@@ -68,8 +68,8 @@ impl Message {
 }
 
 struct Pending {
-    message: Message,
-    length: usize,
+    response: Message,
+    remaining: usize,
     sequence: u8,
     started: Instant,
 }
@@ -85,7 +85,7 @@ impl Transport {
         let pending = self
             .pending
             .take_if(|p| p.started.elapsed() >= Duration::from_secs(3))?;
-        Some(Message::error(pending.message.channel, MSG_TIMEOUT))
+        Some(Message::error(pending.response.channel, MSG_TIMEOUT))
     }
 
     pub fn receive(&mut self, report: &Report) -> Option<Message> {
@@ -99,7 +99,7 @@ impl Transport {
 
         // Only one transaction owns the transport until completion or timeout.
         if let Some(pending) = &self.pending
-            && pending.message.channel != channel
+            && pending.response.channel != channel
         {
             return (command & 0x80 != 0 && command != CANCEL)
                 .then(|| Message::error(channel, CHANNEL_BUSY));
@@ -113,13 +113,13 @@ impl Transport {
             if command != pending.sequence {
                 return Some(Message::error(channel, INVALID_SEQ));
             }
-            let remaining = pending.length - pending.message.data.len();
-            pending
-                .message
-                .data
-                .extend_from_slice(&report[5..5 + remaining.min(NEXT)]);
-            if remaining <= NEXT {
-                return Some(self.dispatch(pending.message));
+            let chunk = &report[5..5 + pending.remaining.min(NEXT)];
+            if pending.response.command == PING {
+                pending.response.data.extend_from_slice(chunk);
+            }
+            pending.remaining -= chunk.len();
+            if pending.remaining == 0 {
+                return Some(pending.response);
             }
             pending.sequence += 1;
             self.pending = Some(pending);
@@ -132,48 +132,50 @@ impl Transport {
         if length > MAX_PAYLOAD || (command == INIT && length != 8) {
             return Some(Message::error(channel, INVALID_LEN));
         }
-        let message = Message {
-            channel,
-            command,
-            data: report[7..7 + length.min(FIRST)].to_vec(),
-        };
+        let first = &report[7..7 + length.min(FIRST)];
+        let response = self.start_response(channel, command, first);
         if length <= FIRST {
-            return Some(self.dispatch(message));
+            return Some(response);
         }
         self.pending = Some(Pending {
-            message,
-            length,
+            response,
+            remaining: length - FIRST,
             sequence: 0,
             started: Instant::now(),
         });
         None
     }
 
-    fn dispatch(&mut self, mut message: Message) -> Message {
-        match message.command {
+    fn start_response(&mut self, channel: u32, command: u8, first: &[u8]) -> Message {
+        const GET_INFO: u8 = 0x04;
+
+        let data = match command {
             INIT => {
-                let channel = if message.channel == BROADCAST {
+                let assigned = if channel == BROADCAST {
                     if self.last_channel == BROADCAST - 1 {
                         return Message::error(BROADCAST, CHANNEL_BUSY);
                     }
                     self.last_channel += 1;
                     self.last_channel
                 } else {
-                    message.channel
+                    channel
                 };
-                message.data.extend_from_slice(&channel.to_be_bytes());
                 // CTAPHID protocol 2, device version 0.0.0, CBOR and no U2F MSG.
-                message.data.extend_from_slice(&[2, 0, 0, 0, 0x04 | 0x08]);
+                [first, &assigned.to_be_bytes(), &[2, 0, 0, 0, 0x04 | 0x08]].concat()
             }
-            PING => (),
-            CBOR => match message.data.as_slice() {
-                [] => return Message::error(message.channel, INVALID_LEN),
-                [0x04] => message.data = INFO.to_vec(),
-                [0x04, ..] => message.data = vec![INVALID_LEN],
-                _ => message.data = vec![INVALID_CMD],
+            PING => first.to_vec(),
+            CBOR => match first {
+                [] => return Message::error(channel, INVALID_LEN),
+                [GET_INFO] => INFO.to_vec(),
+                [GET_INFO, ..] => vec![INVALID_LEN],
+                _ => vec![INVALID_CMD],
             },
-            _ => return Message::error(message.channel, INVALID_CMD),
+            _ => return Message::error(channel, INVALID_CMD),
+        };
+        Message {
+            channel,
+            command,
+            data,
         }
-        message
     }
 }
