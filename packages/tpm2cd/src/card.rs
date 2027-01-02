@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 
 const OPENPGP: &[u8] = &[0xd2, 0x76, 0, 1, 0x24, 1];
 const HISTORICAL: &[u8] = &[0, 0x73, 0, 0, 0x40, 5, 0x90, 0];
+const EXTENDED_LENGTH_INFO: &[u8] = &[2, 2, 4, 0, 2, 2, 4, 0];
 const GET_CHALLENGE_SUPPORTED: u8 = 0x40;
 const EXTENDED_CAPABILITIES: &[u8] = &[GET_CHALLENGE_SUPPORTED, 0, 0, u8::MAX, 0, 0, 0, 0, 0, 0];
 const NOT_FOUND: u16 = 0x6a88;
@@ -170,7 +171,7 @@ impl Card {
         let aid = [OPENPGP, &[3, 4, 0xff, 0], &serial[..4], &[0, 0]].concat();
         let mut application = tlv(0x4f, &aid);
         application.extend(tlv(0x5f52, HISTORICAL));
-        application.extend(tlv(0x7f66, &[2, 2, 4, 0, 2, 2, 4, 0]));
+        application.extend(tlv(0x7f66, EXTENDED_LENGTH_INFO));
         Ok(Self {
             device,
             keys,
@@ -380,6 +381,7 @@ impl Card {
         let bytes = match tag {
             0x4f => return Ok(ApduResponse::success(&self.aid)),
             0x5f52 => return Ok(ApduResponse::success(HISTORICAL)),
+            0x7f66 => return Ok(ApduResponse::success(EXTENDED_LENGTH_INFO)),
             0x65 => [tlv(0x5b, &[]), tlv(0x5f2d, b"en"), tlv(0x5f35, b"9")].concat(),
             0x6e => {
                 let status = tlv(0xc4, &self.pin_status()?);
