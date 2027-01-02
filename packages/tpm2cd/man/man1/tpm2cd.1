@@ -120,15 +120,22 @@ to provision a PIN_FAIL NV index with a retry limit of three.
 The daemon checks the initialized NV public area, Name and counter.
 .SS Key policies
 Each key must use SHA-256 for its Name and a policy consisting of
-PolicySecret for the PIN index with an empty policy reference, followed
-by PolicyCommandCode for the slot's TPM command.
-For example, the signing policy for index 01500041 is:
+PolicySecret for the PIN index with an empty policy reference,
+optionally PolicyPhysicalPresence, then PolicyCommandCode for the
+slot's TPM command.
+For example, to require physical presence for signing with index 01500041:
 .P
 .in +4n
 .EX
-secret(01500041) and cc(sign)
+secret(01500041) and physicalpresence() and cc(sign)
 .EE
 .in
+.P
+The TPM checks the platform's physical presence signal when authorizing
+the private-key operation, not during PIN verification or
+.BR \-\-check .
+The signal does not guarantee a fresh user action.
+Omit the assertion on platforms that cannot supply the signal.
 .P
 The daemon recomputes the policy digest and compares it with the key's
 public area.

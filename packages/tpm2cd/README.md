@@ -6,10 +6,10 @@ Use `tpm2sh` to provision the keys. The card cannot generate keys, write
 card data or change the PIN. On Linux, `tpm2cd` also supports experimental
 FIDO2 discovery.
 
-The TPM checks the PIN for each private-key operation. This proves neither
-physical presence nor intent to sign. The reader protocol carries PINs and
-decrypted data in cleartext. Isolate the reader **before** sending a PIN;
-loopback alone is not isolation.
+The TPM checks the PIN for each private-key operation. A PIN alone proves
+neither physical presence nor intent to sign. The reader protocol carries
+PINs and decrypted data in cleartext. Isolate the reader **before** sending
+a PIN; loopback alone is not isolation.
 
 ## Select applications
 
@@ -131,6 +131,14 @@ tpm2cd --check --openpgp card.pgp -s sign.tpm
 `--check` exits with status 0 if the certificate, slot, policy, parent and
 PIN index pass validation and the TPM can load and flush the key. It does not
 try the PIN or test signing, so it can succeed even when the PIN is blocked.
+
+At import, put `physicalpresence()` between the PIN and command assertions
+to require physical presence for a slot. For example:
+`secret(01500041) and physicalpresence() and cc(sign)`.
+The TPM checks the platform's signal when authorizing the operation, not
+during `--check` or PIN verification. The signal does not guarantee a fresh
+touch or user consent. Test before deployment: if the platform cannot assert
+the signal, the key is unusable. To remove the requirement, reimport the key.
 
 For additional slots, repeat **only the import**, with a different subkey
 fingerprint and output file. Keep the same parent and `secret(01500041)`.

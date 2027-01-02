@@ -8,7 +8,9 @@ authorization policies and key formats used by two tools:
 - [tpm2sh](packages/tpm2sh) manages keys, seals data, verifies attestation
   evidence and runs a software TPM. See [tpm2sh(1)][sh].
 - [tpm2cd](packages/tpm2cd) presents TPM-backed OpenPGP subkeys to clients
-  such as GnuPG through a virtual PC/SC reader. See [tpm2cd(1)][cd].
+  such as GnuPG through a virtual PC/SC reader. On Linux, `--fido2` supports
+  experimental discovery only. It cannot create or use credentials.
+  See [tpm2cd(1)][cd].
 
 ## Get started
 
@@ -36,13 +38,11 @@ TPMKey file to another machine does not transfer the key. Keep the OpenPGP
 backup offline: anyone who can use it can import a separate copy without
 the workstation's policy.
 
-The card requires fresh PIN verification for each private-key operation.
-Each subkey's policy also limits it to one TPM command. Knowing a PIN
-does not prove that someone is at the keyboard or that they intended to
-sign a particular message. A token's touch sensor can establish physical
-presence without identifying who touched it. The card does not provide
-that touch check. On Linux, `tpm2cd --fido2` supports experimental FIDO2
-discovery only. It cannot create or use credentials.
+Each private-key operation requires fresh PIN verification. Each subkey's
+policy restricts it to one TPM command and can also require the platform's
+physical presence signal. The TPM checks that signal when authorizing the
+operation. Neither the PIN nor the signal proves that the user intended to
+sign a particular message. See “Key policies” in [tpm2cd(1)][cd].
 
 ## Delegating policy approval
 
@@ -58,31 +58,9 @@ policy without contacting the signer. On Linux, `tpm2sh load --kernel`
 requires a kernel that can replay the policy. See “Kernel trusted keys”
 in [tpm2sh(1)][sh].
 
-### What a signing service could enforce
-
-These are possible uses of a signing service. `tpm2cd` currently accepts
-only the PIN and command policy described above.
-
-- **Enrollment.** An organization could provision a distinct key per
-  enrolled workstation and require approval for its use. A signer could
-  check evidence of that workstation's identity and network presence
-  before approving a machine-specific policy. A saved approval alone
-  says nothing about whether the workstation is still on that network.
-- **Presence.** A separate device could require a touch before
-  approving a specific request. On platforms that expose a physical
-  presence signal to the TPM, a daemon could handle platform-specific
-  steps for `TPM2_PolicyPhysicalPresence`. The TPM requires the signal
-  at authorization time; a daemon cannot substitute a PIN for it.
-- **Lifetime.** A signer could renew approval for a long-lived key
-  without replacing it, or approve a disposable key for one job.
-  `TPM2_PolicyCounterTimer` can check a window on the TPM clock when a
-  branch runs. That check does not erase the key or set a wall-clock
-  expiry. A separate form, introduced in version 1.83 of the TPM
-  specification, can limit the policy session's lifetime by comparing
-  the `Time` field rather than `Clock` (Part 3, section 23.10).
-
-See the [TCG specification][tcg], Part 1 (authorization policies) and
-Part 3 (policy commands), for the underlying TPM checks.
+See the [signed policy guide][signed] for the approval steps and the
+[TCG specification][tcg], Parts 1 and 3, for TPM authorization policies
+and commands.
 
 ## Libraries
 

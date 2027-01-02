@@ -9,8 +9,9 @@ use tpm2_protocol::{
     basic::TpmHandle,
     data::{Tpm2bAuth, Tpm2bName, TpmAlgId, TpmCc, TpmtPublic},
     frame::{
-        TpmPolicyCommandCodeCommand, TpmPolicyCommandCodeResponse, TpmPolicySecretCommand,
-        TpmPolicySecretResponse, TpmResponse,
+        TpmPolicyCommandCodeCommand, TpmPolicyCommandCodeResponse,
+        TpmPolicyPhysicalPresenceCommand, TpmPolicyPhysicalPresenceResponse,
+        TpmPolicySecretCommand, TpmPolicySecretResponse, TpmResponse,
     },
 };
 use tpm2_tpmkey::TpmKeyFile;
@@ -27,12 +28,18 @@ pub struct CardBinding {
 pub struct Policy {
     pub binding: CardBinding,
     command: TpmCc,
+    requires_presence: bool,
 }
 
 impl Policy {
     pub fn check(key: &TpmKeyFile, public: &TpmtPublic, command: TpmCc) -> Result<Self> {
-        let [secret, restriction] = key.policy() else {
-            bail!("expected a PIN policy followed by a command restriction")
+        let policy = key.policy();
+        let (secret, restriction, requires_presence) = match policy {
+            [secret, restriction] => (secret, restriction, false),
+            [secret, presence, restriction] if presence.cc() == TpmCc::PolicyPhysicalPresence => {
+                (secret, restriction, true)
+            }
+            _ => bail!("expected a PIN, optional physical presence and a command restriction"),
         };
         ensure!(
             public.name_alg == TpmAlgId::Sha256
@@ -56,14 +63,16 @@ impl Policy {
         // The serialized policy is only a hint. Compare the required digest
         // with the public area that the TPM authenticates at Load.
         let context = TpmPolicyContext::builder().with_name(index, name).build()?;
-        let expected = TpmPolicyExpression::And(vec![
-            TpmPolicyExpression::Secret {
-                auth_handle: index,
-                copy_ref: None,
-            },
-            TpmPolicyExpression::CommandCode(command),
-        ])
-        .compile(public.name_alg, &context)?;
+        let mut terms = Vec::with_capacity(policy.len());
+        terms.push(TpmPolicyExpression::Secret {
+            auth_handle: index,
+            copy_ref: None,
+        });
+        if requires_presence {
+            terms.push(TpmPolicyExpression::PhysicalPresence);
+        }
+        terms.push(TpmPolicyExpression::CommandCode(command));
+        let expected = TpmPolicyExpression::And(terms).compile(public.name_alg, &context)?;
         ensure!(
             public.auth_policy == expected.digest(),
             "PIN policy digest mismatch"
@@ -75,12 +84,20 @@ impl Policy {
                 name,
             },
             command,
+            requires_presence,
         })
     }
 
     pub fn restrict(&self, device: &mut TpmDevice, session: &TpmPolicySession) -> Result<()> {
+        let handles = [session.handle()];
+        if self.requires_presence {
+            let presence = TpmPolicyPhysicalPresenceCommand { handles };
+            device
+                .transmit(&presence, &[])?
+                .unmarshal::<TpmPolicyPhysicalPresenceResponse>()?;
+        }
         let command = TpmPolicyCommandCodeCommand {
-            handles: [session.handle()],
+            handles,
             code: self.command,
         };
         device
