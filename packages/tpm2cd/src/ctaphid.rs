@@ -71,7 +71,7 @@ struct Pending {
     message: Message,
     length: usize,
     sequence: u8,
-    updated: Instant,
+    started: Instant,
 }
 
 #[derive(Default)]
@@ -84,7 +84,7 @@ impl Transport {
     pub fn expire(&mut self) -> Option<Message> {
         let pending = self
             .pending
-            .take_if(|p| p.updated.elapsed() >= Duration::from_secs(3))?;
+            .take_if(|p| p.started.elapsed() >= Duration::from_secs(3))?;
         Some(Message::error(pending.message.channel, MSG_TIMEOUT))
     }
 
@@ -122,7 +122,6 @@ impl Transport {
                 return Some(self.dispatch(pending.message));
             }
             pending.sequence += 1;
-            pending.updated = Instant::now();
             self.pending = Some(pending);
             return None;
         } else if command & 0x80 == 0 {
@@ -145,7 +144,7 @@ impl Transport {
             message,
             length,
             sequence: 0,
-            updated: Instant::now(),
+            started: Instant::now(),
         });
         None
     }
