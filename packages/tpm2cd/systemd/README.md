@@ -122,7 +122,7 @@ Use the actual PC/SC reader name if it differs. `disable-ccid` directs
 `scdaemon` to PC/SC. `pcsc-shared` permits shared access; avoid competing
 clients because `scdaemon` caches card state.
 
-`gpg.conf`:
+`gpg.conf` for RSA signing only:
 
 ```text
 personal-digest-preferences SHA256

@@ -230,15 +230,18 @@ impl Key {
         let rsa = self.load.in_public.object_type == TpmAlgId::Rsa;
         let digest = if self.slot == Slot::Decrypt {
             None
-        } else {
-            let digest = if rsa {
-                data.strip_prefix(SHA256_INFO)
-                    .context("expected SHA-256 DigestInfo")?
-            } else {
-                data
-            };
+        } else if rsa {
+            let digest = data
+                .strip_prefix(SHA256_INFO)
+                .context("expected SHA-256 DigestInfo")?;
             ensure!(digest.len() == 32, "expected a SHA-256 digest");
             Some(Tpm2bDigest::try_from(digest)?)
+        } else {
+            ensure!(
+                matches!(data.len(), 32 | 48 | 64),
+                "expected a 32-, 48- or 64-byte ECDSA digest"
+            );
+            Some(Tpm2bDigest::try_from(&data[..32])?)
         };
         let names = std::slice::from_ref(&self.name);
         self.with_loaded(device, parent, parent_auth, |device, handle| {

@@ -93,7 +93,12 @@ The TPM must support the requested algorithms.
 Supported subkeys are NIST P-256 and general-purpose RSA with a 2048-,
 3072- or 4096-bit modulus and exponent 65537.
 The key scheme may be null or fixed to the slot's scheme.
-A fixed signing scheme must specify SHA-256.
+A fixed TPM signing scheme must specify SHA-256.
+.P
+For signing and internal authentication, P-256 ECDSA accepts raw digests
+of 32, 48 or 64 bytes.
+The card signs the leftmost 32 bytes without rehashing.
+RSA accepts only SHA-256 DigestInfo.
 .SS Storage parent and PIN index
 All keys must use the same persistent P-256 storage parent, PIN index
 handle and NV Name.
@@ -175,7 +180,7 @@ The following options require
 .BR \-\-openpgp .
 .TP
 .BI "\-s, \-\-sign " key
-Use a signing-only subkey for RSASSA or ECDSA with SHA-256.
+Use a signing-only subkey for RSASSA or P-256 ECDSA.
 The command restriction is
 .BR cc(sign) .
 .TP
@@ -190,8 +195,8 @@ for P-256 ECDH.
 .TP
 .BI "\-a, \-\-auth " key
 Use an authentication-only subkey for internal authentication.
-Like signing, this uses RSASSA or ECDSA with SHA-256 and requires
-.BR cc(sign) .
+The schemes and command restriction are the same as for
+.BR \-s .
 .TP
 .BI "\-\-parent\-auth\-cmd " command
 Run
@@ -320,6 +325,11 @@ For a private-key request,
 can mean either missing verification or a failed key operation, not
 necessarily an incorrect PIN.
 .SS GnuPG
+For RSA signing, set
+.B personal\-digest\-preferences SHA256
+in
+.IR gpg.conf .
+.P
 For the first default virtual slot on Linux, an example
 .I scdaemon.conf
 is:

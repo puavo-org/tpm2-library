@@ -163,9 +163,13 @@ Run the checked `tpm2cd` command without `--check` in the same network
 namespace. The daemon connects once; it does not listen for clients or
 reconnect after a disconnect. Select the reader as described in [tpm2cd(1)].
 
-Use the same `GNUPGHOME` for GnuPG, Git and any agent commands below. Set
-`personal-digest-preferences SHA256` in that home's `gpg.conf`. Import only
-the public certificate:
+For signing and internal authentication, P-256 ECDSA accepts raw digests of
+32, 48 or 64 bytes. The card signs the leftmost 32 bytes without rehashing.
+RSA accepts only SHA-256 `DigestInfo`.
+
+Use the same `GNUPGHOME` for GnuPG, Git and any agent commands below. For
+RSA signing, set `personal-digest-preferences SHA256` in that home's
+`gpg.conf`. Import only the public certificate:
 
 ```sh
 gpg --import card.pgp
