@@ -1,9 +1,7 @@
 # TCG-TPM Rust crates
 
-Use a Trusted Platform Module (TPM) 2.0 to keep a signing key on one
-workstation or to release a secret only after an approved boot. The
-[Rust crates](#libraries) implement the wire protocol, command execution,
-authorization policies and key formats used by two tools:
+The [Rust crates](#libraries) implement the TPM 2.0 wire protocol, command
+execution, authorization policies and key formats for two tools:
 
 - [tpm2sh](packages/tpm2sh) manages keys, seals data, verifies attestation
   evidence and runs a software TPM. See [tpm2sh(1)][sh].
@@ -142,11 +140,9 @@ for the build hosts, signed tag, release assets and website deployment.
 
 ## Contributing
 
-Run `make check` for a build and Clippy. Run `make ci` before submitting
-a [pull request][prs]. It checks the website and manuals, runs software
-TPM selftests and builds and tests the API documentation across all
-three crypto backends. On macOS, the Linux checks use Apple `container`
-by default.
+Run `make check` for a build and Clippy, then `make ci` before submitting
+[a pull request][prs]. On macOS, `make ci` uses Apple `container` by default
+for the Linux checks.
 
 Sign off commits. Test through the client. Only doctests and the
 `tpm2-protocol` wire model suite may call library functions directly.

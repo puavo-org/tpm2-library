@@ -22,25 +22,22 @@ tpm2cd \- serve a TPM-backed OpenPGP card or experimental FIDO2 discovery
 .RB ( \-h " | " \-\-help " | " help " | " \-V " | " \-\-version )
 .YS
 .SH DESCRIPTION
-Select at least one application with
-.B \-\-openpgp
-or
-.BR \-\-fido2 .
-If both are selected, they run concurrently in the same process.
-A failure in either application or a reader disconnect stops both.
+Select one or both applications.
+If both are selected, they run concurrently in the same process;
+a failure in either application or a reader disconnect stops both.
 .SS FIDO2 discovery (Linux only)
-Unless
-.B \-\-check
-is specified, the daemon registers a virtual HID device through
-.IR /dev/uhid .
-This experimental interface supports only INIT, PING and authenticatorGetInfo.
+Discovery registers a virtual HID device through
+.I /dev/uhid
+unless you specify
+.BR \-\-check .
+It supports only INIT, PING and authenticatorGetInfo.
 It cannot create or use credentials, handle PINs, serve U2F requests,
 verify user presence or sign.
 FIDO2 alone requires neither a TPM nor a reader.
 .SS OpenPGP card
 .B tpm2cd
-presents a read-only OpenPGP card with signing, decryption and authentication
-slots. Specify at least one slot and at most one key per slot.
+presents a read-only OpenPGP card with one key per configured slot
+(signing, decryption or authentication).
 Clients can read public keys and card data, verify a PIN and use the keys,
 but cannot generate keys, change the PIN or write card data.
 .P
@@ -83,11 +80,9 @@ Restart with an updated certificate to apply changes.
 .SS Key files
 Each
 .I key
-must be a loadable TPMKey file (at most 64 KiB), in PEM format with the
-label
-.B TSS2 PRIVATE KEY
-or in binary BER or DER format.
-An importable TPMKey is not sufficient.
+must be a loadable (not importable) TPMKey file of at most 64 KiB.
+Use binary BER or DER, or PEM with the label
+.BR "TSS2 PRIVATE KEY" .
 Use
 .B tpm2sh import \-\-loadable \-\-lock
 with the slot policy and no object password.
@@ -288,11 +283,10 @@ and response status words.
 .SH NOTES
 .SS PIN verification
 The PIN consists of 8 to 32 printable ASCII characters.
-On VERIFY the TPM checks the PIN.
-The daemon retains a TPM policy session, not the PIN.
+On VERIFY the TPM checks the PIN and the daemon retains a TPM policy
+session, not the PIN.
 Signing has its own verification; decryption and authentication share one.
-The first corresponding operation consumes the verification even if the
-operation fails.
+The first corresponding operation consumes verification even on failure.
 Unused verification expires after 30 seconds.
 A new PIN submission or explicit clear discards the corresponding session;
 card reset or application selection clears both.

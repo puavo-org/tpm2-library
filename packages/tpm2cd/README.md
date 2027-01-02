@@ -3,8 +3,7 @@
 [tpm2cd(1)] presents up to three TPM-backed OpenPGP subkeys to GnuPG as a
 read-only smart card: one each for signing, decryption and authentication.
 Use `tpm2sh` to provision the keys. The card cannot generate keys, write
-card data or change the PIN. On Linux, `tpm2cd` also supports experimental
-FIDO2 discovery.
+card data or change the PIN.
 
 The TPM checks the PIN for each private-key operation. A PIN alone proves
 neither physical presence nor intent to sign. The reader protocol carries
@@ -13,20 +12,20 @@ a PIN; loopback alone is not isolation.
 
 ## Select applications
 
-Select `--openpgp <certificate>`, `--fido2` (Linux only) or both. At least
-one application is required even with `--check`. When both run concurrently,
-a failure in either application or a reader disconnect stops both.
+Select `--openpgp <certificate>`, `--fido2` (Linux only) or both, even with
+`--check`. When both run concurrently, a failure in either application or a
+reader disconnect stops both.
 
-For OpenPGP, pass the public certificate with `--openpgp`, not as a
-positional argument. Specify at least one slot with `-s`, `-e` or `-a`.
+Pass the public certificate with `--openpgp`, not as a positional argument.
+Specify at least one slot with `-s`, `-e` or `-a`.
 Use `--vpcd-port <port>` if the reader listens on a port other than 35963.
 The slot and port options, `--parent-auth-cmd`, `--parent-auth-format`,
 `--device` and `--pipe` all require `--openpgp`.
 
-On Linux, `--fido2` registers a virtual HID device through UHID. It supports
-only `INIT`, `PING` and `authenticatorGetInfo`. It cannot create or use
-credentials, handle PINs, serve U2F requests, verify user presence or sign.
-FIDO2 alone needs neither a TPM nor a reader.
+`--fido2` enables experimental discovery through a virtual UHID device.
+It supports only `INIT`, `PING` and `authenticatorGetInfo`. It cannot create
+or use credentials, handle PINs, serve U2F requests, verify user presence or
+sign. FIDO2 alone needs neither a TPM nor a reader.
 
 ```sh
 tpm2cd --check --fido2
@@ -34,9 +33,8 @@ tpm2cd --fido2
 ```
 
 The first command opens `/dev/uhid` for reading and writing without
-registering a device. The second runs discovery until stopped. Add `--fido2`
-to a `tpm2cd --check --openpgp` command below to check both applications
-without registering a device or connecting to a reader.
+registering a device. The second runs discovery until stopped. To check
+both applications without a reader, add `--fido2` to an OpenPGP check below.
 
 ## Before you start with OpenPGP
 
